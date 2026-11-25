@@ -54,6 +54,9 @@ object TgWsProxyBridge {
     private var state: State = State.STOPPED
 
     @Volatile
+    private var boundHost: String = TgWsProxyConfig.DEFAULT_BIND_IP
+
+    @Volatile
     private var boundPort: Int = 0
 
     @Volatile
@@ -119,6 +122,9 @@ object TgWsProxyBridge {
     fun getState(): State = state
 
     @JvmStatic
+    fun getBoundHost(): String = boundHost
+
+    @JvmStatic
     fun getBoundPort(): Int = boundPort
 
     @JvmStatic
@@ -182,9 +188,13 @@ object TgWsProxyBridge {
         startService: Boolean = true
     ): StartResult {
         val appContext = context.applicationContext ?: context
-        return runSerialized {
+        val result = runSerialized {
             startInternal(appContext, config, startService)
         }
+        if (result.ok) {
+            propagateBuiltInProxyInfo(result)
+        }
+        return result
     }
 
     @JvmStatic
@@ -214,9 +224,12 @@ object TgWsProxyBridge {
     @JvmStatic
     fun reconfigure(context: Context, config: TgWsProxyConfig): StartResult {
         val appContext = context.applicationContext ?: context
-        val cleanConfig = config.sanitized()
-        TgWsProxyConfig.save(appContext, cleanConfig)
-        return runSerialized {
+        val result = runSerialized {
+            if (config.port !in TgWsProxyConfig.MIN_PORT..TgWsProxyConfig.MAX_PORT) {
+                return@runSerialized StartResult(false, 0, "", "Invalid port: ${config.port}")
+            }
+            val cleanConfig = config.sanitized()
+            TgWsProxyConfig.save(appContext, cleanConfig)
             if (state == State.RUNNING || state == State.STARTING) {
                 stopInternal(appContext, stopService = false)
                 startInternal(appContext, cleanConfig, startService = true)
@@ -227,6 +240,24 @@ object TgWsProxyBridge {
                     secretWithPrefix = formatSecretWithPrefix(cleanConfig)
                 )
             }
+        }
+        if (result.ok) {
+            propagateBuiltInProxyInfo(result)
+        }
+        return result
+    }
+
+    private fun propagateBuiltInProxyInfo(result: StartResult) {
+        if (ApplicationLoader.applicationContext == null || result.boundPort <= 0) {
+            return
+        }
+        try {
+            ProxyController.getInstance().updateBuiltInTgWsProxy(
+                result.boundPort,
+                result.secretWithPrefix
+            )
+        } catch (t: Throwable) {
+            FileLog.e("TgWsProxyBridge: failed to propagate ProxyInfo", t)
         }
     }
 
@@ -253,10 +284,10 @@ object TgWsProxyBridge {
             return StartResult(false, 0, "", err)
         }
 
-        val config = rawConfig.sanitized()
-        if (config.port !in TgWsProxyConfig.MIN_PORT..TgWsProxyConfig.MAX_PORT) {
-            return StartResult(false, 0, "", "Invalid port: ${config.port}")
+        if (rawConfig.port !in TgWsProxyConfig.MIN_PORT..TgWsProxyConfig.MAX_PORT) {
+            return StartResult(false, 0, "", "Invalid port: ${rawConfig.port}")
         }
+        val config = rawConfig.sanitized()
 
         if (state == State.RUNNING && runningConfig == config && boundPort > 0) {
             if (startService) {
@@ -269,9 +300,9 @@ object TgWsProxyBridge {
             stopInternal(context, stopService = false)
         }
 
-        updateState(State.STARTING, 0, "")
-
         val bindIp = config.bindIp
+        boundHost = bindIp
+        updateState(State.STARTING, 0, "")
         var targetPort = config.port
 
         val bindAddress = try {

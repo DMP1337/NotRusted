@@ -20,6 +20,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.telegram.messenger.AndroidUtilities
@@ -69,6 +70,8 @@ class TgWsProxyService : Service() {
 
     private fun handleStartAction() {
         stopInProgress = false
+        commandJob?.cancel()
+        commandJob = null
         if (notificationStartedAtMs == 0L) {
             notificationStartedAtMs = System.currentTimeMillis()
         }
@@ -87,7 +90,6 @@ class TgWsProxyService : Service() {
         startLoops()
 
         if (TgWsProxyBridge.getState() == TgWsProxyBridge.State.STOPPED) {
-            commandJob?.cancel()
             commandJob = serviceScope.launch {
                 val config = TgWsProxyConfig.load(this@TgWsProxyService)
                 val result = TgWsProxyBridge.ensureStarted(
@@ -95,6 +97,7 @@ class TgWsProxyService : Service() {
                     config,
                     startService = false
                 )
+                ensureActive()
                 if (stopInProgress) {
                     return@launch
                 }
@@ -103,7 +106,9 @@ class TgWsProxyService : Service() {
                 } else {
                     updateNotification("Error: ${result.error ?: "start failed"}", force = true)
                     delay(ERROR_STOP_DELAY_MS)
+                    ensureActive()
                     if (!stopInProgress && TgWsProxyBridge.getState() == TgWsProxyBridge.State.STOPPED) {
+                        releaseWakeLock()
                         stopForegroundAndSelf()
                     }
                 }
@@ -126,6 +131,7 @@ class TgWsProxyService : Service() {
             } else {
                 TgWsProxyBridge.reconfigure(this@TgWsProxyService, config)
             }
+            ensureActive()
             if (stopInProgress) {
                 return@launch
             }
@@ -147,9 +153,21 @@ class TgWsProxyService : Service() {
         statsJob?.cancel()
         wakeLockJob?.cancel()
 
-        serviceScope.launch {
+        commandJob = serviceScope.launch {
+            ensureActive()
+            if (!stopInProgress) {
+                return@launch
+            }
             disableActiveTgWsProxyCleanly()
+            ensureActive()
+            if (!stopInProgress) {
+                return@launch
+            }
             TgWsProxyBridge.stop(this@TgWsProxyService)
+            ensureActive()
+            if (!stopInProgress) {
+                return@launch
+            }
             releaseWakeLock()
             stopForegroundAndSelf()
         }

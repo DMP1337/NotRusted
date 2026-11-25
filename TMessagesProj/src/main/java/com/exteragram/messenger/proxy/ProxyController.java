@@ -295,6 +295,9 @@ public final class ProxyController {
             existing = new SharedConfig.ProxyInfo(updatedSettings);
             proxyList.add(0, existing);
         } else {
+            if (updatedSettings.equals(existing.settings)) {
+                return existing;
+            }
             String oldLink = existing.settings.getLink();
             existing.settings = updatedSettings;
             moveMetadata(oldLink, updatedSettings.getLink());

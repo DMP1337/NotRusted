@@ -21,6 +21,7 @@ import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter;
 
 import com.exteragram.messenger.feed.FeedRequestNormalizer;
 import com.exteragram.messenger.proxy.TgWsProxyBridge;
+import com.exteragram.messenger.proxy.TgWsProxyConfig;
 import com.exteragram.messenger.security.SensitivePaymentForms;
 import com.exteragram.messenger.plugins.hooks.PluginsHooks;
 import com.exteragram.messenger.plugins.PluginsController;
@@ -757,17 +758,21 @@ public class ConnectionsManager extends BaseController {
                 native_setProxySettings(currentAccount, "127.0.0.1", localPort != 0 ? localPort : 9, "", "",
                         proxySettings.getSecret());
             } else if (proxySettings.getType() == ProxySettings.Type.TG_WS) {
-                TgWsProxyBridge.StartResult result = TgWsProxyBridge.ensureStarted(ApplicationLoader.applicationContext);
+                TgWsProxyConfig wsConfig = TgWsProxyConfig.load(ApplicationLoader.applicationContext);
+                TgWsProxyBridge.StartResult result = TgWsProxyBridge.ensureStarted(ApplicationLoader.applicationContext, wsConfig, true);
+                String localHost = result.getOk() && !TextUtils.isEmpty(TgWsProxyBridge.getBoundHost())
+                        ? TgWsProxyBridge.getBoundHost()
+                        : wsConfig.getBindIp();
                 int localPort = result.getOk() && result.getBoundPort() > 0
                         ? result.getBoundPort()
-                        : (proxySettings.getPort() > 0 ? proxySettings.getPort() : 9);
+                        : 9;
                 String localSecret = !TextUtils.isEmpty(result.getSecretWithPrefix())
                         ? result.getSecretWithPrefix()
                         : proxySettings.getSecret();
                 if (!result.getOk()) {
                     FileLog.e("TgWsProxyBridge.ensureStarted failed in init: " + result.getError());
                 }
-                native_setProxySettings(currentAccount, "127.0.0.1", localPort, "", "", localSecret);
+                native_setProxySettings(currentAccount, localHost, localPort, "", "", localSecret);
             } else {
                 native_setProxySettings(currentAccount, proxySettings.getAddress(), proxySettings.getPort(),
                         proxySettings.getUser(), proxySettings.getPassword(), proxySettings.getSecret());
@@ -871,9 +876,14 @@ public class ConnectionsManager extends BaseController {
         }
         if (settings.getType() == ProxySettings.Type.TG_WS) {
             Utilities.globalQueue.postRunnable(() -> {
-                TgWsProxyBridge.StartResult result = TgWsProxyBridge.ensureStarted(ApplicationLoader.applicationContext);
+                TgWsProxyConfig wsConfig = TgWsProxyConfig.load(ApplicationLoader.applicationContext);
+                TgWsProxyBridge.StartResult result = TgWsProxyBridge.ensureStarted(
+                        ApplicationLoader.applicationContext, wsConfig, false);
                 if (result.getOk() && result.getBoundPort() > 0) {
-                    native_checkProxy(currentAccount, "127.0.0.1", result.getBoundPort(), "", "", result.getSecretWithPrefix(), requestTimeDelegate);
+                    String host = !TextUtils.isEmpty(TgWsProxyBridge.getBoundHost())
+                            ? TgWsProxyBridge.getBoundHost()
+                            : wsConfig.getBindIp();
+                    native_checkProxy(currentAccount, host, result.getBoundPort(), "", "", result.getSecretWithPrefix(), requestTimeDelegate);
                 } else if (requestTimeDelegate != null) {
                     requestTimeDelegate.run(-1);
                 }
@@ -1110,11 +1120,12 @@ public class ConnectionsManager extends BaseController {
                 password = "";
             } else if (settings.getType() == ProxySettings.Type.TG_WS) {
                 WebProxyTransport.stop();
-                TgWsProxyBridge.StartResult result = TgWsProxyBridge.ensureStarted(ApplicationLoader.applicationContext);
-                address = "127.0.0.1";
-                port = result.getOk() && result.getBoundPort() > 0
-                        ? result.getBoundPort()
-                        : (port > 0 ? port : 9);
+                TgWsProxyConfig wsConfig = TgWsProxyConfig.load(ApplicationLoader.applicationContext);
+                TgWsProxyBridge.StartResult result = TgWsProxyBridge.ensureStarted(ApplicationLoader.applicationContext, wsConfig, true);
+                address = result.getOk() && !TextUtils.isEmpty(TgWsProxyBridge.getBoundHost())
+                        ? TgWsProxyBridge.getBoundHost()
+                        : wsConfig.getBindIp();
+                port = result.getOk() && result.getBoundPort() > 0 ? result.getBoundPort() : 9;
                 username = "";
                 password = "";
                 if (!TextUtils.isEmpty(result.getSecretWithPrefix())) {

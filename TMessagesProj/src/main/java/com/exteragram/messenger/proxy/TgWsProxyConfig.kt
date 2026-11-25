@@ -73,7 +73,7 @@ data class TgWsProxyConfig(
         private const val KEY_AUTO_PORT_FALLBACK = "auto_port_fallback"
         private const val KEY_SECRET = "secret"
         private const val KEY_POOL_SIZE = "pool_size"
-        const val KEY_BUFFER_SIZE_KB = "buffer_size_kb"
+        private const val KEY_BUFFER_SIZE_KB = "buffer_size_kb"
         private const val KEY_CF_PROXY_ENABLED = "cf_proxy_enabled"
         private const val KEY_CF_PROXY_PRIORITY = "cf_proxy_priority"
         private const val KEY_CUSTOM_CF_DOMAINS = "custom_cf_domains"
