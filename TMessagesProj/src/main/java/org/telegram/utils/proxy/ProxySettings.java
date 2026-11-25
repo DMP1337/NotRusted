@@ -27,7 +27,8 @@ public final class ProxySettings {
     public enum Type {
         SOCKS5,
         MTPROTO,
-        WEB
+        WEB,
+        TG_WS
     }
 
     private final @NonNull Type type;
@@ -49,6 +50,11 @@ public final class ProxySettings {
         } else if (type == Type.MTPROTO) {
             secret = builder.secret;
             port = builder.port;
+            user = "";
+            password = "";
+        } else if (type == Type.TG_WS) {
+            secret = builder.secret;
+            port = builder.port > 0 ? builder.port : 1443;
             user = "";
             password = "";
         } else if (type == Type.SOCKS5) {
@@ -94,12 +100,16 @@ public final class ProxySettings {
         if (TextUtils.isEmpty(address)) {
             return false;
         }
-        return type == Type.WEB
-                ? isValidWebAddress(address) && isValidWebProxySecret(secret)
-                : port > 0;
+        if (type == Type.WEB) {
+            return isValidWebAddress(address) && isValidWebProxySecret(secret);
+        }
+        return port > 0;
     }
 
     public String getLink() {
+        if (type == Type.TG_WS) {
+            return "tgws://local?port=" + port;
+        }
         StringBuilder url;
         switch (type) {
             case MTPROTO:
@@ -201,6 +211,7 @@ public final class ProxySettings {
                 }
                 break;
             case MTPROTO:
+            case TG_WS:
                 editor.putString("proxy_secret", secret);
                 editor.putInt("proxy_port", port);
                 editor.remove("proxy_pass");
@@ -523,6 +534,8 @@ public final class ProxySettings {
                 return 1;
             case WEB:
                 return 2;
+            case TG_WS:
+                return 3;
         }
         return 0;
     }
@@ -535,6 +548,8 @@ public final class ProxySettings {
                 return Type.MTPROTO;
             case 2:
                 return Type.WEB;
+            case 3:
+                return Type.TG_WS;
         }
         return Type.SOCKS5;
     }

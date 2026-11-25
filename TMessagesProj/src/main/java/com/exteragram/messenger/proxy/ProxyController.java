@@ -64,7 +64,7 @@ public final class ProxyController {
     private static final String PINNED_PROXIES = "proxy_pinned";
     private static final String PINNED_PROXIES_ORDER = "proxy_pinned_order";
     private static final String PROXY_NAMES = "proxy_names";
-    private static final int PROXY_SERIALIZATION_VERSION = 5;
+    private static final int PROXY_SERIALIZATION_VERSION = 6;
 
     private static final ProxyController INSTANCE = new ProxyController();
 
@@ -130,7 +130,7 @@ public final class ProxyController {
             serializedData.writeString(info.settings.getSecret());
             serializedData.writeInt64(info.ping);
             serializedData.writeInt64(info.availableCheckTime);
-            serializedData.writeBool(info.settings.getType() == ProxySettings.Type.WEB);
+            serializedData.writeInt32(ProxySettings.typeToInt(info.settings.getType()));
         }
         SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE);
         preferences.edit().putString("proxy_list", Base64.encodeToString(serializedData.toByteArray(), Base64.NO_WRAP)).apply();
@@ -224,16 +224,96 @@ public final class ProxyController {
         if (!TextUtils.isEmpty(name)) {
             return name;
         }
+        if (proxyInfo.settings.getType() == ProxySettings.Type.TG_WS) {
+            return "TG-WS Proxy";
+        }
         return proxyInfo.settings.getType() == ProxySettings.Type.WEB
                 ? proxyInfo.settings.getAddress()
                 : proxyInfo.settings.getAddress() + ":" + proxyInfo.settings.getPort();
     }
 
     public synchronized String getProxyTypeName(SharedConfig.ProxyInfo proxyInfo) {
-        if (proxyInfo != null && proxyInfo.settings.getType() == ProxySettings.Type.WEB) {
-            return LocaleController.getString(R.string.UseProxyWeb);
+        if (proxyInfo != null) {
+            if (proxyInfo.settings.getType() == ProxySettings.Type.TG_WS) {
+                return "TG-WS Proxy";
+            }
+            if (proxyInfo.settings.getType() == ProxySettings.Type.WEB) {
+                return LocaleController.getString(R.string.UseProxyWeb);
+            }
         }
         return isTelegramProxy(proxyInfo) ? LocaleController.getString(R.string.UseProxyTelegram) : LocaleController.getString(R.string.UseProxySocks5);
+    }
+
+    public synchronized SharedConfig.ProxyInfo getOrCreateBuiltInTgWsProxy() {
+        ensureLoaded();
+        for (int a = 0; a < proxyList.size(); a++) {
+            SharedConfig.ProxyInfo info = proxyList.get(a);
+            if (info.settings.getType() == ProxySettings.Type.TG_WS) {
+                return info;
+            }
+        }
+        TgWsProxyConfig cfg = TgWsProxyConfig.load(ApplicationLoader.applicationContext);
+        int port = TgWsProxyBridge.getBoundPort() > 0 ? TgWsProxyBridge.getBoundPort() : cfg.getPort();
+        String secret = TgWsProxyBridge.getSecretWithPrefix();
+        if (TextUtils.isEmpty(secret)) {
+            secret = "dd" + cfg.getSecret();
+        }
+        ProxySettings settings = ProxySettings.builder()
+                .setType(ProxySettings.Type.TG_WS)
+                .setAddress(cfg.getBindIp())
+                .setPort(port)
+                .setSecret(secret)
+                .build();
+        SharedConfig.ProxyInfo info = new SharedConfig.ProxyInfo(settings);
+        proxyList.add(0, info);
+        syncProxyList();
+        saveProxyList();
+        return info;
+    }
+
+    public synchronized SharedConfig.ProxyInfo updateBuiltInTgWsProxy(int port, String secretWithPrefix) {
+        ensureLoaded();
+        TgWsProxyConfig cfg = TgWsProxyConfig.load(ApplicationLoader.applicationContext);
+        int effectivePort = port > 0 ? port : cfg.getPort();
+        String effectiveSecret = !TextUtils.isEmpty(secretWithPrefix) ? secretWithPrefix : "dd" + cfg.getSecret();
+        ProxySettings updatedSettings = ProxySettings.builder()
+                .setType(ProxySettings.Type.TG_WS)
+                .setAddress(cfg.getBindIp())
+                .setPort(effectivePort)
+                .setSecret(effectiveSecret)
+                .build();
+
+        SharedConfig.ProxyInfo existing = null;
+        for (int a = 0; a < proxyList.size(); a++) {
+            SharedConfig.ProxyInfo info = proxyList.get(a);
+            if (info.settings.getType() == ProxySettings.Type.TG_WS) {
+                existing = info;
+                break;
+            }
+        }
+        if (existing == null) {
+            existing = new SharedConfig.ProxyInfo(updatedSettings);
+            proxyList.add(0, existing);
+        } else {
+            String oldLink = existing.settings.getLink();
+            existing.settings = updatedSettings;
+            moveMetadata(oldLink, updatedSettings.getLink());
+        }
+        if (currentProxy == existing) {
+            SharedConfig.currentProxy = existing;
+            SharedPreferences prefs = MessagesController.getGlobalMainSettings();
+            if (prefs.getBoolean("proxy_enabled", false)) {
+                ProxySettings saved = ProxySettings.fromSharedPreferences(prefs);
+                if (saved.getType() == ProxySettings.Type.TG_WS) {
+                    SharedPreferences.Editor editor = prefs.edit();
+                    updatedSettings.toSharedPreferences(editor);
+                    editor.apply();
+                }
+            }
+        }
+        syncProxyList();
+        saveProxyList();
+        return existing;
     }
 
     public void requestProxyCountry(SharedConfig.ProxyInfo proxyInfo, ProxyCountryCallback callback) {
@@ -513,20 +593,36 @@ public final class ProxyController {
             if (count == -1) {
                 int version = data.readByte(false);
 
-                if (version == PROXY_SERIALIZATION_VERSION) {
+                if (version == PROXY_SERIALIZATION_VERSION || version == 5) {
                     count = data.readInt32(false);
                     for (int i = 0; i < count; i++) {
-                        final SharedConfig.ProxyInfo info = readProxyInfo(data);
-                        info.ping = data.readInt64(false);
-                        info.availableCheckTime = SharedConfig.ProxyInfo.normalizeAvailableCheckTime(data.readInt64(false));
-                        if (data.readBool(false)) {
-                            info.settings = ProxySettings.builder()
-                                    .setType(ProxySettings.Type.WEB)
-                                    .setAddress(info.settings.getAddress())
-                                    .setPort(info.settings.getPort())
-                                    .setSecret(info.settings.getSecret())
-                                    .build();
+                        final String address = data.readString(false);
+                        final int port = data.readInt32(false);
+                        final String user = data.readString(false);
+                        final String password = data.readString(false);
+                        final String secret = data.readString(false);
+                        final long ping = data.readInt64(false);
+                        final long availableCheckTime = SharedConfig.ProxyInfo.normalizeAvailableCheckTime(data.readInt64(false));
+                        final ProxySettings.Type type;
+                        if (version == PROXY_SERIALIZATION_VERSION) {
+                            type = ProxySettings.intToType(data.readInt32(false));
+                        } else {
+                            type = data.readBool(false)
+                                    ? ProxySettings.Type.WEB
+                                    : (TextUtils.isEmpty(secret) ? ProxySettings.Type.SOCKS5 : ProxySettings.Type.MTPROTO);
                         }
+                        final SharedConfig.ProxyInfo info = new SharedConfig.ProxyInfo(
+                                ProxySettings.builder()
+                                        .setType(type)
+                                        .setAddress(address)
+                                        .setPort(port)
+                                        .setUser(user)
+                                        .setPassword(password)
+                                        .setSecret(secret)
+                                        .build()
+                        );
+                        info.ping = ping;
+                        info.availableCheckTime = availableCheckTime;
 
                         proxyList.add(0, info);
                         if (currentProxy == null && hasProxySettings) {
@@ -587,6 +683,16 @@ public final class ProxyController {
                 }
             }
             data.cleanup();
+        }
+        if (currentProxy == null && hasProxySettings && proxySettings.getType() == ProxySettings.Type.TG_WS) {
+            for (int i = 0; i < proxyList.size(); i++) {
+                SharedConfig.ProxyInfo info = proxyList.get(i);
+                if (info.settings.getType() == ProxySettings.Type.TG_WS) {
+                    info.settings = proxySettings;
+                    currentProxy = info;
+                    break;
+                }
+            }
         }
         if (currentProxy == null && hasProxySettings) {
             currentProxy = new SharedConfig.ProxyInfo(proxySettings);
@@ -693,7 +799,10 @@ public final class ProxyController {
     }
 
     private static String getProxyCountryKey(SharedConfig.ProxyInfo proxyInfo) {
-        return proxyInfo == null ? "" : normalizeProxyCountryKey(proxyInfo.settings.getAddress());
+        if (proxyInfo == null || proxyInfo.settings.getType() == ProxySettings.Type.TG_WS) {
+            return "";
+        }
+        return normalizeProxyCountryKey(proxyInfo.settings.getAddress());
     }
 
     private static String normalizeProxyCountryKey(String proxyCountryKey) {
@@ -740,6 +849,8 @@ public final class ProxyController {
     }
 
     private static boolean isTelegramProxy(SharedConfig.ProxyInfo proxyInfo) {
-        return proxyInfo != null && !TextUtils.isEmpty(proxyInfo.settings.getSecret());
+        return proxyInfo != null
+                && proxyInfo.settings.getType() != ProxySettings.Type.TG_WS
+                && !TextUtils.isEmpty(proxyInfo.settings.getSecret());
     }
 }
