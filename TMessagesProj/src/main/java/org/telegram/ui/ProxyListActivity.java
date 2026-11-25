@@ -729,8 +729,8 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
                 builder.setNegativeButton(getString(R.string.Cancel), null);
                 builder.setTitle(getString(R.string.DeleteProxyTitle));
                 builder.setPositiveButton(getString(R.string.Delete), (dialog, which) -> {
-                    proxyOpGeneration++;
                     ProxyController proxyController = ProxyController.getInstance();
+                    SharedConfig.ProxyInfo prevCurrent = proxyController.getCurrentProxy();
                     proxyController.clearAll();
                     for (SharedConfig.ProxyInfo info : proxyList) {
                         if (info.settings.getType() != ProxySettings.Type.TG_WS) {
@@ -739,6 +739,10 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
                     }
                     if (proxyController.getCurrentProxy() == null) {
                         useProxySettings = false;
+                    }
+                    if (proxyController.getCurrentProxy() != prevCurrent
+                            || !MessagesController.getGlobalMainSettings().getBoolean("proxy_enabled", false)) {
+                        proxyOpGeneration++;
                     }
                     postProxySettingsChangedWithoutSelf();
                     updateRows(true);
@@ -804,8 +808,8 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
                         builder.setNegativeButton(getString(R.string.Cancel), null);
                         builder.setTitle(getString(R.string.DeleteProxyTitle));
                         builder.setPositiveButton(getString(R.string.Delete), (dialog, which) -> {
-                            proxyOpGeneration++;
-                    ProxyController proxyController = ProxyController.getInstance();
+                            ProxyController proxyController = ProxyController.getInstance();
+                            SharedConfig.ProxyInfo prevCurrent = proxyController.getCurrentProxy();
                             for (SharedConfig.ProxyInfo info : selectedItems) {
                                 if (info.settings.getType() != ProxySettings.Type.TG_WS) {
                                     proxyController.deleteProxy(info);
@@ -813,6 +817,10 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
                             }
                             if (proxyController.getCurrentProxy() == null) {
                                 useProxySettings = false;
+                            }
+                            if (proxyController.getCurrentProxy() != prevCurrent
+                                    || !MessagesController.getGlobalMainSettings().getBoolean("proxy_enabled", false)) {
+                                proxyOpGeneration++;
                             }
                             postProxySettingsChangedWithoutSelf();
                             updateRows(true);
@@ -1029,8 +1037,7 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
             final TgWsProxyBridge.StartResult result = TgWsProxyBridge.ensureStarted(ApplicationLoader.applicationContext, cfg, true);
             AndroidUtilities.runOnUIThread(() -> {
                 SharedConfig.ProxyInfo current = ProxyController.getInstance().getCurrentProxy();
-                if (tgWsDestroyed
-                        || gen != proxyOpGeneration
+                if (gen != proxyOpGeneration
                         || !useProxySettings
                         || current == null
                         || current.settings.getType() != ProxySettings.Type.TG_WS) {
