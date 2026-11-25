@@ -1420,7 +1420,6 @@
     <string name="TgWsProxySettings">Настройки TG-WS Proxy</string>
     <string name="TgWsProxyEnable">Включить TG-WS Proxy</string>
     <string name="TgWsProxyStatusLabel">Статус</string>
-    <string name="TgWsProxyStatusRunning">Запущен</string>
     <string name="TgWsProxyStatusRunningOn">Запущен на %1$s:%2$d</string>
     <string name="TgWsProxyStatusStarting">Запуск…</string>
     <string name="TgWsProxyStatusStopping">Остановка…</string>
@@ -1464,7 +1463,7 @@
     <string name="TgWsProxyInvalidPoolSize">Размер пула должен быть от 0 до 16</string>
     <string name="TgWsProxyInvalidBufferSize">Размер буфера должен быть от 4 до 4096 КБ</string>
     <string name="TgWsProxyInvalidSecret">Секрет должен состоять из 32 hex-символов</string>
-    <string name="TgWsProxyInvalidBindIp">IP прослушивания не может быть пустым</string>
+    <string name="TgWsProxyInvalidBindIp">Введите корректный IP-адрес (например, 127.0.0.1)</string>
     <string name="TgWsProxyShareBlocked">Встроенный локальный TG-WS Proxy (127.0.0.1) нельзя отправить</string>
     <string name="TgWsProxyBuiltInFooter">Запускает локальный MTProto-over-WebSocket ретранслятор на 127.0.0.1 без необходимости внешнего прокси-сервера.</string>
     <string name="TgWsProxyStartFailed">Не удалось запустить TG-WS Proxy: %1$s</string>

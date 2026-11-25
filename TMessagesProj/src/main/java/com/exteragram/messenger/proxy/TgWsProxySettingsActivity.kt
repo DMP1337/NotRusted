@@ -3,6 +3,8 @@ package com.exteragram.messenger.proxy
 import android.content.Context
 import android.content.DialogInterface
 import android.graphics.Typeface
+import android.net.InetAddresses
+import android.os.Build
 import android.text.InputType
 import android.text.TextUtils
 import android.util.TypedValue
@@ -42,7 +44,7 @@ import org.telegram.ui.Components.EditTextBoldCursor
 import org.telegram.ui.Components.LayoutHelper
 import org.telegram.ui.Components.RecyclerListView
 import org.telegram.utils.proxy.ProxySettings
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.regex.Pattern
 
 class TgWsProxySettingsActivity :
     BaseFragment(),
@@ -54,8 +56,10 @@ class TgWsProxySettingsActivity :
 
     private var config: TgWsProxyConfig = TgWsProxyConfig()
     private var lastError: String? = null
-    private val operationInProgress = AtomicBoolean(false)
+    private var operationInProgress = false
+    private var pendingOperation: (() -> Unit)? = null
     private var resumed = false
+    private var fragmentDestroyed = false
 
     private var rowCount = 0
     private var statusHeaderRow = -1
@@ -100,6 +104,7 @@ class TgWsProxySettingsActivity :
 
     override fun onFragmentCreate(): Boolean {
         super.onFragmentCreate()
+        fragmentDestroyed = false
         config = TgWsProxyConfig.load(ApplicationLoader.applicationContext)
         TgWsProxyBridge.addListener(this)
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.proxySettingsChanged)
@@ -109,7 +114,9 @@ class TgWsProxySettingsActivity :
     }
 
     override fun onFragmentDestroy() {
+        fragmentDestroyed = true
         resumed = false
+        pendingOperation = null
         AndroidUtilities.cancelRunOnUIThread(statsRefreshRunnable)
         TgWsProxyBridge.removeListener(this)
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.proxySettingsChanged)
@@ -267,7 +274,7 @@ class TgWsProxySettingsActivity :
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             ) { value ->
                 val trimmed = value.trim()
-                if (trimmed.isEmpty()) {
+                if (!isValidBindIp(trimmed)) {
                     BulletinFactory.of(this).createErrorBulletin(getString(R.string.TgWsProxyInvalidBindIp)).show()
                     false
                 } else {
@@ -395,13 +402,49 @@ class TgWsProxySettingsActivity :
         }
     }
 
-    private fun toggleTgWsEnabled(cell: TextCheckCell?) {
-        if (!operationInProgress.compareAndSet(false, true)) {
+    private fun isValidBindIp(ip: String): Boolean {
+        if (ip.isEmpty()) {
+            return false
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            return InetAddresses.isNumericAddress(ip)
+        }
+        if (IPV4_PATTERN.matcher(ip).matches()) {
+            return true
+        }
+        val stripped = ip.substringBefore('%')
+        return stripped.contains(':') && IPV6_CHARS_PATTERN.matcher(stripped).matches()
+    }
+
+    private fun finishOperationAndRunNext() {
+        operationInProgress = false
+        if (fragmentDestroyed) {
+            pendingOperation = null
             return
         }
-        val enable = !isTgWsEnabled()
-        cell?.isChecked = enable
+        val next = pendingOperation
+        pendingOperation = null
+        next?.invoke()
+    }
+
+    private fun toggleTgWsEnabled(cell: TextCheckCell?) {
+        val targetEnable = !isTgWsEnabled()
+        cell?.isChecked = targetEnable
+        if (operationInProgress) {
+            pendingOperation = { performToggleTgWs(targetEnable) }
+            return
+        }
+        performToggleTgWs(targetEnable)
+    }
+
+    private fun performToggleTgWs(enable: Boolean) {
+        if (operationInProgress) {
+            pendingOperation = { performToggleTgWs(enable) }
+            return
+        }
+        operationInProgress = true
         val appContext = ApplicationLoader.applicationContext
+        val targetConfig = config
 
         if (enable) {
             val info = ProxyController.getInstance().getOrCreateBuiltInTgWsProxy()
@@ -412,10 +455,16 @@ class TgWsProxySettingsActivity :
                 apply()
             }
             Utilities.globalQueue.postRunnable {
-                val result = TgWsProxyBridge.ensureStarted(appContext, config, startService = true)
+                var result: TgWsProxyBridge.StartResult? = null
+                var thrown: Throwable? = null
+                try {
+                    result = TgWsProxyBridge.ensureStarted(appContext, targetConfig, startService = true)
+                } catch (t: Throwable) {
+                    thrown = t
+                }
                 AndroidUtilities.runOnUIThread {
-                    operationInProgress.set(false)
-                    if (result.ok) {
+                    val okResult = result
+                    if (okResult != null && okResult.ok) {
                         lastError = null
                         val updatedInfo = ProxyController.getInstance().currentProxy ?: info
                         MessagesController.getGlobalMainSettings().edit().apply {
@@ -425,22 +474,23 @@ class TgWsProxySettingsActivity :
                         }
                         ConnectionsManager.setProxySettings(true, updatedInfo.settings)
                     } else {
-                        lastError = result.error
+                        val errMsg = okResult?.error ?: thrown?.message ?: "unknown error"
+                        lastError = errMsg
                         MessagesController.getGlobalMainSettings().edit()
                             .putBoolean("proxy_enabled", false)
                             .apply()
                         ConnectionsManager.setProxySettings(false, null)
-                        if (parentActivity != null) {
+                        if (!fragmentDestroyed && !isFinishing && parentActivity != null) {
                             BulletinFactory.of(this).createErrorBulletin(
-                                LocaleController.formatString(
-                                    R.string.TgWsProxyStartFailed,
-                                    result.error ?: "unknown error"
-                                )
+                                LocaleController.formatString(R.string.TgWsProxyStartFailed, errMsg)
                             ).show()
                         }
                     }
                     NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged)
-                    refreshStatusRows()
+                    if (!fragmentDestroyed) {
+                        refreshStatusRows()
+                    }
+                    finishOperationAndRunNext()
                 }
             }
         } else {
@@ -449,33 +499,50 @@ class TgWsProxySettingsActivity :
                 .apply()
             ConnectionsManager.setProxySettings(false, null)
             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged)
-            operationInProgress.set(false)
             refreshStatusRows()
+            finishOperationAndRunNext()
         }
     }
 
     private fun restartProxy() {
-        if (!operationInProgress.compareAndSet(false, true)) {
+        if (operationInProgress) {
+            pendingOperation = { performRestartProxy() }
             return
         }
+        performRestartProxy()
+    }
+
+    private fun performRestartProxy() {
+        if (operationInProgress) {
+            pendingOperation = { performRestartProxy() }
+            return
+        }
+        operationInProgress = true
         val appContext = ApplicationLoader.applicationContext
+        val targetConfig = config
         val wasEnabled = isTgWsEnabled()
         val state = TgWsProxyBridge.getState()
-        val isActive = wasEnabled || state == TgWsProxyBridge.State.RUNNING || state == TgWsProxyBridge.State.STARTING
+        val isActive = state == TgWsProxyBridge.State.RUNNING || state == TgWsProxyBridge.State.STARTING
 
         Utilities.globalQueue.postRunnable {
-            val result = if (isActive) {
-                TgWsProxyBridge.reconfigure(appContext, config)
-            } else {
-                TgWsProxyBridge.ensureStarted(appContext, config, startService = true)
+            var result: TgWsProxyBridge.StartResult? = null
+            var thrown: Throwable? = null
+            try {
+                result = if (isActive) {
+                    TgWsProxyBridge.reconfigure(appContext, targetConfig)
+                } else {
+                    TgWsProxyBridge.ensureStarted(appContext, targetConfig, startService = true)
+                }
+            } catch (t: Throwable) {
+                thrown = t
             }
             AndroidUtilities.runOnUIThread {
-                operationInProgress.set(false)
-                if (result.ok) {
+                val okResult = result
+                if (okResult != null && okResult.ok) {
                     lastError = null
                     val updatedInfo = ProxyController.getInstance().updateBuiltInTgWsProxy(
-                        result.boundPort,
-                        result.secretWithPrefix
+                        okResult.boundPort,
+                        okResult.secretWithPrefix
                     )
                     if (wasEnabled || !isActive) {
                         ProxyController.getInstance().setCurrentProxy(updatedInfo)
@@ -487,23 +554,24 @@ class TgWsProxySettingsActivity :
                         ConnectionsManager.setProxySettings(true, updatedInfo.settings)
                     }
                     NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged)
-                    if (parentActivity != null) {
+                    if (!fragmentDestroyed && !isFinishing && parentActivity != null) {
                         BulletinFactory.of(this)
                             .createSimpleBulletin(R.raw.contact_check, getString(R.string.TgWsProxyRestarted))
                             .show()
                     }
                 } else {
-                    lastError = result.error
-                    if (parentActivity != null) {
+                    val errMsg = okResult?.error ?: thrown?.message ?: "unknown error"
+                    lastError = errMsg
+                    if (!fragmentDestroyed && !isFinishing && parentActivity != null) {
                         BulletinFactory.of(this).createErrorBulletin(
-                            LocaleController.formatString(
-                                R.string.TgWsProxyStartFailed,
-                                result.error ?: "unknown error"
-                            )
+                            LocaleController.formatString(R.string.TgWsProxyStartFailed, errMsg)
                         ).show()
                     }
                 }
-                refreshStatusRows()
+                if (!fragmentDestroyed) {
+                    refreshStatusRows()
+                }
+                finishOperationAndRunNext()
             }
         }
     }
@@ -517,43 +585,76 @@ class TgWsProxySettingsActivity :
             listAdapter.notifyDataSetChanged()
         }
 
+        if (operationInProgress) {
+            pendingOperation = { applyLatestConfigToBridge() }
+            return
+        }
+        applyLatestConfigToBridge()
+    }
+
+    private fun applyLatestConfigToBridge() {
+        val appContext = ApplicationLoader.applicationContext
+        val targetConfig = config
+        val tgWsEnabled = isTgWsEnabled()
         val state = TgWsProxyBridge.getState()
-        val active = isTgWsEnabled() || state == TgWsProxyBridge.State.RUNNING || state == TgWsProxyBridge.State.STARTING
-        if (active) {
-            Utilities.globalQueue.postRunnable {
-                val result = TgWsProxyBridge.reconfigure(appContext, config)
-                AndroidUtilities.runOnUIThread {
-                    if (result.ok) {
-                        lastError = null
-                        val updatedInfo = ProxyController.getInstance().updateBuiltInTgWsProxy(
-                            result.boundPort,
-                            result.secretWithPrefix
-                        )
-                        if (isTgWsEnabled()) {
-                            MessagesController.getGlobalMainSettings().edit().apply {
-                                updatedInfo.settings.toSharedPreferences(this)
-                                putBoolean("proxy_enabled", true)
-                                apply()
-                            }
-                            ConnectionsManager.setProxySettings(true, updatedInfo.settings)
+        val bridgeRunningOrStarting = state == TgWsProxyBridge.State.RUNNING || state == TgWsProxyBridge.State.STARTING
+
+        if (!tgWsEnabled && !bridgeRunningOrStarting) {
+            ProxyController.getInstance().updateBuiltInTgWsProxy(targetConfig.port, "")
+            return
+        }
+
+        operationInProgress = true
+        Utilities.globalQueue.postRunnable {
+            var result: TgWsProxyBridge.StartResult? = null
+            var thrown: Throwable? = null
+            try {
+                result = if (TgWsProxyBridge.getState() == TgWsProxyBridge.State.STOPPED) {
+                    TgWsProxyBridge.ensureStarted(appContext, targetConfig, startService = true)
+                } else {
+                    TgWsProxyBridge.reconfigure(appContext, targetConfig)
+                }
+            } catch (t: Throwable) {
+                thrown = t
+            }
+            AndroidUtilities.runOnUIThread {
+                val okResult = result
+                if (okResult != null && okResult.ok) {
+                    lastError = null
+                    val updatedInfo = ProxyController.getInstance().updateBuiltInTgWsProxy(
+                        okResult.boundPort,
+                        okResult.secretWithPrefix
+                    )
+                    if (isTgWsEnabled()) {
+                        MessagesController.getGlobalMainSettings().edit().apply {
+                            updatedInfo.settings.toSharedPreferences(this)
+                            putBoolean("proxy_enabled", true)
+                            apply()
                         }
-                        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged)
-                    } else {
-                        lastError = result.error
-                        if (parentActivity != null) {
-                            BulletinFactory.of(this).createErrorBulletin(
-                                LocaleController.formatString(
-                                    R.string.TgWsProxyStartFailed,
-                                    result.error ?: "unknown error"
-                                )
-                            ).show()
-                        }
+                        ConnectionsManager.setProxySettings(true, updatedInfo.settings)
                     }
+                    NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged)
+                } else {
+                    val errMsg = okResult?.error ?: thrown?.message ?: "unknown error"
+                    lastError = errMsg
+                    if (isTgWsEnabled()) {
+                        MessagesController.getGlobalMainSettings().edit()
+                            .putBoolean("proxy_enabled", false)
+                            .apply()
+                        ConnectionsManager.setProxySettings(false, null)
+                        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged)
+                    }
+                    if (!fragmentDestroyed && !isFinishing && parentActivity != null) {
+                        BulletinFactory.of(this).createErrorBulletin(
+                            LocaleController.formatString(R.string.TgWsProxyStartFailed, errMsg)
+                        ).show()
+                    }
+                }
+                if (!fragmentDestroyed) {
                     refreshStatusRows()
                 }
+                finishOperationAndRunNext()
             }
-        } else {
-            ProxyController.getInstance().updateBuiltInTgWsProxy(config.port, "")
         }
     }
 
@@ -927,6 +1028,11 @@ class TgWsProxySettingsActivity :
 
     companion object {
         private const val STATS_REFRESH_INTERVAL_MS = 2500L
+
+        private val IPV4_PATTERN: Pattern = Pattern.compile(
+            "^((25[0-5]|2[0-4]\\d|[01]?\\d\\d?)\\.){3}(25[0-5]|2[0-4]\\d|[01]?\\d\\d?)$"
+        )
+        private val IPV6_CHARS_PATTERN: Pattern = Pattern.compile("^[0-9a-fA-F:]+$")
 
         private const val VIEW_TYPE_SHADOW = 0
         private const val VIEW_TYPE_SETTINGS = 1

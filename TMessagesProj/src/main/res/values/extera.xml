@@ -1466,7 +1466,6 @@
     <string name="TgWsProxySettings">TG-WS Proxy Settings</string>
     <string name="TgWsProxyEnable">Enable TG-WS Proxy</string>
     <string name="TgWsProxyStatusLabel">Status</string>
-    <string name="TgWsProxyStatusRunning">Running</string>
     <string name="TgWsProxyStatusRunningOn">Running on %1$s:%2$d</string>
     <string name="TgWsProxyStatusStarting">Starting…</string>
     <string name="TgWsProxyStatusStopping">Stopping…</string>
@@ -1510,7 +1509,7 @@
     <string name="TgWsProxyInvalidPoolSize">Pool size must be between 0 and 16</string>
     <string name="TgWsProxyInvalidBufferSize">Buffer size must be between 4 and 4096 KB</string>
     <string name="TgWsProxyInvalidSecret">Secret must be 32 hexadecimal characters</string>
-    <string name="TgWsProxyInvalidBindIp">Bind IP cannot be empty</string>
+    <string name="TgWsProxyInvalidBindIp">Enter a valid IP address (e.g. 127.0.0.1)</string>
     <string name="TgWsProxyShareBlocked">Built-in local TG-WS Proxy (127.0.0.1) cannot be shared</string>
     <string name="TgWsProxyBuiltInFooter">Runs a local MTProto-over-WebSocket relay on 127.0.0.1 without requiring an external proxy server.</string>
     <string name="TgWsProxyStartFailed">Failed to start TG-WS Proxy: %1$s</string>

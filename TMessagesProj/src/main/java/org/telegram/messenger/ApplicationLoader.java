@@ -43,6 +43,10 @@ import com.exteragram.messenger.debug.FreezeMonitor;
 import com.exteragram.messenger.debug.HeapMonitor;
 import com.exteragram.messenger.debug.LoadMonitor;
 import com.exteragram.messenger.icons.IconManager;
+import com.exteragram.messenger.proxy.ProxyController;
+import com.exteragram.messenger.proxy.TgWsProxyBridge;
+import com.exteragram.messenger.proxy.TgWsProxyConfig;
+import org.telegram.utils.proxy.ProxySettings;
 import com.exteragram.messenger.plugins.utils.NativeCrashHandler;
 import com.exteragram.messenger.plugins.PluginsController;
 import com.exteragram.messenger.security.SensitiveRequestConfirmation;
@@ -608,8 +612,47 @@ public class ApplicationLoader extends Application implements Provider {
                 editor.apply();
 
                 if (!TextUtils.isEmpty(proxyAddress)) {
-                    ConnectionsManager.setProxySettings(true, ProxySettings.fromSharedPreferences(preferences));
-                    NotificationCenter.getGlobalInstance().postNotificationNameOnUIThread(NotificationCenter.proxySettingsChanged);
+                    ProxySettings proxySettings = ProxySettings.fromSharedPreferences(preferences);
+                    if (proxySettings.getType() == ProxySettings.Type.TG_WS) {
+                        TgWsProxyConfig wsConfig = TgWsProxyConfig.load(applicationContext);
+                        Utilities.globalQueue.postRunnable(() -> {
+                            TgWsProxyBridge.StartResult result = TgWsProxyBridge.ensureStarted(applicationContext, wsConfig, true);
+                            AndroidUtilities.runOnUIThread(() -> {
+                                SharedPreferences currentPrefs = MessagesController.getGlobalMainSettings();
+                                boolean stillShouldDisable = ExteraConfig.isProxyDisabledOn(ProxyDisableCondition.VPN) && isVpnEnabled()
+                                        || ExteraConfig.isProxyDisabledOn(ProxyDisableCondition.MOBILE_DATA) && hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                                        || ExteraConfig.isProxyDisabledOn(ProxyDisableCondition.WIFI) && hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+                                if (stillShouldDisable) {
+                                    currentPrefs.edit()
+                                            .putBoolean(PREF_PROXY_AUTO_DISABLED, true)
+                                            .putBoolean("proxy_enabled", false)
+                                            .apply();
+                                    ConnectionsManager.setProxySettings(false, null);
+                                } else if (result.getOk()) {
+                                    SharedConfig.ProxyInfo updatedInfo = ProxyController.getInstance().getCurrentProxy();
+                                    ProxySettings effectiveSettings = (updatedInfo != null && updatedInfo.settings.getType() == ProxySettings.Type.TG_WS)
+                                            ? updatedInfo.settings
+                                            : ProxySettings.fromSharedPreferences(currentPrefs);
+                                    currentPrefs.edit()
+                                            .putBoolean(PREF_PROXY_AUTO_DISABLED, false)
+                                            .putBoolean("proxy_enabled", true)
+                                            .apply();
+                                    ConnectionsManager.setProxySettings(true, effectiveSettings);
+                                } else {
+                                    FileLog.e("TgWsProxyBridge.ensureStarted failed in checkProxyForNetworkState: " + result.getError());
+                                    currentPrefs.edit()
+                                            .putBoolean(PREF_PROXY_AUTO_DISABLED, false)
+                                            .putBoolean("proxy_enabled", false)
+                                            .apply();
+                                    ConnectionsManager.setProxySettings(false, null);
+                                }
+                                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
+                            });
+                        });
+                    } else {
+                        ConnectionsManager.setProxySettings(true, proxySettings);
+                        NotificationCenter.getGlobalInstance().postNotificationNameOnUIThread(NotificationCenter.proxySettingsChanged);
+                    }
                 }
                 return;
             }

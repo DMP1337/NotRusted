@@ -3588,9 +3588,17 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         }
         if (openProxy) {
             AndroidUtilities.runOnUIThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
                 BaseFragment lastFragment = getLastFragment();
+                BaseFragment layerFragment = AndroidUtilities.isTablet() && layersActionBarLayout != null
+                        ? layersActionBarLayout.getLastFragment()
+                        : null;
                 if (!(lastFragment instanceof ProxyListActivity)
-                        && !(lastFragment instanceof com.exteragram.messenger.proxy.TgWsProxySettingsActivity)) {
+                        && !(lastFragment instanceof com.exteragram.messenger.proxy.TgWsProxySettingsActivity)
+                        && !(layerFragment instanceof ProxyListActivity)
+                        && !(layerFragment instanceof com.exteragram.messenger.proxy.TgWsProxySettingsActivity)) {
                     presentFragment(new ProxyListActivity());
                 }
             });

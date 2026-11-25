@@ -128,6 +128,7 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
     private int deleteAllRow;
 
     private boolean tgWsResumed;
+    private boolean tgWsDestroyed;
     private boolean tgWsToggleInProgress;
     private String tgWsLastError;
     private final TgWsProxyBridge.StateListener tgWsStateListener = (state, boundPort, secretWithPrefix) ->
@@ -488,6 +489,7 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
     @Override
     public boolean onFragmentCreate() {
         super.onFragmentCreate();
+        tgWsDestroyed = false;
 
         ProxyController.getInstance().loadProxyList();
         currentConnectionState = ConnectionsManager.getInstance(currentAccount).getConnectionState();
@@ -508,6 +510,7 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
     @Override
     public void onFragmentDestroy() {
         super.onFragmentDestroy();
+        tgWsDestroyed = true;
         tgWsResumed = false;
         AndroidUtilities.cancelRunOnUIThread(tgWsStatsRunnable);
         TgWsProxyBridge.removeListener(tgWsStateListener);
@@ -653,9 +656,7 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
                 editor.apply();
 
                 reapplyCurrentProxySettings();
-                NotificationCenter.getGlobalInstance().removeObserver(ProxyListActivity.this, NotificationCenter.proxySettingsChanged);
-                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
-                NotificationCenter.getGlobalInstance().addWeakObserver(ProxyListActivity.this, NotificationCenter.proxySettingsChanged);
+                postProxySettingsChangedWithoutSelf();
 
                 for (int a = proxyStartRow; a < proxyEndRow; a++) {
                     RecyclerListView.Holder holder = (RecyclerListView.Holder) listView.findViewHolderForAdapterPosition(a);
@@ -736,9 +737,7 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
                     if (proxyController.getCurrentProxy() == null) {
                         useProxySettings = false;
                     }
-                    NotificationCenter.getGlobalInstance().removeObserver(ProxyListActivity.this, NotificationCenter.proxySettingsChanged);
-                    NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
-                    NotificationCenter.getGlobalInstance().addWeakObserver(ProxyListActivity.this, NotificationCenter.proxySettingsChanged);
+                    postProxySettingsChangedWithoutSelf();
                     updateRows(true);
                     if (listAdapter != null) {
                         listAdapter.notifyItemChanged(useProxyRow, ListAdapter.PAYLOAD_CHECKED_CHANGED);
@@ -811,9 +810,7 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
                             if (proxyController.getCurrentProxy() == null) {
                                 useProxySettings = false;
                             }
-                            NotificationCenter.getGlobalInstance().removeObserver(ProxyListActivity.this, NotificationCenter.proxySettingsChanged);
-                            NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
-                            NotificationCenter.getGlobalInstance().addWeakObserver(ProxyListActivity.this, NotificationCenter.proxySettingsChanged);
+                            postProxySettingsChangedWithoutSelf();
                             updateRows(true);
                             if (listAdapter != null) {
                                 if (ProxyController.getInstance().getCurrentProxy() == null) {
@@ -1030,7 +1027,7 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
                         useProxySettings = false;
                         MessagesController.getGlobalMainSettings().edit().putBoolean("proxy_enabled", false).apply();
                         ConnectionsManager.setProxySettings(false, null);
-                        if (getParentActivity() != null) {
+                        if (!tgWsDestroyed && !isFinishing() && getParentActivity() != null) {
                             BulletinFactory.of(ProxyListActivity.this)
                                     .createErrorBulletin(LocaleController.formatString(
                                             R.string.TgWsProxyStartFailed,
@@ -1038,13 +1035,13 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
                                     .show();
                         }
                     }
-                    NotificationCenter.getGlobalInstance().removeObserver(ProxyListActivity.this, NotificationCenter.proxySettingsChanged);
-                    NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
-                    NotificationCenter.getGlobalInstance().addWeakObserver(ProxyListActivity.this, NotificationCenter.proxySettingsChanged);
-                    updateRows(true);
-                    if (listAdapter != null) {
-                        listAdapter.notifyItemChanged(useProxyRow, ListAdapter.PAYLOAD_CHECKED_CHANGED);
-                        listAdapter.notifyItemChanged(tgWsEnableRow);
+                    postProxySettingsChangedWithoutSelf();
+                    if (!tgWsDestroyed && !isFinishing() && getParentActivity() != null) {
+                        updateRows(true);
+                        if (listAdapter != null) {
+                            listAdapter.notifyItemChanged(useProxyRow, ListAdapter.PAYLOAD_CHECKED_CHANGED);
+                            listAdapter.notifyItemChanged(tgWsEnableRow);
+                        }
                     }
                 });
             });
@@ -1055,14 +1052,20 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
             editor.apply();
             ConnectionsManager.setProxySettings(false, null);
             tgWsToggleInProgress = false;
-            NotificationCenter.getGlobalInstance().removeObserver(ProxyListActivity.this, NotificationCenter.proxySettingsChanged);
-            NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
-            NotificationCenter.getGlobalInstance().addWeakObserver(ProxyListActivity.this, NotificationCenter.proxySettingsChanged);
+            postProxySettingsChangedWithoutSelf();
             updateRows(true);
             if (listAdapter != null) {
                 listAdapter.notifyItemChanged(useProxyRow, ListAdapter.PAYLOAD_CHECKED_CHANGED);
                 listAdapter.notifyItemChanged(tgWsEnableRow);
             }
+        }
+    }
+
+    private void postProxySettingsChangedWithoutSelf() {
+        NotificationCenter.getGlobalInstance().removeObserver(ProxyListActivity.this, NotificationCenter.proxySettingsChanged);
+        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
+        if (!tgWsDestroyed && !isFinishing() && getParentActivity() != null) {
+            NotificationCenter.getGlobalInstance().addWeakObserver(ProxyListActivity.this, NotificationCenter.proxySettingsChanged);
         }
     }
 
@@ -1262,7 +1265,13 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
         useProxyShadowRow = rowCount++;
         mainHeaderRow = rowCount++;
         SharedConfig.ProxyInfo currentProxy = ProxyController.getInstance().getCurrentProxy();
-        if (useProxySettings && currentProxy != null && ProxyController.getInstance().getProxyList().size() > 1 && IS_PROXY_ROTATION_AVAILABLE) {
+        int externalProxyCount = 0;
+        for (SharedConfig.ProxyInfo info : ProxyController.getInstance().getProxyList()) {
+            if (info != null && info.settings.getType() != ProxySettings.Type.TG_WS) {
+                externalProxyCount++;
+            }
+        }
+        if (useProxySettings && currentProxy != null && externalProxyCount > 1 && IS_PROXY_ROTATION_AVAILABLE) {
             rotationRow = rowCount++;
             if (SharedConfig.proxyRotationEnabled) {
                 rotationTimeoutRow = rowCount++;
@@ -1331,9 +1340,56 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
 
     private void reapplyCurrentProxySettings() {
         SharedConfig.ProxyInfo currentProxy = ProxyController.getInstance().getCurrentProxy();
-        if (currentProxy != null) {
-            ConnectionsManager.setProxySettings(useProxySettings, currentProxy.settings);
+        if (currentProxy == null) {
+            return;
         }
+        if (useProxySettings && currentProxy.settings.getType() == ProxySettings.Type.TG_WS) {
+            if (tgWsToggleInProgress) {
+                return;
+            }
+            tgWsToggleInProgress = true;
+            TgWsProxyConfig cfg = TgWsProxyConfig.load(ApplicationLoader.applicationContext);
+            Utilities.globalQueue.postRunnable(() -> {
+                TgWsProxyBridge.StartResult result = TgWsProxyBridge.ensureStarted(ApplicationLoader.applicationContext, cfg, true);
+                AndroidUtilities.runOnUIThread(() -> {
+                    tgWsToggleInProgress = false;
+                    if (result.getOk()) {
+                        tgWsLastError = null;
+                        SharedConfig.ProxyInfo updated = ProxyController.getInstance().getCurrentProxy();
+                        if (updated == null || updated.settings.getType() != ProxySettings.Type.TG_WS) {
+                            updated = currentProxy;
+                        }
+                        SharedPreferences.Editor okEditor = MessagesController.getGlobalMainSettings().edit();
+                        updated.settings.toSharedPreferences(okEditor);
+                        okEditor.putBoolean("proxy_enabled", true);
+                        okEditor.apply();
+                        ConnectionsManager.setProxySettings(true, updated.settings);
+                    } else {
+                        tgWsLastError = result.getError();
+                        useProxySettings = false;
+                        MessagesController.getGlobalMainSettings().edit().putBoolean("proxy_enabled", false).apply();
+                        ConnectionsManager.setProxySettings(false, null);
+                        if (!tgWsDestroyed && !isFinishing() && getParentActivity() != null) {
+                            BulletinFactory.of(ProxyListActivity.this)
+                                    .createErrorBulletin(LocaleController.formatString(
+                                            R.string.TgWsProxyStartFailed,
+                                            result.getError() != null ? result.getError() : "unknown error"))
+                                    .show();
+                        }
+                    }
+                    postProxySettingsChangedWithoutSelf();
+                    if (!tgWsDestroyed && !isFinishing() && getParentActivity() != null) {
+                        updateRows(true);
+                        if (listAdapter != null) {
+                            listAdapter.notifyItemChanged(useProxyRow, ListAdapter.PAYLOAD_CHECKED_CHANGED);
+                            listAdapter.notifyItemChanged(tgWsEnableRow);
+                        }
+                    }
+                });
+            });
+            return;
+        }
+        ConnectionsManager.setProxySettings(useProxySettings, currentProxy.settings);
     }
 
     private void updateVisibleCheckCellColors() {
