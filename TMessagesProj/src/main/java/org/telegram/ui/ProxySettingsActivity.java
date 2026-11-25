@@ -48,6 +48,7 @@ import androidx.core.graphics.ColorUtils;
 
 import com.exteragram.messenger.ExteraConfig;
 import com.exteragram.messenger.proxy.ProxyController;
+import com.exteragram.messenger.proxy.TgWsProxySettingsActivity;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
@@ -125,6 +126,7 @@ public class ProxySettingsActivity extends BaseFragment {
     private ClipboardManager clipboardManager;
 
     private boolean addingNewProxy;
+    private boolean redirectedToTgWs;
 
     private SharedConfig.ProxyInfo currentProxyInfo;
 
@@ -195,9 +197,24 @@ public class ProxySettingsActivity extends BaseFragment {
 
     private ClipboardManager.OnPrimaryClipChangedListener clipChangedListener = this::updatePasteCell;
 
+    private boolean isTgWsProxyInfo() {
+        return currentProxyInfo != null
+                && currentProxyInfo.settings != null
+                && currentProxyInfo.settings.getType() == ProxySettings.Type.TG_WS;
+    }
+
     @Override
     public void onResume() {
         super.onResume();
+        if (isTgWsProxyInfo() && !redirectedToTgWs) {
+            redirectedToTgWs = true;
+            AndroidUtilities.runOnUIThread(() -> {
+                if (!isFinishing() && getParentLayout() != null) {
+                    presentFragment(new TgWsProxySettingsActivity(), true);
+                }
+            });
+            return;
+        }
         AndroidUtilities.requestAdjustResize(getParentActivity(), classGuid);
         clipboardManager.addPrimaryClipChangedListener(clipChangedListener);
         updatePasteCell();
@@ -229,7 +246,7 @@ public class ProxySettingsActivity extends BaseFragment {
                 if (id == -1) {
                     finishFragment();
                 } else if (id == done_button) {
-                    if (getParentActivity() == null) {
+                    if (getParentActivity() == null || isTgWsProxyInfo()) {
                         return;
                     }
                     String proxyName = inputFields[FIELD_NAME].getText().toString().trim();
@@ -764,6 +781,9 @@ public class ProxySettingsActivity extends BaseFragment {
     }
 
     private void setProxyType(int type, boolean animated, Runnable onTransitionEnd) {
+        if (type < 0 || type >= typeCell.length) {
+            type = TYPE_MTPROTO;
+        }
         if (currentType != type) {
             currentType = type;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {

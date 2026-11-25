@@ -1803,6 +1803,11 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         String conferenceSlug = null;
         boolean forceNotInternalForApps = intent.getBooleanExtra(EXTRA_FORCE_NOT_INTERNAL_APPS, false);
         boolean forceRequest = intent.getBooleanExtra(EXTRA_FORCE_REQUEST, false);
+        boolean openProxy = false;
+        if ((flags & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0 && !restore && intent.getBooleanExtra("open_proxy", false)) {
+            openProxy = true;
+            intent.removeExtra("open_proxy");
+        }
 
         photoPathsArray = null;
         videoPath = null;
@@ -3580,6 +3585,16 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     rightActionBarLayout.rebuildFragments(INavigationLayout.REBUILD_FLAG_REBUILD_LAST);
                 }
             }
+        }
+        if (openProxy) {
+            AndroidUtilities.runOnUIThread(() -> {
+                BaseFragment lastFragment = getLastFragment();
+                if (!(lastFragment instanceof ProxyListActivity)
+                        && !(lastFragment instanceof com.exteragram.messenger.proxy.TgWsProxySettingsActivity)) {
+                    presentFragment(new ProxyListActivity());
+                }
+            });
+            pushOpened = true;
         }
         if (isVoipAnswerIntent) {
             if (intent != null && VOIP_ANSWER_TOKEN.equals(intent.getStringExtra(EXTRA_VOIP_ANSWER_TOKEN))) {
