@@ -1,0 +1,182 @@
+use jni::objects::{JClass, JString};
+use jni::sys::{jint, jstring};
+use jni::JNIEnv;
+
+fn jstring_to_string(env: &mut JNIEnv, s: JString) -> String {
+    if s.is_null() {
+        return String::new();
+    }
+    match env.get_string(&s) {
+        Ok(js) => js.into(),
+        Err(_) => {
+            let _ = env.exception_clear();
+            String::new()
+        }
+    }
+}
+
+fn string_to_jstring(env: &mut JNIEnv, s: &str) -> jstring {
+    match env.new_string(s) {
+        Ok(js) => js.into_raw(),
+        Err(_) => {
+            let _ = env.exception_clear();
+            std::ptr::null_mut()
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_exteragram_messenger_proxy_TgWsProxyBridge_nativeStartProxy(
+    mut env: JNIEnv,
+    _class: JClass,
+    host: JString,
+    port: jint,
+    dc_ips: JString,
+    secret: JString,
+    verbose: jint,
+) -> jint {
+    let host = jstring_to_string(&mut env, host);
+    let dc_ips = jstring_to_string(&mut env, dc_ips);
+    let secret = jstring_to_string(&mut env, secret);
+    crate::start_proxy_rs(&host, port as u16, &dc_ips, &secret, verbose != 0) as jint
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_exteragram_messenger_proxy_TgWsProxyBridge_nativeStopProxy(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jint {
+    crate::stop_proxy_rs() as jint
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_exteragram_messenger_proxy_TgWsProxyBridge_nativeSetPoolSize(
+    _env: JNIEnv,
+    _class: JClass,
+    size: jint,
+) {
+    crate::set_pool_size_rs(size);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_exteragram_messenger_proxy_TgWsProxyBridge_nativeSetBufferSizeKb(
+    _env: JNIEnv,
+    _class: JClass,
+    kb: jint,
+) {
+    crate::set_buffer_size_kb_rs(kb);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_exteragram_messenger_proxy_TgWsProxyBridge_nativeSetCfProxyCacheDir(
+    mut env: JNIEnv,
+    _class: JClass,
+    cache_dir: JString,
+) {
+    let dir = jstring_to_string(&mut env, cache_dir);
+    crate::set_cf_proxy_cache_dir_rs(&dir);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_exteragram_messenger_proxy_TgWsProxyBridge_nativeSetCfProxyConfig(
+    mut env: JNIEnv,
+    _class: JClass,
+    enabled: jint,
+    priority: jint,
+    user_domain: JString,
+) {
+    let domain = jstring_to_string(&mut env, user_domain);
+    crate::set_cf_proxy_config_rs(enabled != 0, priority, &domain);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_exteragram_messenger_proxy_TgWsProxyBridge_nativeSetCfWorkerDomains(
+    mut env: JNIEnv,
+    _class: JClass,
+    domains: JString,
+) {
+    let raw = jstring_to_string(&mut env, domains);
+    crate::set_cf_worker_domains_rs(&raw);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_exteragram_messenger_proxy_TgWsProxyBridge_nativeSetFakeTlsDomain(
+    mut env: JNIEnv,
+    _class: JClass,
+    domain: JString,
+) {
+    let d = jstring_to_string(&mut env, domain);
+    crate::set_fake_tls_domain_rs(&d);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_exteragram_messenger_proxy_TgWsProxyBridge_nativeSetDisableSecure(
+    _env: JNIEnv,
+    _class: JClass,
+    enabled: jint,
+) {
+    crate::set_disable_secure_rs(enabled != 0);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_exteragram_messenger_proxy_TgWsProxyBridge_nativeSetForceTestDc(
+    _env: JNIEnv,
+    _class: JClass,
+    enabled: jint,
+) {
+    crate::set_force_test_dc_rs(enabled != 0);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_exteragram_messenger_proxy_TgWsProxyBridge_nativeSetProxyProtocol(
+    _env: JNIEnv,
+    _class: JClass,
+    enabled: jint,
+) {
+    crate::set_proxy_protocol_rs(enabled != 0);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_exteragram_messenger_proxy_TgWsProxyBridge_nativeSetSecret(
+    mut env: JNIEnv,
+    _class: JClass,
+    secret: JString,
+) {
+    let s = jstring_to_string(&mut env, secret);
+    crate::set_secret_rs(&s);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_exteragram_messenger_proxy_TgWsProxyBridge_nativeGetSecretWithPrefix(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let full = crate::get_secret_with_prefix_rs();
+    string_to_jstring(&mut env, &full)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_exteragram_messenger_proxy_TgWsProxyBridge_nativeGetStats(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let stats = crate::config::STATS.summary();
+    string_to_jstring(&mut env, &stats)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_exteragram_messenger_proxy_TgWsProxyBridge_nativeGetLogs(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let logs = crate::config::get_logs();
+    string_to_jstring(&mut env, &logs)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_exteragram_messenger_proxy_TgWsProxyBridge_nativeClearLogs(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    crate::config::clear_logs();
+}

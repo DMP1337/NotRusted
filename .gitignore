@@ -44,3 +44,7 @@ API_KEYS*
 **.project
 **/.settings
 **.classpath
+
+# Built tgwsproxy Rust artifacts
+TMessagesProj/jniLibs/arm64-v8a/libtgwsproxy.so
+native/tgwsproxy/target/

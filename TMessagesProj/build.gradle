@@ -440,3 +440,53 @@ androidComponents {
         }
     }
 }
+
+tasks.register('buildTgWsProxyArm64', Exec) {
+    group = 'build'
+    description = 'Builds native tgwsproxy Rust crate for arm64-v8a via cargo-ndk'
+
+    def crateDir = file("${rootDir}/native/tgwsproxy")
+    def cargoManifest = file("${rootDir}/native/tgwsproxy/Cargo.toml")
+    def jniLibsOut = file("${projectDir}/jniLibs")
+    def isWindows = System.getProperty('os.name').toLowerCase().contains('win')
+    def userProfile = System.getenv('USERPROFILE') ?: System.getProperty('user.home')
+    def cargoHomeBin = new File(userProfile, '.cargo/bin')
+    def cargoExe = new File(cargoHomeBin, isWindows ? 'cargo.exe' : 'cargo')
+    def cargoCmd = cargoExe.exists() ? cargoExe.absolutePath : 'cargo'
+
+    def ndkDirProvider = androidComponents.sdkComponents.ndkDirectory
+    def ndkVersionStr = android.ndkVersion
+
+    workingDir crateDir
+    inputs.file(cargoManifest)
+    inputs.file(file("${rootDir}/native/tgwsproxy/Cargo.lock"))
+    inputs.dir(file("${rootDir}/native/tgwsproxy/src"))
+    outputs.file(file("${jniLibsOut}/arm64-v8a/libtgwsproxy.so"))
+
+    doFirst {
+        jniLibsOut.mkdirs()
+        def ndkDir = ndkDirProvider.orNull?.asFile?.absolutePath
+                ?: System.getenv('ANDROID_NDK_HOME')
+                ?: {
+                    def sdk = System.getenv('ANDROID_HOME') ?: System.getenv('ANDROID_SDK_ROOT')
+                    sdk ? new File(sdk, "ndk/${ndkVersionStr}").absolutePath : null
+                }()
+        if (ndkDir == null || !new File(ndkDir).exists()) {
+            throw new GradleException("Android NDK directory not found (resolved: ${ndkDir})")
+        }
+        environment 'ANDROID_NDK_HOME', ndkDir
+        def curPath = System.getenv('PATH') ?: ''
+        if (cargoHomeBin.exists() && !curPath.contains(cargoHomeBin.absolutePath)) {
+            environment 'PATH', "${cargoHomeBin.absolutePath}${File.pathSeparator}${curPath}"
+        }
+    }
+
+    commandLine cargoCmd, 'ndk', '-t', 'arm64-v8a', '-o', jniLibsOut.absolutePath,
+            'build', '--release', '--manifest-path', cargoManifest.absolutePath
+}
+
+tasks.configureEach { task ->
+    if ((task.name ==~ /merge.*Arm64.*JniLibFolders/) || (task.name ==~ /merge.*Afat.*JniLibFolders/)) {
+        task.dependsOn(tasks.named('buildTgWsProxyArm64'))
+    }
+}
