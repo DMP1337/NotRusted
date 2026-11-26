@@ -266,6 +266,9 @@ android {
     }
     bundle.language.enableSplit false
     dependenciesInfo.includeInApk false
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
 }
 
 androidComponents {
@@ -418,6 +421,7 @@ dependencies {
     implementation "io.github.immat0x1:simplifiles:0.1.6"
 
     compileOnly 'org.checkerframework:checker-qual:4.4.0'
+    testImplementation 'junit:junit:4.13.2'
 
     constraints {
         implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk7:2.3.20") { because("part of kotlin-stdlib") }

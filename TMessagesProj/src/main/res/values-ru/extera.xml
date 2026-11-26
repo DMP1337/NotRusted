@@ -1668,4 +1668,12 @@
     <string name="PluginsImportInvalid">Это не резервная копия плагинов</string>
     <string name="PluginsRetryHooks">Включить хуки снова</string>
     <string name="PluginsHooksBrokenInfo">Приложение дважды упало при запуске движка хуков, поэтому хуки плагинов выключены. Нажмите, чтобы попробовать снова — сработает после перезапуска.</string>
+
+    <!-- AyuGram Engine -->
+    <string name="OEAyuPlayedTodayAt">прослушано в %s</string>
+    <string name="OEAyuPlayedYesterdayAt">прослушано вчера в %s</string>
+    <string name="OEAyuPlayedDateTimeAt">прослушано %1$s в %2$s</string>
+    <string name="OEAyuForwardLoadingMedia">Загрузка медиа</string>
+    <string name="OEAyuForwardLoadingCount">Файлов: %1$d из %2$d</string>
+    <string name="OEAyuForwardLoadFailed">Не удалось загрузить медиа для пересылки</string>
 </resources>

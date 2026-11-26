@@ -44,6 +44,7 @@ import com.exteragram.messenger.plugins.PluginsController
 import com.exteragram.messenger.translator.TranslatorUtils
 import com.exteragram.messenger.utils.chats.DoubleTapUtils
 import com.exteragram.messenger.utils.network.RemoteUtils
+import com.radolyn.ayugram.AyuConfig
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import org.telegram.messenger.AndroidUtilities.dp
@@ -204,7 +205,11 @@ val editor: SharedPreferences.Editor = preferences.edit()
 private val sync = Any()
 private var configLoaded = false
 
-val backupKeys: Array<BackupItem> get() = registeredKeys.toTypedArray()
+val backupKeys: Array<BackupItem>
+    get() {
+        AyuConfig.ensureBackupKeysRegistered()
+        return registeredKeys.toTypedArray()
+    }
 
 // General
 var translationProvider by IntegerPref(0)
@@ -533,6 +538,7 @@ fun loadConfig() {
         migrateInlineResults()
 
         TranslatorUtils.ensureTargetLanguageCompatibleWithProvider()
+        AyuConfig.init()
 
         configLoaded = true
     }
@@ -542,6 +548,7 @@ fun reloadConfig() {
     synchronized(sync) {
         configLoaded = false
         allDelegates.forEach { it.invalidate() }
+        AyuConfig.reload()
         loadConfig()
     }
 }

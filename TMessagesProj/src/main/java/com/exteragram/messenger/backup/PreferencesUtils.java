@@ -34,6 +34,12 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.radolyn.ayugram.AyuConfig;
+import com.radolyn.ayugram.filters.AyuFilter;
+import com.radolyn.ayugram.messages.AyuSavePreferences;
+import com.radolyn.ayugram.utils.AyuGhostPreferences;
+import com.radolyn.ayugram.utils.LocalPeerColorHelper;
+import com.radolyn.ayugram.utils.LocalPremiumStatusHelper;
 
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
@@ -171,6 +177,12 @@ public class PreferencesUtils {
         PillStackConfig.getEditor().clear().apply();
         ExteraConfig.getEditor().clear().apply();
         ExteraConfig.reloadConfig();
+        AyuConfig.reload();
+        AyuFilter.rebuildCache();
+        AyuGhostPreferences.clearCache();
+        LocalPeerColorHelper.clearCache();
+        LocalPremiumStatusHelper.clearCache();
+        AyuSavePreferences.reloadFromConfig();
         PillStackConfig.reloadConfig();
     }
 
@@ -333,6 +345,8 @@ public class PreferencesUtils {
             case "mediaColumnsCount" -> n >= 2 && n <= 9;
             case "bubbleRadius" -> n >= 0 && n <= 17;
             case "fons_size" -> n >= 12 && n <= 30;
+            case "saveDeletedExceptionsMode", "saveEditedExceptionsMode" -> n >= 0 && n <= 1;
+            case "deletedMarkColor" -> true;
             default -> false;
         };
     }
@@ -361,6 +375,12 @@ public class PreferencesUtils {
             case "mainMenuHiddenItems" -> {
                 return isExpectedMainMenuLayout(value, false);
             }
+            case "deletedMarkText", "customEditedMark" -> {
+                return value.length() <= 256;
+            }
+            case "regexFilters", "regexChatFilters", "regexFiltersExcludedDialogs", "shadowBanUsersData" -> {
+                return isExpectedJsonArray(value);
+            }
         }
         if (AiConfig.CONFIG_NAME.equals(config) && key.equals("roles")) {
             return isExpectedRoles(value);
@@ -380,8 +400,26 @@ public class PreferencesUtils {
         return !TextUtils.isEmpty(value);
     }
 
+    private boolean isExpectedJsonArray(String value) {
+        try {
+            JsonElement element = gson.fromJson(value, JsonElement.class);
+            return element != null && element.isJsonArray();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private boolean isExpectedStringSet(String key, JsonElement element) {
-        if (!key.equals("pinnedPlugins") || !element.isJsonArray() || element.getAsJsonArray().size() > 1000) {
+        boolean isIdSet = key.equals("saveDeletedExclusions")
+                || key.equals("saveEditedExclusions")
+                || key.equals("ghostReadExclusions")
+                || key.equals("ghostTypingExclusions")
+                || key.equals("shadowBanIds");
+        if (!key.equals("pinnedPlugins") && !isIdSet) {
+            return false;
+        }
+        int limit = isIdSet ? 10000 : 1000;
+        if (!element.isJsonArray() || element.getAsJsonArray().size() > limit) {
             return false;
         }
         HashSet<String> values = new HashSet<>();
@@ -390,7 +428,16 @@ public class PreferencesUtils {
                 return false;
             }
             String value = entry.getAsString();
-            if (TextUtils.isEmpty(value) || value.length() > 255 || !values.add(value)) {
+            if (isIdSet) {
+                try {
+                    Long.parseLong(value);
+                } catch (NumberFormatException e) {
+                    return false;
+                }
+                if (!values.add(value)) {
+                    return false;
+                }
+            } else if (TextUtils.isEmpty(value) || value.length() > 255 || !values.add(value)) {
                 return false;
             }
         }
@@ -558,6 +605,12 @@ public class PreferencesUtils {
         }
 
         ExteraConfig.reloadConfig();
+        AyuConfig.reload();
+        AyuFilter.rebuildCache();
+        AyuGhostPreferences.clearCache();
+        LocalPeerColorHelper.clearCache();
+        LocalPremiumStatusHelper.clearCache();
+        AyuSavePreferences.reloadFromConfig();
         PillStackConfig.setConfigLoaded(false);
         CustomPillStore.reload();
         PillStackConfig.reloadConfig();
