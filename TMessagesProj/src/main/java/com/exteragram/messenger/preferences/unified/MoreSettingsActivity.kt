@@ -234,10 +234,11 @@ class MoreSettingsActivity : BasePreferencesActivity() {
                     }
                 }.start()
             }
-            setOnDismissListener {
+        }.also { dialog ->
+            showDialog(dialog) {
                 deleteAccountTimer?.cancel()
                 deleteAccountTimer = null
             }
-        }.also { showDialog(it) }
+        }
     }
 }
