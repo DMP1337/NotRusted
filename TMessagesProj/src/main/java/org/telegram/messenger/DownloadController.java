@@ -21,6 +21,9 @@ import android.util.SparseArray;
 import androidx.annotation.NonNull;
 import androidx.collection.LongSparseArray;
 
+import com.radolyn.ayugram.AyuConfig;
+import com.radolyn.ayugram.filters.AyuFilter;
+
 import org.telegram.SQLite.SQLiteCursor;
 import org.telegram.SQLite.SQLitePreparedStatement;
 import org.telegram.tgnet.NativeByteBuffer;
@@ -605,6 +608,9 @@ public class DownloadController extends BaseController implements NotificationCe
     }
 
     public boolean canDownloadMedia(MessageObject messageObject) {
+        if (messageObject.getDocument() != null && AyuFilter.isFiltered(messageObject, null)) {
+            return false;
+        }
         if (messageObject.type == MessageObject.TYPE_STORY) {
             if (!SharedConfig.isAutoplayVideo()) return false;
             TLRPC.TL_messageMediaStory mediaStory = (TLRPC.TL_messageMediaStory) MessageObject.getMedia(messageObject);
@@ -662,6 +668,9 @@ public class DownloadController extends BaseController implements NotificationCe
         }
         if (messageObject.isHiddenSensitive())
             return 0;
+        if (messageObject.getDocument() != null && AyuFilter.isFiltered(messageObject, null)) {
+            return 0;
+        }
         return canDownloadMediaInternal(messageObject);
     }
 
@@ -680,6 +689,9 @@ public class DownloadController extends BaseController implements NotificationCe
         }
         if (messageObject.isHiddenSensitive())
             return 0;
+        if (messageObject.getDocument() != null && AyuFilter.isFiltered(messageObject, null)) {
+            return 0;
+        }
         return canDownloadMediaInternal(messageObject, overrideSize);
     }
 
@@ -859,6 +871,9 @@ public class DownloadController extends BaseController implements NotificationCe
     public int canDownloadMedia(TLRPC.Message message) {
         if (message == null || message.media instanceof TLRPC.TL_messageMediaStory) {
             return canPreloadStories() ? 2 : 0;
+        }
+        if (AyuConfig.getFiltersEnabled() && AyuFilter.isFiltered(new MessageObject(currentAccount, message, false, false), null)) {
+            return 0;
         }
         int type;
         boolean isVideo;
@@ -1563,7 +1578,7 @@ public class DownloadController extends BaseController implements NotificationCe
             }
             if (removed) {
                 getNotificationCenter().postNotificationName(NotificationCenter.onDownloadingFilesChanged);
-                if (reason == 0) {
+                if (reason == 0 && !parentObject.isAyuDeleted()) {
                     NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.showBulletin, Bulletin.TYPE_ERROR, LocaleController.formatString("MessageNotFound", R.string.MessageNotFound));
                 } else if (reason == -1) {
                     LaunchActivity.checkFreeDiscSpaceStatic(2);

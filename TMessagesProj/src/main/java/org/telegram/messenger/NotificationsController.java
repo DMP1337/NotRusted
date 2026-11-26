@@ -53,6 +53,9 @@ import android.util.SparseArray;
 import android.util.SparseBooleanArray;
 
 import androidx.collection.LongSparseArray;
+
+import com.radolyn.ayugram.AyuConfig;
+import com.radolyn.ayugram.filters.AyuFilter;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.app.Person;
@@ -1151,6 +1154,15 @@ public class NotificationsController extends BaseController implements Notificat
                     if (BuildVars.LOGS_ENABLED) {
                         FileLog.d("skipped message because 1");
                     }
+                    continue;
+                }
+                if (AyuConfig.getHideFromBlocked() && getMessagesController().blockePeers.indexOfKey(messageObject.getFromChatId()) >= 0 || AyuFilter.isCustomFilteredPeer(messageObject.getFromChatId())) {
+                    continue;
+                }
+                if (AyuFilter.isBlockedChannel(messageObject.getFromChatId())) {
+                    continue;
+                }
+                if (!messageObject.isOauthPush && AyuFilter.isFiltered(messageObject, null)) {
                     continue;
                 }
                 if (messageObject.isStoryPush) {
@@ -5486,6 +5498,15 @@ public class NotificationsController extends BaseController implements Notificat
                     final long messageTopicId = MessageObject.getTopicId(currentAccount, messageObject.messageOwner, isForum);
                     if (topicId != messageTopicId) {
                         FileLog.d("showExtraNotifications: ["+dialogId+"] continue; topic id is not equal: topicId=" + topicId + " messageTopicId=" + messageTopicId + "; selfId=" + getUserConfig().getClientUserId());
+                        continue;
+                    }
+                    if (AyuConfig.getHideFromBlocked() && getMessagesController().blockePeers.indexOfKey(messageObject.getFromChatId()) >= 0 || AyuFilter.isCustomFilteredPeer(messageObject.getFromChatId())) {
+                        continue;
+                    }
+                    if (AyuFilter.isBlockedChannel(messageObject.getFromChatId())) {
+                        continue;
+                    }
+                    if (!messageObject.isOauthPush && AyuFilter.isFiltered(messageObject, null)) {
                         continue;
                     }
                     String message = getShortStringForMessage(messageObject, senderName, preview);

@@ -171,6 +171,7 @@ import org.telegram.ui.LinkManager;
 import org.telegram.tgnet.tl.TL_iv;
 import org.telegram.tgnet.tl.TL_stars;
 import org.telegram.tgnet.tl.TL_stories;
+import com.radolyn.ayugram.AyuConfig;
 import org.telegram.ui.ActionBar.MessageDrawable;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.AvatarSpan;
@@ -1899,6 +1900,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
     public final ChatMessageTransitionParams transitionParams = new ChatMessageTransitionParams(this);
     boolean edited;
+    public boolean ayuDeleted;
     boolean imageDrawn;
     private boolean photoImageOutOfBounds;
 
@@ -16558,29 +16560,31 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
      * before a cell lays it out (RichWidgetBlock#estimateSafeArea).
      */
     public static CharSequence timeString(MessageObject current, MessageObject message, boolean edited, int editDate) {
+        CharSequence result;
         if (current.notime || current.isSponsored() || current.isQuickReply() || current.isWelcomeMessage()) {
             return "";
         } else if (current.scheduled && current.messageOwner.date == 0x7FFFFFFE) {
             return "";
         } else if (current.realDate != 0) {
-            return LocaleController.formatSmallDateChat(current.realDate) + ", " + LocaleController.getInstance().getFormatterDay().format((long) (current.realDate) * 1000);
+            result = LocaleController.formatSmallDateChat(current.realDate) + ", " + LocaleController.getInstance().getFormatterDay().format((long) (current.realDate) * 1000);
         } else if (current.isRepostPreview) {
-            return LocaleController.formatSmallDateChat(message.messageOwner.date) + ", " + LocaleController.getInstance().getFormatterDay().format((long) (message.messageOwner.date) * 1000);
+            result = LocaleController.formatSmallDateChat(message.messageOwner.date) + ", " + LocaleController.getInstance().getFormatterDay().format((long) (message.messageOwner.date) * 1000);
         } else if (edited) {
             boolean replaceEditedWithIcon = ExteraConfig.getReplaceEditedWithIcon();
             if (AppGlobalConfig.getInstance(current.currentAccount).messagePrimaryEditedDate.get()) {
                 if (editDate == 0 && current.isEditing()) {
                     editDate = ConnectionsManager.getInstance(current.currentAccount).getCurrentTime();
                 }
-                return replaceEditedWithIcon ?
+                result = replaceEditedWithIcon ?
                         new SpannableStringBuilder(ChatUtils.getEditedIcon())
                                 .append(" ")
                                 .append(LocaleController.formatDateAudio(editDate, true)) :
                         LocaleController.formatPmEditedDate(editDate);
+            } else {
+                result = new SpannableStringBuilder(replaceEditedWithIcon ? ChatUtils.getEditedIcon() : getString(R.string.EditedMessage))
+                        .append(" ")
+                        .append(LocaleController.getInstance().getFormatterDay().format((long) (message.messageOwner.date) * 1000));
             }
-            return new SpannableStringBuilder(replaceEditedWithIcon ? ChatUtils.getEditedIcon() : getString(R.string.EditedMessage))
-                    .append(" ")
-                    .append(LocaleController.getInstance().getFormatterDay().format((long) (message.messageOwner.date) * 1000));
         } else if (current.isSaved && current.messageOwner.fwd_from != null && (current.messageOwner.fwd_from.date != 0 || current.messageOwner.fwd_from.saved_date != 0)
                 // A widget keeps its time alone in Saved Messages: the pill over its corner stays short.
                 && !(MessageObject.getMedia(current.messageOwner) instanceof TLRPC.TL_messageMediaWidget)) {
@@ -16588,9 +16592,22 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             if (date == 0) {
                 date = current.messageOwner.fwd_from.date;
             }
-            return LocaleController.formatSeenDate(date);
+            result = LocaleController.formatSeenDate(date);
+        } else {
+            result = LocaleController.getInstance().getFormatterDay().format((long) (message.messageOwner.date) * 1000);
         }
-        return LocaleController.getInstance().getFormatterDay().format((long) (message.messageOwner.date) * 1000);
+        if (current.isAyuDeleted()) {
+            CharSequence mark;
+            if (AyuConfig.getUseDeletedMarkIcon()) {
+                mark = ChatUtils.getDeletedIcon();
+            } else if (!TextUtils.isEmpty(AyuConfig.getDeletedMarkText())) {
+                mark = AyuConfig.getDeletedMarkText();
+            } else {
+                mark = getString(R.string.DeletedMessage);
+            }
+            return new SpannableStringBuilder(mark).append(" ").append(result);
+        }
+        return result;
     }
 
     void measureTime(MessageObject messageObject) {
@@ -16688,6 +16705,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 }
             }
         }
+        ayuDeleted = currentMessageObject != null && currentMessageObject.isAyuDeleted();
         timeString = timeString(currentMessageObject, messageObject, edited, currentMessagesGroup != null ? currentMessagesGroup.getMaxEditDate() : messageObject.messageOwner.edit_date);
         if (currentMessageObject.messageOwner.video_processing_pending) {
             timeString = formatString(R.string.ScheduledTimeApprox, timeString);
@@ -16695,7 +16713,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
         int additionalDrawableWidth = 0;
         if (edited && ExteraConfig.getReplaceEditedWithIcon()) {
-            additionalDrawableWidth = Theme.chat_pencilIconDrawable.getIntrinsicWidth();
+            additionalDrawableWidth += Theme.chat_pencilIconDrawable.getIntrinsicWidth();
+        }
+        if (messageObject != null && messageObject.isAyuDeleted() && AyuConfig.getUseDeletedMarkIcon()) {
+            additionalDrawableWidth += dp(14);
         }
 
         currentTimeString = new SpannableStringBuilder(timeString);
@@ -19542,6 +19563,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             if (fromParent) {
                 alphaInternal *= getAlpha();
             }
+            if (currentMessageObject != null && currentMessageObject.isAyuDeleted() && AyuConfig.getTranslucentDeletedMessages()) {
+                alphaInternal *= 0.75f;
+            }
             if (hasSelectionOverlay()) {
 //                if ((isPressed() && isCheckPressed || !isCheckPressed && isPressed) && !textIsSelectionMode()) {
 //                    currentSelectedBackgroundAlpha = 1f;
@@ -20818,13 +20842,17 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             currentBackgroundDrawable.setTop(keyboardHeight, w, h, (int) parentViewTopOffset, blurredViewTopOffset, blurredViewBottomOffset, pinnedTop, pinnedBottom);
             currentBackgroundDrawable.setBotButtonsBottom(hasInlineBotButtons());
             Drawable currentBackgroundShadowDrawable = currentBackgroundDrawable.getShadowDrawable();
+            float bgAlpha = getAlpha();
+            if (currentMessageObject != null && currentMessageObject.isAyuDeleted() && AyuConfig.getTranslucentDeletedMessages()) {
+                bgAlpha *= 0.75f;
+            }
             if (currentBackgroundShadowDrawable != null) {
-                currentBackgroundShadowDrawable.setAlpha((int) (getAlpha() * 255));
+                currentBackgroundShadowDrawable.setAlpha((int) (bgAlpha * 255));
                 currentBackgroundShadowDrawable.setBounds(left, top, right, bottom);
                 currentBackgroundShadowDrawable.draw(canvas);
                 currentBackgroundShadowDrawable.setAlpha(255);
             }
-            currentBackgroundDrawable.setAlpha((int) (getAlpha() * 255));
+            currentBackgroundDrawable.setAlpha((int) (bgAlpha * 255));
             currentBackgroundDrawable.setBounds(left, top, right, bottom);
             currentBackgroundDrawable.drawCached(canvas, backgroundCacheParams, widePosts);
             currentBackgroundDrawable.setAlpha(255);

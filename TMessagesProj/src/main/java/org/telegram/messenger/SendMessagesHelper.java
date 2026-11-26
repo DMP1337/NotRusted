@@ -55,6 +55,11 @@ import com.exteragram.messenger.plugins.PluginsController;
 import com.exteragram.messenger.plugins.hooks.PluginsHooks;
 import com.exteragram.messenger.utils.text.LocaleUtils;
 import com.exteragram.messenger.utils.media.MediaUtils;
+import com.radolyn.ayugram.AyuConfig;
+import com.radolyn.ayugram.proprietary.DeletedReplyQuote;
+import com.radolyn.ayugram.utils.AyuGhostPreferences;
+import com.radolyn.ayugram.utils.AyuGhostUtils;
+import com.radolyn.ayugram.utils.AyuState;
 
 import org.json.JSONObject;
 import org.telegram.messenger.audioinfo.AudioInfo;
@@ -1713,6 +1718,9 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             } else if (scheduled) {
                 mode = ChatActivity.MODE_SCHEDULED;
             }
+            for (int i = 0; i < messageIds.size(); i++) {
+                AyuState.permitDeleteMessage(dialogId, messageIds.get(i));
+            }
             getMessagesController().deleteMessages(messageIds, null, null, dialogId, topicId, false, mode);
         }
     }
@@ -2251,6 +2259,10 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     ) {
         if (messages == null || messages.isEmpty()) {
             return 0;
+        }
+        if (scheduleDate == 0 && payStars == 0 && monoForumPeerId == 0 && suggestionParams == null && shouldGhostSchedule(peer)) {
+            return sendMessage(messages, peer, forwardFromMyName, hideCaption, notify, getConnectionsManager().getCurrentTime() + 10, scheduleRepeatPeriod,
+                    replyToTopMsg, video_timestamp, payStars, monoForumPeerId, suggestionParams);
         }
         int sendResult = 0;
         long myId = getUserConfig().getClientUserId();
@@ -3920,6 +3932,15 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         return sendVote(messageObject, answers, finishRunnable, true);
     }
 
+    private void markReadOnInteraction(int messageId, TLRPC.InputPeer peer) {
+        if (messageId != 0 && AyuConfig.getMarkReadAfterSend() && !AyuConfig.getSendReadMessagePackets()) {
+            Long dialogId = AyuGhostUtils.getDialogId(peer);
+            if (dialogId != null && !AyuGhostPreferences.getGhostModeReadExclusion(dialogId)) {
+                AyuGhostUtils.markReadOnServer(messageId, peer, false);
+            }
+        }
+    }
+
     public int sendVote(final MessageObject messageObject, final ArrayList<TLRPC.PollAnswer> answers, final Runnable finishRunnable, boolean processUpdates) {
         if (messageObject == null) {
             return 0;
@@ -3944,6 +3965,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             options = new byte[0];
         }
         waitingForVote.put(key, options);
+        markReadOnInteraction(req.msg_id, req.peer);
         return getConnectionsManager().sendRequest(req, (response, error) -> {
             if (error == null) {
                 voteSendTime.put(messageObject.getPollId(), 0L);
@@ -4047,6 +4069,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             req.flags |= 2;
             req.big = true;
         }
+        markReadOnInteraction(req.msg_id, req.peer);
         getConnectionsManager().sendRequest(req, (response, error) -> {
             if (response != null) {
                 getMessagesController().processUpdates((TLRPC.Updates) response, false);
@@ -4453,6 +4476,31 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
 
     private final PluginsHooks hooks = PluginsController.getInstance();
 
+    private boolean shouldSendAsGhostScheduled(SendMessageParams params, long peer, String quickReplyShortcut, int quickReplyShortcutId) {
+        if (params.retryMessageObject != null || params.sendingStory != null || params.invoice != null || params.game != null
+                || params.stars > 0 || params.payStars > 0 || params.monoForumPeer != 0 || params.suggestionParams != null
+                || quickReplyShortcut != null || quickReplyShortcutId != 0
+                || (params.sendMessageChatArguments != null && params.sendMessageChatArguments.welcomeMessageChatId != 0)) {
+            return false;
+        }
+        return shouldGhostSchedule(peer);
+    }
+
+    private boolean shouldGhostSchedule(long peer) {
+        if (!AyuConfig.getGhostScheduledSend() || AyuConfig.getSendOnlinePackets()) {
+            return false;
+        }
+        if (peer == 0 || DialogObject.isEncryptedDialog(peer) || peer == UserConfig.getInstance(currentAccount).getClientUserId()
+                || AyuGhostPreferences.getGhostModeTypingExclusion(peer)) {
+            return false;
+        }
+        if (peer > 0) {
+            TLRPC.User user = getMessagesController().getUser(peer);
+            return user != null && !user.bot;
+        }
+        return true;
+    }
+
     public void sendMessage(SendMessageParams sendMessageParams) {
         SendMessageParams modifiedParams = hooks.executeSendMessageHook(currentAccount, sendMessageParams);
         if (modifiedParams != null) {
@@ -4461,6 +4509,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             return;
         }
 
+        DeletedReplyQuote.rewrite(currentAccount, sendMessageParams);
         LocaleUtils.replaceCustomEmojis(currentAccount, sendMessageParams.peer, sendMessageParams.entities);
 
         final SendMessageChatArguments sendMessageChatArguments = sendMessageParams.sendMessageChatArguments != null ?
@@ -4506,6 +4555,10 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         final int quick_reply_shortcut_id = sendMessageParams.quick_reply_shortcut_id != 0 ?
             sendMessageParams.quick_reply_shortcut_id :
             sendMessageChatArguments.quickReplyShortcutId;
+
+        if (scheduleDate == 0 && shouldSendAsGhostScheduled(sendMessageParams, peer, quick_reply_shortcut, quick_reply_shortcut_id)) {
+            scheduleDate = ConnectionsManager.getInstance(currentAccount).getCurrentTime() + 10;
+        }
 
         long stars = sendMessageParams.stars;
         int pollIndex = sendMessageParams.pollIndex;

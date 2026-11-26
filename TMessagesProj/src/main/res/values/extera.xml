@@ -1730,4 +1730,10 @@
     <string name="OEAyuForwardLoadingMedia">Loading media</string>
     <string name="OEAyuForwardLoadingCount">Files: %1$d of %2$d</string>
     <string name="OEAyuForwardLoadFailed">Couldn\'t load media for forwarding</string>
+    <string name="AskBeforeOpeningStoryTitle">Open Story</string>
+    <string name="AskBeforeOpeningStoryGhost">Open in Ghost Mode</string>
+    <string name="AskBeforeOpeningStoryNormal">Open Normally</string>
+    <string name="DeleteKeepLocally">Keep locally in history</string>
+    <string name="GhostReadMessage">Mark as read</string>
+    <string name="BurnTtlMessage">Save &amp; burn</string>
 </resources>

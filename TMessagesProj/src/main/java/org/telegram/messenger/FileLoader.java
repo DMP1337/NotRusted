@@ -11,6 +11,8 @@ package org.telegram.messenger;
 import android.text.TextUtils;
 import android.util.SparseArray;
 
+import com.radolyn.ayugram.utils.AyuFileLocation;
+
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
@@ -1467,6 +1469,17 @@ public class FileLoader extends BaseController {
             } else if (attach instanceof TLRPC.TL_secureFile || attach instanceof SecureDocument) {
                 dir = getDirectory(MEDIA_DIR_CACHE);
             }
+        }
+        if (attach instanceof TLRPC.PhotoSize photoSize) {
+            if (photoSize.location instanceof AyuFileLocation ayuFileLocation) {
+                return new File(ayuFileLocation.path);
+            }
+        } else if (attach instanceof TLRPC.TL_videoSize videoSize) {
+            if (videoSize.location instanceof AyuFileLocation ayuFileLocation) {
+                return new File(ayuFileLocation.path);
+            }
+        } else if (attach instanceof AyuFileLocation ayuFileLocation) {
+            return new File(ayuFileLocation.path);
         }
         if (dir == null) {
             return new File("");

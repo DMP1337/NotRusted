@@ -115,6 +115,8 @@ import com.exteragram.messenger.utils.ui.tabs.TabsVisibilityAnimator;
 import com.exteragram.messenger.utils.text.LocaleUtils;
 import com.exteragram.messenger.translator.TranslatorUtils;
 import com.exteragram.messenger.utils.system.VibratorUtils;
+import com.radolyn.ayugram.AyuConfig;
+import com.radolyn.ayugram.utils.LastSeenHelper;
 
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
@@ -2935,6 +2937,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             askAboutContacts = MessagesController.getGlobalNotificationsSettings().getBoolean("askAboutContacts", true);
             SharedConfig.loadProxyList();
         }
+        LastSeenHelper.preload();
 
         observersGroup = getNotificationCenter().createObserversGroup(this);
 
@@ -3117,6 +3120,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     private Drawable premiumStar;
+    private Drawable ghostDrawable;
 
     public void updateStatus(TLRPC.User user, boolean animated) {
         if (statusDrawable == null || actionBar == null) {
@@ -3124,6 +3128,38 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
         if (dialogStoriesCell != null) {
             dialogStoriesCell.updateStatus(user, animated);
+        }
+        if (AyuConfig.isGhostModeActive() && AyuConfig.getShowGhostModeStatus()) {
+            if (ghostDrawable == null) {
+                ghostDrawable = getContext().getResources().getDrawable(R.drawable.ayu_ghost).mutate();
+                ghostDrawable = new AnimatedEmojiDrawable.WrapSizeDrawable(ghostDrawable, dp(20), dp(20)) {
+                    @Override
+                    public void draw(@NonNull Canvas canvas) {
+                        canvas.save();
+                        canvas.translate(dp(-1), dp(1));
+                        super.draw(canvas);
+                        canvas.restore();
+                    }
+                };
+            }
+            int color = getThemedColor(Theme.key_profile_verifiedBackground);
+            ghostDrawable.setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN));
+            statusDrawable.set(ghostDrawable, animated);
+            statusDrawable.setParticles(false, animated);
+            statusDrawableGiftId = null;
+            actionBar.setRightDrawableOnClick(null);
+            if (!ExteraConfig.getHideActionBarStatus()) {
+                SimpleTextView titleTextView = actionBar.getTitleTextView();
+                if (titleTextView != null && titleTextView.getRightDrawable() != statusDrawable) {
+                    titleTextView.setRightDrawable(statusDrawable);
+                    statusDrawable.setParentView(titleTextView);
+                }
+            }
+            statusDrawable.setColor(color);
+            if (animatedStatusView != null) {
+                animatedStatusView.setColor(color);
+            }
+            return;
         }
         Long emojiStatusId = UserObject.getEmojiStatusDocumentId(user);
         statusDrawableGiftId = null;
@@ -7336,6 +7372,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         if (dialogStoriesCell != null) {
             dialogStoriesCell.onResume();
         }
+        updateStatus(UserConfig.getInstance(currentAccount).getCurrentUser(), false);
         if (rightSlidingDialogContainer != null) {
             rightSlidingDialogContainer.onResume();
         }

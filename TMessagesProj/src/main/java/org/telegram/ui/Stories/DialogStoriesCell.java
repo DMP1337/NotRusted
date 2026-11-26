@@ -53,6 +53,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.exteragram.messenger.ExteraConfig;
 import com.exteragram.messenger.TabIconsMode;
 import com.exteragram.messenger.utils.text.LocaleUtils;
+import com.radolyn.ayugram.AyuConfig;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BotWebViewVibrationEffect;
@@ -2298,13 +2299,35 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
     }
 
     private Drawable premiumStar;
+    private Drawable ghostDrawable;
 
     public void updateStatus(TLRPC.User user, boolean animated) {
         if (statusDrawable == null || actionBar == null) {
             return;
         }
+        if (AyuConfig.isGhostModeActive() && AyuConfig.getShowGhostModeStatus() && !ExteraConfig.getHideActionBarStatus()) {
+            if (ghostDrawable == null) {
+                ghostDrawable = getContext().getResources().getDrawable(R.drawable.ayu_ghost).mutate();
+                ghostDrawable = new AnimatedEmojiDrawable.WrapSizeDrawable(ghostDrawable, dp(20), dp(20)) {
+                    @Override
+                    public void draw(@NonNull Canvas canvas) {
+                        canvas.save();
+                        canvas.translate(dp(-1), dp(1));
+                        super.draw(canvas);
+                        canvas.restore();
+                    }
+                };
+            }
+            int color = getThemedColor(Theme.key_profile_verifiedBackground);
+            ghostDrawable.setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN));
+            statusDrawable.set(ghostDrawable, animated);
+            statusDrawable.setParticles(false, animated);
+            statusDrawable.setColor(color);
+            emojiStatusView.invalidate();
+            return;
+        }
         Long emojiStatusId = UserObject.getEmojiStatusDocumentId(user);
-        final boolean hidden = ExteraConfig.getHideActionBarStatus() || !UserConfig.getInstance(currentAccount).isPremium();
+        final boolean hidden = ExteraConfig.getHideActionBarStatus() || !UserConfig.getInstance(currentAccount).isPremiumOrLocal();
         if (hidden) {
             statusDrawable.set((Drawable) null, animated);
             statusDrawable.setParticles(false, animated);

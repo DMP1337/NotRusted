@@ -77,7 +77,7 @@ public class ChatUtils {
     private static final ChatUtils[] Instance = new ChatUtils[UserConfig.MAX_ACCOUNT_COUNT];
     private static final Object[] lockObjects = new Object[UserConfig.MAX_ACCOUNT_COUNT];
     private static final CharsetDecoder textDecoder = StandardCharsets.UTF_8.newDecoder();
-    private static SpannableStringBuilder editedIcon, channelIcon;
+    private static SpannableStringBuilder editedIcon, channelIcon, deletedIcon;
     private static final int MESSAGE_FLAG_HAS_REACTIONS = TLObject.FLAG_20;
 
     static {
@@ -100,6 +100,19 @@ public class ChatUtils {
             editedIcon.setSpan(pencil, 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         return editedIcon;
+    }
+
+    public static CharSequence getDeletedIcon() {
+        if (deletedIcon == null) {
+            var drawable = androidx.core.content.ContextCompat.getDrawable(org.telegram.messenger.ApplicationLoader.applicationContext, R.drawable.msg_delete_solar_12);
+            if (drawable != null) {
+                deletedIcon = new SpannableStringBuilder("\u200D");
+                var span = new ColoredImageSpan(drawable.mutate());
+                span.setTranslateX(-AndroidUtilities.dp(1));
+                deletedIcon.setSpan(span, 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
+        return deletedIcon != null ? deletedIcon : LocaleController.getString(R.string.DeletedMessage);
     }
 
     public static CharSequence getChannelIcon() {

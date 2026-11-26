@@ -69,6 +69,7 @@ import com.exteragram.messenger.AvatarCornerType;
 import com.exteragram.messenger.ExteraConfig;
 import com.exteragram.messenger.utils.folders.FolderRoles;
 import com.exteragram.messenger.badges.BadgesController;
+import com.radolyn.ayugram.AyuConfig;
 
 import java.util.ArrayList;
 
@@ -788,8 +789,13 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
                 }
             } else {
                 if (currentUser.id == UserConfig.getInstance(currentAccount).getClientUserId() || currentUser.status != null && currentUser.status.expires > ConnectionsManager.getInstance(currentAccount).getCurrentTime() || MessagesController.getInstance(currentAccount).onlinePrivacy.containsKey(currentUser.id)) {
-                    statusTextView.setTextColor(statusOnlineColor);
-                    statusTextView.setText(getString(R.string.Online));
+                    if (currentUser.id == UserConfig.getInstance(currentAccount).getClientUserId() && (!AyuConfig.getSendOnlinePackets() || AyuConfig.getSendOfflinePacketAfterOnline())) {
+                        statusTextView.setTextColor(statusColor);
+                        statusTextView.setText(getString(R.string.VoipOfflineTitle));
+                    } else {
+                        statusTextView.setTextColor(statusOnlineColor);
+                        statusTextView.setText(getString(R.string.Online));
+                    }
                 } else {
                     statusTextView.setTextColor(statusColor);
                     statusTextView.setText(LocaleController.formatUserStatus(currentAccount, currentUser));

@@ -168,6 +168,7 @@ import com.exteragram.messenger.utils.media.VideoSubtitlesHelper;
 import com.exteragram.messenger.translator.TranslatorUtils;
 import com.exteragram.messenger.utils.ui.PopupUtils;
 import com.exteragram.messenger.utils.ui.predictiveback.PredictiveBackAnimationHelper;
+import com.radolyn.ayugram.AyuConfig;
 import com.exteragram.messenger.utils.system.SystemUtils;
 import com.exteragram.messenger.icons.SvgDocumentPreview;
 import com.google.android.gms.cast.framework.CastContext;
@@ -4820,6 +4821,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         } else if (id == NotificationCenter.messagesDeleted) {
             boolean scheduled = (Boolean) args[2];
             if (scheduled) {
+                return;
+            }
+            if (AyuConfig.getSaveDeletedMessages()) {
                 return;
             }
             long channelId = (Long) args[1];

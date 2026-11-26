@@ -103,6 +103,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.collection.LongSparseArray;
 import androidx.core.content.ContextCompat;
+
+import com.radolyn.ayugram.proprietary.DeletedReplyQuote;
 import androidx.core.graphics.ColorUtils;
 import androidx.core.math.MathUtils;
 import androidx.core.view.ContentInfoCompat;
@@ -723,6 +725,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     private boolean destroyed;
 
     private MessageObject editingMessageObject;
+    private DeletedReplyQuote.Prefix editingQuotePrefix;
     private boolean editingCaption;
 
     private TL_account.TL_businessChatLink editingBusinessLink;
@@ -8356,6 +8359,10 @@ public class ChatActivityEnterView extends FrameLayout implements
             return;
         }
         ArrayList<TLRPC.MessageEntity> entities = MediaDataController.getInstance(currentAccount).getEntities(message, supportsSendingNewEntities());
+        if (editingQuotePrefix != null) {
+            entities = editingQuotePrefix.prependEntities(message[0], entities);
+            message[0] = editingQuotePrefix.prepend(message[0]);
+        }
         if (!TextUtils.equals(message[0], editingMessageObject.messageText) || entities != null && !entities.isEmpty() || !editingMessageObject.messageOwner.entities.isEmpty() || editingMessageObject.messageOwner.media instanceof TLRPC.TL_messageMediaWebPage) {
             editingMessageObject.editingMessage = message[0];
             editingMessageObject.editingMessageEntities = entities;
@@ -10611,6 +10618,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         createMessageEditText();
         boolean hadEditingMessage = editingMessageObject != null;
         editingMessageObject = messageObject;
+        editingQuotePrefix = null;
         editingCaption = caption;
         CharSequence textToSetWithKeyboard;
         if (editingMessageObject != null) {
@@ -10722,6 +10730,14 @@ public class ChatActivityEnterView extends FrameLayout implements
 
                 ArrayList<TLRPC.MessageEntity> entities = editingMessageObject.messageOwner.entities;
                 textToSetWithKeyboard = applyMessageEntities(entities, editingText, fontMetricsInt);
+                DeletedReplyQuote.Prefix quotePrefix = DeletedReplyQuote.prefix(currentAccount, editingMessageObject);
+                if (quotePrefix != null && textToSetWithKeyboard.length() >= quotePrefix.text.length()
+                        && TextUtils.equals(textToSetWithKeyboard.subSequence(0, quotePrefix.text.length()).toString(), quotePrefix.text)) {
+                    int quoteLength = quotePrefix.text.length();
+                    int cut = quoteLength < textToSetWithKeyboard.length() && textToSetWithKeyboard.charAt(quoteLength) == '\n' ? quoteLength + 1 : quoteLength;
+                    textToSetWithKeyboard = new SpannableStringBuilder(textToSetWithKeyboard, cut, textToSetWithKeyboard.length());
+                    editingQuotePrefix = quotePrefix;
+                }
             } else {
                 textToSetWithKeyboard = "";
             }

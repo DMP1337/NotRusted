@@ -73,6 +73,7 @@ import java.util.TimeZone;
 
 import com.exteragram.messenger.ExteraConfig;
 import com.exteragram.messenger.utils.text.LocaleUtils;
+import com.radolyn.ayugram.utils.LastSeenHelper;
 
 public class LocaleController {
 
@@ -3255,11 +3256,11 @@ public class LocaleController {
                 if (user.status.expires == -1) {
                     return getString("Invisible", R.string.Invisible);
                 } else if (user.status.expires == -100 || user.status.expires == -1000) {
-                    return getString("Lately", R.string.Lately);
+                    return LastSeenHelper.getFormattedLastSeenOrDefault(user, madeShorter, getString("Lately", R.string.Lately), relative);
                 } else if (user.status.expires == -101 || user.status.expires == -1001) {
-                    return getString("WithinAWeek", R.string.WithinAWeek);
+                    return LastSeenHelper.getFormattedLastSeenOrDefault(user, madeShorter, getString("WithinAWeek", R.string.WithinAWeek), relative);
                 } else if (user.status.expires == -102 || user.status.expires == -1002) {
-                    return getString("WithinAMonth", R.string.WithinAMonth);
+                    return LastSeenHelper.getFormattedLastSeenOrDefault(user, madeShorter, getString("WithinAMonth", R.string.WithinAMonth), relative);
                 } else {
                     return formatDateOnline(user.status.expires, madeShorter, relative);
                 }

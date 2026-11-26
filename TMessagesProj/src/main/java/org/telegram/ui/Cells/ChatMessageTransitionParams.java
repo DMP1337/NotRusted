@@ -17,6 +17,8 @@ import android.text.SpannableStringBuilder;
 import android.text.StaticLayout;
 import android.text.TextUtils;
 
+import com.radolyn.ayugram.AyuConfig;
+
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.R;
 import org.telegram.messenger.RichMessageLayout;
@@ -318,7 +320,7 @@ public class ChatMessageTransitionParams {
         lastDrawingSideMenuEnabled = cell.isSideMenuEnabled;
         lastDrawingTextBlocks = cell.currentMessageObject != null ? cell.currentMessageObject.textLayoutBlocks : null;
         lastDrawingTextWidth = cell.currentMessageObject != null ? cell.currentMessageObject.textWidth : 0;
-        lastDrawingEdited = cell.edited;
+        lastDrawingEdited = cell.edited || cell.ayuDeleted;
         lastDrawingRichLayout = cell.currentMessageObject != null ? cell.currentMessageObject.richLayout : null;
 
         lastDrawingCaptionX = cell.captionX;
@@ -538,8 +540,19 @@ public class ChatMessageTransitionParams {
                 changed = true;
             }
         }
-        if (cell.edited && !lastDrawingEdited && cell.timeLayout != null) {
-            String editedStr = getString("EditedMessage", R.string.EditedMessage);
+        if ((cell.edited || cell.ayuDeleted) && !lastDrawingEdited && cell.timeLayout != null) {
+            String customStr = AyuConfig.getCustomEditedMark();
+            String customStrFin = TextUtils.isEmpty(customStr) ? getString("EditedMessage", R.string.EditedMessage) : customStr;
+            String deletedStr = AyuConfig.getDeletedMarkText();
+            String deletedStrFin = TextUtils.isEmpty(deletedStr) ? getString(R.string.DeletedMessage) : deletedStr;
+            String editedStr;
+            if (cell.edited && !cell.ayuDeleted) {
+                editedStr = customStrFin;
+            } else if (!cell.edited) {
+                editedStr = deletedStrFin;
+            } else {
+                editedStr = customStrFin + " " + deletedStrFin;
+            }
             CharSequence text = cell.timeLayout.getText();
             int i = text.toString().indexOf(editedStr);
             if (i >= 0) {
@@ -563,7 +576,7 @@ public class ChatMessageTransitionParams {
                 changed = true;
             }
             cell.accessibilityText = null;
-        } else if (!cell.edited && lastDrawingEdited && cell.timeLayout != null) {
+        } else if (!(cell.edited || cell.ayuDeleted) && lastDrawingEdited && cell.timeLayout != null) {
             animateTimeLayout = lastTimeLayout;
             animateEditedWidthDiff = cell.timeWidth - lastTimeWidth;
             animateEditedEnter = true;

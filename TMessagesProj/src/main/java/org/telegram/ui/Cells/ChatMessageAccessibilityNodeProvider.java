@@ -32,6 +32,8 @@ import android.view.accessibility.AccessibilityNodeProvider;
 
 import androidx.annotation.NonNull;
 
+import com.radolyn.ayugram.filters.ReactionFilter;
+
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.utils.code.highlight.CodeHighlighting;
 import org.telegram.messenger.FileLoader;
@@ -347,15 +349,16 @@ class ChatMessageAccessibilityNodeProvider extends AccessibilityNodeProvider {
                     sb.append(formatPluralString("AccDescrNumberOfReplies", cell.getRepliesCount()));
                 }
                 if (cell.currentMessageObject.messageOwner.reactions != null && cell.currentMessageObject.messageOwner.reactions.results != null) {
-                    if (cell.currentMessageObject.messageOwner.reactions.results.size() == 1) {
-                        TLRPC.ReactionCount reaction = cell.currentMessageObject.messageOwner.reactions.results.get(0);
+                    java.util.ArrayList<TLRPC.ReactionCount> visibleReactionCounts = ReactionFilter.getReactionCounts(cell.currentAccount, cell.currentMessageObject.getDialogId(), cell.currentMessageObject.messageOwner.reactions);
+                    if (visibleReactionCounts.size() == 1) {
+                        TLRPC.ReactionCount reaction = visibleReactionCounts.get(0);
                         String emoticon = reaction.reaction instanceof TLRPC.TL_reactionEmoji ? ((TLRPC.TL_reactionEmoji) reaction.reaction).emoticon : "";
                         if (reaction.count == 1) {
                             sb.append("\n");
                             boolean isMe = false;
                             String userName = "";
                             if (cell.currentMessageObject.messageOwner.reactions.recent_reactions != null && cell.currentMessageObject.messageOwner.reactions.recent_reactions.size() == 1) {
-                                TLRPC.MessagePeerReaction recentReaction = cell.currentMessageObject.messageOwner.reactions.recent_reactions.get(0);
+                                TLRPC.MessagePeerReaction recentReaction = ReactionFilter.getFirstReaction(cell.currentAccount, cell.currentMessageObject.getDialogId(), cell.currentMessageObject.messageOwner.reactions);
                                 if (recentReaction != null) {
                                     TLRPC.User user = MessagesController.getInstance(cell.currentAccount).getUser(MessageObject.getPeerId(recentReaction.peer_id));
                                     isMe = UserObject.isUserSelf(user);
@@ -373,11 +376,11 @@ class ChatMessageAccessibilityNodeProvider extends AccessibilityNodeProvider {
                             sb.append("\n");
                             sb.append(formatPluralString("AccDescrNumberOfPeopleReactions", reaction.count, emoticon));
                         }
-                    } else {
+                    } else if (!visibleReactionCounts.isEmpty()) {
                         sb.append(getString("Reactions", R.string.Reactions)).append((": "));
-                        final int count = cell.currentMessageObject.messageOwner.reactions.results.size();
+                        final int count = visibleReactionCounts.size();
                         for (int i = 0; i < count; ++i) {
-                            TLRPC.ReactionCount reactionCount = cell.currentMessageObject.messageOwner.reactions.results.get(i);
+                            TLRPC.ReactionCount reactionCount = visibleReactionCounts.get(i);
                             String emoticon = reactionCount.reaction instanceof TLRPC.TL_reactionEmoji ? ((TLRPC.TL_reactionEmoji) reactionCount.reaction).emoticon : "";
                             if (reactionCount != null) {
                                 sb.append(emoticon).append(" ").append(reactionCount.count + "");

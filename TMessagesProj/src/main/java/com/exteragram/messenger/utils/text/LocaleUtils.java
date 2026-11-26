@@ -38,6 +38,7 @@ import androidx.core.content.ContextCompat;
 import com.exteragram.messenger.ExteraConfig;
 import com.exteragram.messenger.utils.network.RemoteUtils;
 import com.exteragram.messenger.utils.ui.ColorRectSpan;
+import com.radolyn.ayugram.AyuConfig;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
@@ -511,7 +512,7 @@ public class LocaleUtils {
     }
 
     public static boolean canUseLocalPremiumEmojis(int account) {
-        return RemoteUtils.getBooleanConfigValue(RemoteUtils.LOCAL_PREMIUM_EMOJIS, false) && !UserConfig.getInstance(account).isPremium();
+        return (AyuConfig.getLocalPremium() || RemoteUtils.getBooleanConfigValue(RemoteUtils.LOCAL_PREMIUM_EMOJIS, false)) && !UserConfig.getInstance(account).isPremium();
     }
 
     public static Spannable createCopySpan(BaseFragment fragment) {

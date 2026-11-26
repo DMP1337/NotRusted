@@ -113,6 +113,8 @@ import org.telegram.ui.community.CommunityUtils;
 import org.telegram.ui.web.BotWebViewContainer;
 import org.telegram.utils.code.highlight.CodeHighlighting;
 
+import com.radolyn.ayugram.filters.ReactionFilter;
+
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.StringReader;
@@ -729,7 +731,7 @@ public class MessageObject {
         if (messageOwner.reactions == null || messageOwner.reactions.recent_reactions == null || messageOwner.reactions.recent_reactions.isEmpty()) {
             return null;
         }
-        return messageOwner.reactions.recent_reactions.get(0);
+        return ReactionFilter.getFirstReaction(currentAccount, getDialogId(), messageOwner.reactions);
     }
 
     public void markPollVotesAsRead() {
@@ -4185,7 +4187,7 @@ public class MessageObject {
     }
 
     public boolean hasReactions() {
-        return messageOwner.reactions != null && !messageOwner.reactions.results.isEmpty();
+        return ReactionFilter.hasReactions(currentAccount, messageOwner);
     }
 
     public boolean hasReaction(ReactionsLayoutInBubble.VisibleReaction reaction) {
@@ -4193,7 +4195,7 @@ public class MessageObject {
         for (int i = 0; i < messageOwner.reactions.results.size(); ++i) {
             TLRPC.ReactionCount rc = messageOwner.reactions.results.get(i);
             if (reaction.isSame(rc.reaction)) {
-                return true;
+                return !ReactionFilter.shouldFilter(currentAccount, messageOwner) || ReactionFilter.getReactionCount(currentAccount, getDialogId(), messageOwner.reactions, rc) > 0;
             }
         }
         return false;
@@ -12030,7 +12032,7 @@ public class MessageObject {
     public boolean canForwardMessage() {
         if (isQuickReply()) return false;
         if (type == TYPE_GIFT_STARS || type == TYPE_GIFT_THEME_UPDATE || type == TYPE_SUGGEST_BIRTHDAY || type == TYPE_GIFT_OFFER || type == TYPE_SHARING_OFFER || type == TYPE_COMMUNITY_CHANGED) return false;
-        return !(messageOwner instanceof TLRPC.TL_message_secret) && !needDrawBluredPreview() && !isLiveLocation() && type != MessageObject.TYPE_PHONE_CALL && !isSponsored() && !messageOwner.noforwards;
+        return !(messageOwner instanceof TLRPC.TL_message_secret) && !needDrawBluredPreview() && !isLiveLocation() && type != MessageObject.TYPE_PHONE_CALL && !isSponsored() && !messageOwner.noforwards && !isAyuDeleted();
     }
 
     public boolean canEditMedia() {
@@ -12161,7 +12163,8 @@ public class MessageObject {
     public boolean canDeleteMessage(boolean inScheduleMode, TLRPC.Chat chat) {
         return (
             isStory() && messageOwner != null && messageOwner.dialog_id == UserConfig.getInstance(currentAccount).getClientUserId() ||
-            eventId == 0 && sponsoredId == null && canDeleteMessage(currentAccount, inScheduleMode, messageOwner, chat) || isEphemeral()
+            eventId == 0 && sponsoredId == null && canDeleteMessage(currentAccount, inScheduleMode, messageOwner, chat) || isEphemeral() ||
+            isAyuDeleted()
         );
     }
 

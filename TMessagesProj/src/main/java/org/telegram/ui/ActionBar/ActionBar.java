@@ -58,6 +58,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.exteragram.messenger.ExteraConfig;
 import com.exteragram.messenger.utils.ui.ActionBarTitleCollapseHelper;
 import com.exteragram.messenger.utils.ui.ChatHeaderUiHelper;
+import com.radolyn.ayugram.AyuConfig;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LiteMode;
@@ -910,7 +911,7 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
     }
 
     private Drawable getVisibleTitleRightDrawable(Drawable rightDrawable) {
-        if (rightDrawable == null || ExteraConfig.getHideActionBarStatus() || !UserConfig.getInstance(UserConfig.selectedAccount).isPremium()) {
+        if (rightDrawable == null || ExteraConfig.getHideActionBarStatus() || !(UserConfig.getInstance(UserConfig.selectedAccount).isPremiumOrLocal() || (AyuConfig.isGhostModeActive() && AyuConfig.getShowGhostModeStatus()))) {
             return null;
         }
         if (rightDrawable instanceof AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable && ((AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable) rightDrawable).isEmpty()) {

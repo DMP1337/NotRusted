@@ -1676,4 +1676,10 @@
     <string name="OEAyuForwardLoadingMedia">Загрузка медиа</string>
     <string name="OEAyuForwardLoadingCount">Файлов: %1$d из %2$d</string>
     <string name="OEAyuForwardLoadFailed">Не удалось загрузить медиа для пересылки</string>
+    <string name="AskBeforeOpeningStoryTitle">Открыть историю</string>
+    <string name="AskBeforeOpeningStoryGhost">Открыть в режиме призрака</string>
+    <string name="AskBeforeOpeningStoryNormal">Открыть обычно</string>
+    <string name="DeleteKeepLocally">Сохранить локально в истории</string>
+    <string name="GhostReadMessage">Отметить прочитанным</string>
+    <string name="BurnTtlMessage">Сохранить и сжечь</string>
 </resources>

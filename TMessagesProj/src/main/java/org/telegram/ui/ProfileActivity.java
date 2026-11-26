@@ -175,6 +175,7 @@ import com.exteragram.messenger.utils.chats.ChatUtils;
 import com.exteragram.messenger.translator.TranslatorUtils;
 import com.exteragram.messenger.utils.network.RemoteUtils;
 import com.exteragram.messenger.utils.system.VibratorUtils;
+import com.radolyn.ayugram.AyuConfig;
 
 import org.telegram.PhoneFormat.PhoneFormat;
 import org.telegram.messenger.AccountInstance;
@@ -12301,6 +12302,12 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 } else {
                     if (userInfo != null && userInfo.stars_rating != null && userInfo.stars_rating.stars < 0) {
                         newString2 = getString(R.string.StarRatingLevelNegative).toLowerCase(Locale.ROOT);
+                    } else if (!AyuConfig.getSendOnlinePackets() || AyuConfig.getSendOfflinePacketAfterOnline()) {
+                        if (user.status instanceof TLRPC.TL_userStatusOffline && user.status.expires > 0 && user.status.expires <= getConnectionsManager().getCurrentTime()) {
+                            newString2 = LocaleController.formatUserStatus(currentAccount, user, null, shortStatus ? new boolean[1] : null, new boolean[]{true});
+                        } else {
+                            newString2 = getString(R.string.VoipOfflineTitle);
+                        }
                     } else {
                         newString2 = LocaleController.getString(R.string.Online);
                     }
@@ -12517,6 +12524,12 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     // the status is hidden over the fallback photo, which the description explains
                     if (userInfo != null && userInfo.stars_rating != null && userInfo.stars_rating.stars < 0) {
                         newString2 = getString(R.string.StarRatingLevelNegative).toLowerCase(Locale.ROOT);
+                    } else if (!AyuConfig.getSendOnlinePackets() || AyuConfig.getSendOfflinePacketAfterOnline()) {
+                        if (user.status instanceof TLRPC.TL_userStatusOffline && user.status.expires > 0 && user.status.expires <= getConnectionsManager().getCurrentTime()) {
+                            newString2 = LocaleController.formatUserStatus(currentAccount, user, null, shortStatus ? new boolean[1] : null, new boolean[]{true});
+                        } else {
+                            newString2 = getString(R.string.VoipOfflineTitle);
+                        }
                     } else {
                         newString2 = LocaleController.getString(R.string.Online);
                     }
@@ -17669,7 +17682,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     private void updateEditColorIcon() {
         if (getContext() == null || editColorItem == null) return;
-        if (getUserConfig().isPremium()) {
+        if (getUserConfig().isPremiumOrLocal()) {
             otherItem.showSubItem(edit_color);
             editColorItem.setIcon(R.drawable.menu_profile_colors);
         } else {

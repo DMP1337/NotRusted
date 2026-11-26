@@ -37,6 +37,9 @@ import android.widget.ImageView;
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
 
+import com.radolyn.ayugram.AyuConfig;
+import com.radolyn.ayugram.utils.LastSeenHelper;
+
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.ChatObject;
@@ -646,6 +649,9 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
                     args.putLong("user_id", user.id);
                     if (timeItem != null && !monoforum) {
                         args.putLong("dialog_id", parentFragment.getDialogId());
+                    }
+                    if (!user.bot && AyuConfig.getSaveLocalLastSeen()) {
+                        LastSeenHelper.saveLastSeenFromLoadedMessages(user.id, UserConfig.getInstance(parentFragment.getCurrentAccount()).getClientUserId(), parentFragment.messages, parentFragment.getChatAdapter());
                     }
                 }
                 if (UserObject.isBotForum(user)) {

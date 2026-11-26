@@ -19,6 +19,8 @@ import android.view.View;
 import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.radolyn.ayugram.utils.AyuState;
+
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BotWebViewVibrationEffect;
 import org.telegram.messenger.ChatObject;
@@ -1126,9 +1128,15 @@ public class DeleteMessagesBottomSheet extends BottomSheetWithRecyclerListView {
             }
         } else {
             if (!supergroupMessageIds.isEmpty()) {
+                for (int i = 0; i < supergroupMessageIds.size(); i++) {
+                    AyuState.permitDeleteMessage(-inChat.id, supergroupMessageIds.get(i));
+                }
                 MessagesController.getInstance(currentAccount).deleteMessages(supergroupMessageIds, null, null, -inChat.id, topicId, false, mode);
             }
             if (!groupMessageIds.isEmpty()) {
+                for (int i = 0; i < groupMessageIds.size(); i++) {
+                    AyuState.permitDeleteMessage(mergeDialogId, groupMessageIds.get(i));
+                }
                 MessagesController.getInstance(currentAccount).deleteMessages(groupMessageIds, null, null, mergeDialogId, topicId, true, mode);
             }
         }
@@ -1157,6 +1165,7 @@ public class DeleteMessagesBottomSheet extends BottomSheetWithRecyclerListView {
         report.forEachSelected((participant, i) -> {
             final ArrayList<Integer> ids = messages.stream()
                     .filter(msg -> msg.messageOwner.peer_id != null && msg.messageOwner.peer_id.chat_id != -mergeDialogId)
+                    .filter(msg -> !msg.isAyuDeleted())
                     .filter(msg -> {
                         if (participant instanceof TLRPC.User) {
                             return msg.messageOwner.from_id.user_id == ((TLRPC.User) participant).id;
