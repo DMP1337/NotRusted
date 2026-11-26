@@ -40,6 +40,16 @@ class PluginsConstants private constructor() {
         const val ON_APP_EVENT = "on_app_event"
         const val ON_PLUGIN_LOAD = "on_plugin_load"
         const val ON_PLUGIN_UNLOAD = "on_plugin_unload"
+
+        const val KEY_PLUGIN_PERMS_PREFIX = "plugin_perms_"
+        const val KEY_PLUGIN_LEVEL_PREFIX = "plugin_level_"
+        const val KEY_UNSAFE_MODE = "plugins_unsafe_mode"
+        const val KEY_WATCHDOG_STRIKES_PREFIX = "watchdog_strikes_"
+        const val KEY_WATCHDOG_CRASHED = "watchdog_crashed"
+        const val KEY_WATCHDOG_MUTED_PREFIX = "watchdog_muted_"
+        const val KEY_WATCHDOG_EARLY_CRASHES = "watchdog_early_crashes"
+        const val KEY_SAFE_MODE_AUTO = "safe_mode_auto"
+        const val SETTINGS_PREFS_PREFIX = "plugin_settings_"
     }
 
     class Settings private constructor() {

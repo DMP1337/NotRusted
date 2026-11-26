@@ -37,6 +37,10 @@ class Plugin(
     @Volatile
     private var isNotResponding = false
     private var requirements: List<String>? = arrayListOf()
+    @Volatile
+    private var permissions: List<String> = arrayListOf()
+    @Volatile
+    private var permissionsDeclared: Boolean = false
 
     @Transient
     var cachedEngine: PluginsController.PluginsEngine? = null
@@ -62,6 +66,20 @@ class Plugin(
     }
 
     fun getName(): String = name
+
+    fun getDisplayName(): String = getName()
+
+    fun getPermissions(): List<String> = permissions
+
+    fun setPermissions(permissions: List<String>?) {
+        this.permissions = permissions ?: arrayListOf()
+    }
+
+    fun isPermissionsDeclared(): Boolean = permissionsDeclared
+
+    fun setPermissionsDeclared(declared: Boolean) {
+        this.permissionsDeclared = declared
+    }
 
     fun isEnabled(): Boolean = !hasError() && isEnabled
 
