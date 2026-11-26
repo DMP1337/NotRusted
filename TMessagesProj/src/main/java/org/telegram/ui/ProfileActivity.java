@@ -212,6 +212,10 @@ import org.telegram.messenger.SendMessagesHelper;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.SvgHelper;
 import org.telegram.messenger.UserConfig;
+import com.radolyn.ayugram.AyuConfig;
+import com.radolyn.ayugram.filters.AyuFilter;
+import com.radolyn.ayugram.ui.GhostModeExclusionPopupWrapper;
+import com.radolyn.ayugram.ui.SaveExclusionPopupWrapper;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
@@ -531,6 +535,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private ActionBarMenuSubItem setUsernameItem;
     private ImageView ttlIconView;
     private ActionBarMenuSubItem autoDeleteItem;
+    private ActionBarMenuSubItem shadowBanItem;
     AutoDeletePopupWrapper autoDeletePopupWrapper;
     protected float headerShadowAlpha = 1.0f;
     private int actionBarBackgroundColor;
@@ -684,6 +689,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private final static int set_username = 43;
     private final static int bot_privacy = 44;
     private final static int delete_group = 45;
+    private final static int shadow_ban = 133803;
     private final static int enable_no_forwards = 46;
     private final static int disable_no_forwards = 47;
     private final static int send_money = 48;
@@ -2927,6 +2933,24 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     }
                 } else if (id == report) {
                     ReportBottomSheet.openChat(ProfileActivity.this, getDialogId());
+                } else if (id == shadow_ban) {
+                    long targetDialogId = getDialogId();
+                    boolean banned;
+                    if (AyuConfig.isShadowBanned(targetDialogId)) {
+                        AyuConfig.removeShadowBanId(targetDialogId);
+                        banned = false;
+                    } else {
+                        AyuConfig.addShadowBanId(targetDialogId);
+                        banned = true;
+                    }
+                    AyuFilter.rebuildCache();
+                    if (shadowBanItem != null) {
+                        shadowBanItem.setText(LocaleController.getString(banned ? R.string.AyuUnshadowBan : R.string.AyuShadowBan));
+                    }
+                    BulletinFactory.of(ProfileActivity.this).createSimpleBulletin(
+                            R.raw.contact_check,
+                            LocaleController.getString(banned ? R.string.AyuShadowBanAdded : R.string.AyuFiltersShadowBanRemoved)
+                    ).show();
                 } else if (id == edit_channel) {
                     if (isTopic) {
                         presentFragment(TopicCreateFragment.create(chatId, topicId));
@@ -13315,6 +13339,14 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             otherItem.addSubItem(report, R.drawable.msg_report, LocaleController.getString(R.string.ReportBot)).setColorKeys(Theme.key_text_RedRegular, Theme.key_text_RedRegular);
         }
 
+        if (!selfUser && !myProfile && (userId != 0 || chatId != 0)) {
+            shadowBanItem = otherItem.addSubItem(
+                    shadow_ban,
+                    R.drawable.msg_block,
+                    LocaleController.getString(AyuConfig.isShadowBanned(getDialogId()) ? R.string.AyuUnshadowBan : R.string.AyuShadowBan)
+            );
+        }
+
         if (selfUser && !myProfile) {
             otherItem.addSubItem(logout, R.drawable.msg_leave, LocaleController.getString(R.string.LogOut));
         }
@@ -13422,6 +13454,12 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
         autoDeleteItemDrawable = TimerDrawable.getTtlIcon(ttl);
         autoDeleteItem = otherItem.addSwipeBackItem(0, autoDeleteItemDrawable, LocaleController.getString(R.string.AutoDeletePopupTitle), autoDeletePopupWrapper.windowLayout);
+        if (userId != getUserConfig().getClientUserId() && !myProfile && getDialogId() != 0) {
+            GhostModeExclusionPopupWrapper ghostWrapper = new GhostModeExclusionPopupWrapper(context, otherItem.getPopupLayout().getSwipeBack(), getDialogId(), getResourceProvider());
+            otherItem.addSwipeBackItem(0, ContextCompat.getDrawable(context, R.drawable.ayu_ghost), LocaleController.getString(R.string.GhostModeExclusions), ghostWrapper.windowLayout);
+            SaveExclusionPopupWrapper saveWrapper = new SaveExclusionPopupWrapper(context, otherItem.getPopupLayout().getSwipeBack(), getDialogId(), getResourceProvider());
+            otherItem.addSwipeBackItem(0, ContextCompat.getDrawable(context, R.drawable.msg_archive), LocaleController.getString(R.string.AyuSaveExclusions), saveWrapper.windowLayout);
+        }
         otherItem.addColoredGap();
         updateAutoDeleteItem();
     }

@@ -177,16 +177,20 @@ import com.exteragram.messenger.proxy.IpAddressInfoController;
 import com.exteragram.messenger.speech.VoiceRecognitionController;
 import com.exteragram.messenger.utils.MarkdownUtils;
 import com.exteragram.messenger.utils.chats.DoubleTapUtils;
+import com.exteragram.messenger.preferences.unified.AyuHistoryPreferencesActivity;
 import com.exteragram.messenger.utils.chats.ChatUtils;
 import com.radolyn.ayugram.AyuConfig;
 import com.radolyn.ayugram.AyuConstants;
 import com.radolyn.ayugram.AyuUtils;
+import com.radolyn.ayugram.database.AyuData;
 import com.radolyn.ayugram.filters.AyuFilter;
 import com.radolyn.ayugram.messages.AyuMessagesController;
 import com.radolyn.ayugram.messages.AyuSavePreferences;
 import com.radolyn.ayugram.messages.AyuSpyController;
 import com.radolyn.ayugram.proprietary.AyuHistoryHook;
 import com.radolyn.ayugram.proprietary.AyuMessageUtils;
+import com.radolyn.ayugram.ui.AyuMessageHistory;
+import com.radolyn.ayugram.ui.AyuViewDeleted;
 import com.radolyn.ayugram.utils.AyuGhostPreferences;
 import com.radolyn.ayugram.utils.AyuGhostUtils;
 import com.radolyn.ayugram.utils.AyuState;
@@ -1948,6 +1952,8 @@ public class ChatActivity extends BaseFragment implements
 
     private final static int topic_close = 60;
     private final static int open_forum = 61;
+    private final static int ayu_view_deleted = 133801;
+    private final static int ayu_clear_deleted = 133802;
 
     private final static int translate = 62;
     private final static int scheduled = 63;
@@ -4473,6 +4479,27 @@ public class ChatActivity extends BaseFragment implements
 //                    Bundle bundle = new Bundle();
 //                    bundle.putLong("chat_id", -dialog_id);
 //                    presentFragment(new TopicsFragment(bundle));
+                } else if (id == ayu_view_deleted) {
+                    presentFragment(new AyuViewDeleted(dialog_id));
+                } else if (id == ayu_clear_deleted) {
+                    if (getParentActivity() != null) {
+                        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity(), themeDelegate);
+                        builder.setTitle(LocaleController.getString(R.string.ClearDeleted));
+                        builder.setMessage(LocaleController.getString(R.string.AyuClearDeletedChatConfirm));
+                        builder.setPositiveButton(LocaleController.getString(R.string.Delete), (dialogInterface, which) ->
+                                Utilities.globalQueue.postRunnable(() ->
+                                        AyuMessagesController.getInstance().deleteCurrent(dialog_id, mergeDialogId, () ->
+                                                AndroidUtilities.runOnUIThread(() -> {
+                                                    if (!isFinishing() && getParentActivity() != null) {
+                                                        BulletinFactory.of(ChatActivity.this).createSimpleBulletin(R.raw.contact_check, LocaleController.getString(R.string.AyuDbCleared)).show();
+                                                    }
+                                                })
+                                        )
+                                )
+                        );
+                        builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
+                        showDialog(builder.create());
+                    }
                 } else if (id == copy_business_link) {
                     AndroidUtilities.addToClipboard(businessLink.link);
                     BulletinFactory.of(LaunchActivity.getLastFragment()).createCopyLinkBulletin().show();
@@ -4996,6 +5023,10 @@ public class ChatActivity extends BaseFragment implements
                 presentFragment(new PluginsActivity());
                 return true;
             });
+            if (AyuConfig.getSaveDeletedMessages() && chatMode != MODE_SCHEDULED) {
+                headerItem.lazilyAddSubItem(ayu_view_deleted, R.drawable.msg_archive, LocaleController.getString(R.string.ViewDeleted));
+                headerItem.lazilyAddSubItem(ayu_clear_deleted, R.drawable.msg_delete, LocaleController.getString(R.string.ClearDeleted));
+            }
         }
 
         if (ExteraConfig.getQuickAdminShortcuts() && headerItem != null && currentChat != null && (ChatObject.isChannel(currentChat) || currentChat.gigagroup || currentChat.megagroup) && (currentChat.creator || currentChat.admin_rights != null) && !ChatObject.isMonoForum(currentChat)) {
@@ -33973,6 +34004,15 @@ public class ChatActivity extends BaseFragment implements
             }
 
             final boolean isAyuDeleted = message != null && message.isAyuDeleted();
+            if (AyuConfig.getSaveMessagesHistory()
+                    && message != null
+                    && message.messageOwner != null
+                    && AyuMessagesController.getInstance().hasAnyRevisions(getAccountInstance().getUserConfig().getClientUserId(), dialog_id, message.getId())) {
+                int idx = options.isEmpty() ? 0 : options.size() - 1;
+                items.add(idx, getString(R.string.EditsHistoryMenuText));
+                options.add(idx, AyuConstants.OPTION_HISTORY);
+                icons.add(idx, R.drawable.msg_log);
+            }
             if (!isAyuDeleted && AyuConfig.getSaveDeletedMessages() && message != null && message.messageOwner != null) {
                 if (message.messageOwner.ttl > 0 || message.isVoiceOnce() || message.isRoundOnce()) {
                     boolean isExpiredVideo = AyuMessageUtils.isExpiredDocument(message);
@@ -36539,6 +36579,10 @@ public class ChatActivity extends BaseFragment implements
         }
         boolean preserveDim = false;
         switch (option) {
+            case AyuConstants.OPTION_HISTORY: {
+                presentFragment(new AyuMessageHistory(selectedObject));
+                break;
+            }
             case AyuConstants.OPTION_TTL: {
                 AyuState.setAllowReadPacket(true, 1);
                 if (selectedObject.messageOwner.ttl == 0x7FFFFFFF) {
@@ -45798,6 +45842,25 @@ public class ChatActivity extends BaseFragment implements
                 if (!handled && (MarkdownParser.isMarkdown(message) || MarkdownParser.isDiff(message))) {
                     parseMarkdownAsync(message);
                     handled = true;
+                }
+                if (!handled && message.getDocument() != null) {
+                    String docName = FileLoader.getDocumentFileName(message.getDocument());
+                    if (docName != null) {
+                        String lowerDocName = docName.toLowerCase(java.util.Locale.ROOT);
+                        if (lowerDocName.endsWith(".sqlite") || lowerDocName.endsWith(".db")) {
+                            File locFile = FileLoader.getInstance(currentAccount).getPathToMessage(message.messageOwner);
+                            if (locFile != null && locFile.exists() && AyuHistoryPreferencesActivity.hasSqliteHeader(locFile) && getParentActivity() != null) {
+                                final File finalLocFile = locFile;
+                                AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity(), themeDelegate);
+                                builder.setTitle(LocaleController.getString(R.string.AyuSpecsImportAyuDb));
+                                builder.setMessage(LocaleController.getString(R.string.AyuDbImportConfirm));
+                                builder.setPositiveButton(LocaleController.getString(R.string.Import), (d, w) -> AyuData.importAyuDatabase(ChatActivity.this, finalLocFile));
+                                builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
+                                showDialog(builder.create());
+                                handled = true;
+                            }
+                        }
+                    }
                 }
                 if (!handled) {
                     try {

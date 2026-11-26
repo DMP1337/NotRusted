@@ -28,7 +28,9 @@ import com.exteragram.messenger.plugins.PluginsController;
 import com.exteragram.messenger.plugins.hooks.MenuItemRecord;
 import com.exteragram.messenger.plugins.ui.PluginsActivity;
 import com.exteragram.messenger.plugins.utils.MenuContextBuilder;
+import com.exteragram.messenger.preferences.unified.GhostModeActivity;
 import com.exteragram.messenger.utils.chats.ChatUtils;
+import com.radolyn.ayugram.AyuConfig;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BuildVars;
@@ -198,6 +200,19 @@ public class MainMenuHelper {
                             () -> FeedActivity.presentFeed(fragment),
                             null
                     );
+            case GHOST_MODE -> AyuConfig.getShowGhostInDrawer()
+                    ? new MenuItemInfo(
+                            R.drawable.ayu_ghost,
+                            getString(AyuConfig.isGhostModeActive() ? R.string.GhostModeDisableDrawer : R.string.GhostModeEnableDrawer),
+                            () -> {
+                                AyuConfig.toggleGhostMode();
+                                org.telegram.ui.Components.BulletinFactory.of(fragment)
+                                        .createSimpleBulletin(R.raw.info, getString(AyuConfig.isGhostModeActive() ? R.string.GhostModeEnabledToast : R.string.GhostModeDisabledToast))
+                                        .show();
+                            },
+                            () -> fragment.presentFragment(new GhostModeActivity())
+                    )
+                    : null;
             case SETTINGS -> new MenuItemInfo(
                     R.drawable.msg_settings,
                     getString(R.string.Settings),

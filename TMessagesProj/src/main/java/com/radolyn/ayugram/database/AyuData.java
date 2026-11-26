@@ -300,6 +300,9 @@ public class AyuData {
                 });
             } catch (Exception e) {
                 FileLog.e(e);
+                if (importFile != null && (importFile.getName().startsWith("import_preview_") || importFile.getName().startsWith("ayu_import_"))) {
+                    importFile.delete();
+                }
                 AndroidUtilities.runOnUIThread(() -> {
                     try {
                         progressDialog.dismiss();

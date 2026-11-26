@@ -130,6 +130,7 @@ class AppNavigationPreferencesActivity : BasePreferencesActivity() {
         itemDetails[MainMenuItem.PLUGINS.id] = ItemInfo(getString(R.string.Plugins), R.drawable.msg_plugins)
         itemDetails[MainMenuItem.BROWSER.id] = ItemInfo(getString(R.string.BrowserSettingsTitle), R.drawable.msg2_language)
         itemDetails[MainMenuItem.QR.id] = ItemInfo(getString(R.string.AuthAnotherClient), R.drawable.msg_qrcode)
+        itemDetails[MainMenuItem.GHOST_MODE.id] = ItemInfo(getString(R.string.AyuSpecsGhostMode), R.drawable.ayu_ghost)
 
         mainMenuHiddenItems.removeIf { id -> id == MainMenuItem.DIVIDER.id }
 
