@@ -170,6 +170,13 @@ class PluginsController private constructor() : PluginsHooks {
         fun getInstance(): PluginsController = SingletonHolder.instance
 
         @JvmStatic
+        fun peekInstance(): PluginsController? = null
+
+        @JvmStatic
+        fun onUncaughtException(@Suppress("UNUSED_PARAMETER") error: Throwable) {
+        }
+
+        @JvmStatic
         fun registerFileIcon(extension: String?, drawable: Drawable?): Int = PLUGIN_FILE_ICON_NONE
 
         @JvmStatic

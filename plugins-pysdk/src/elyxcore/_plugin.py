@@ -72,7 +72,7 @@ from elyxcore.localization import Strings
 ALLOWED_METAINFO = [
     "name", "description", "version", "icon", "id", "author",
     "min_version", "app_version", "sdk_version", "requires",
-    "requirements", "category",
+    "requirements", "category", "permissions",
 ]
 BASE_METAINFO = {
     "description": "Description not provided",
@@ -582,6 +582,20 @@ class ElyxPlugin:
         metadata.setEnabled(pc.preferences.getBoolean(f"plugin_enabled_{id_}", False))
         if metainfo.get("requirements", None):
             metadata.setRequirements(Arrays.asList(metainfo.get("requirements")))
+        raw_perms = metainfo.get("permissions", None)
+        if raw_perms is not None:
+            if isinstance(raw_perms, str):
+                perms_list = [p.strip() for p in raw_perms.split(",") if p.strip()]
+            elif isinstance(raw_perms, (list, tuple)):
+                perms_list = [str(p).strip() for p in raw_perms if p is not None and str(p).strip()]
+            else:
+                perms_list = []
+            try:
+                from com.exteragram.messenger.plugins.security import PluginPermissions
+                metadata.setPermissions(PluginPermissions.sanitize(Arrays.asList(perms_list)))
+            except Exception:
+                metadata.setPermissions(Arrays.asList(perms_list))
+            metadata.setPermissionsDeclared(True)
 
         if metainfo.get("requires", None):
             for plugin_id, link_to_download in metainfo["requires"].items():

@@ -33,6 +33,13 @@ import com.exteragram.messenger.plugins.hooks.XposedHookRecord
 import com.exteragram.messenger.plugins.models.SettingItem
 import com.exteragram.messenger.plugins.pip.PipController
 import com.exteragram.messenger.plugins.catalog.PluginRepositoryLinks
+import com.exteragram.messenger.plugins.security.PluginAuditJournal
+import com.exteragram.messenger.plugins.security.PluginCapabilityScan
+import com.exteragram.messenger.plugins.security.PluginDenialNotice
+import com.exteragram.messenger.plugins.security.PluginGrantStore
+import com.exteragram.messenger.plugins.security.PluginPermissions
+import com.exteragram.messenger.plugins.security.PluginSinkGate
+import com.exteragram.messenger.plugins.security.PluginTrustLevel
 import com.exteragram.messenger.plugins.ui.PluginsActivity
 import com.exteragram.messenger.plugins.ui.components.InstallPluginBottomSheet
 import com.exteragram.messenger.plugins.ui.components.SafeModeBottomSheet
@@ -47,6 +54,8 @@ import com.exteragram.messenger.preferences.utils.SettingsRegistry
 import com.exteragram.messenger.utils.chats.ChatUtils
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
+import org.json.JSONArray
+import org.json.JSONObject
 import org.simplifiles.SimpliFiles
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.ApplicationLoader
@@ -184,14 +193,16 @@ class PluginsController private constructor() : PluginsHooks {
             lifecycleGeneration.incrementAndGet()
         }
         NativeCrashHandler.checkAndHandleNativeCrash()
-        watchdog.start()
         ensurePreferences()
+        PluginGrantStore.warmUp()
+        watchdog.recoverAfterCrash()
 
+        var showSafeModeSheet = false
+        var manualCrash = startWithSafeMode
         try {
             val hadCrash = preferences.getBoolean("had_crash", false)
             val crashedPluginId = preferences.getString("crashed_plugin_id", null)
-            val manualCrash =
-                crashedPluginId != null && crashedPluginId == "manual!" || startWithSafeMode
+            manualCrash = (crashedPluginId != null && crashedPluginId == "manual!") || startWithSafeMode
 
             preferences.edit().remove("had_crash").remove("crashed_plugin_id").apply()
 
@@ -204,14 +215,9 @@ class PluginsController private constructor() : PluginsHooks {
                     editor.putBoolean(
                         "pluginsSafeMode",
                         true.also { pluginsSafeMode = true }).apply()
-                }
-                if (!manualCrash) {
-                    AndroidUtilities.runOnUIThread({
-                        val fragment = LaunchActivity.getLastFragment()
-                        if (fragment != null) {
-                            SafeModeBottomSheet(fragment).show()
-                        }
-                    }, 800)
+                    if (!manualCrash) {
+                        showSafeModeSheet = true
+                    }
                 }
             } else {
                 editor.putBoolean(
@@ -219,6 +225,32 @@ class PluginsController private constructor() : PluginsHooks {
                     startWithSafeMode.also { pluginsSafeMode = it }).apply()
             }
         } catch (_: Exception) {
+        }
+
+        if (watchdog.consumeEarlyCrashLoop() && !pluginsSafeMode) {
+            editor.putBoolean(
+                "pluginsSafeMode",
+                true.also { pluginsSafeMode = true }).apply()
+            preferences.edit {
+                putBoolean(PluginsConstants.KEY_SAFE_MODE_AUTO, true)
+            }
+            if (!manualCrash) {
+                showSafeModeSheet = true
+            }
+            FileLog.e("PluginsController: repeated crashes right after launch, starting in safe mode")
+        }
+        if (showSafeModeSheet) {
+            AndroidUtilities.runOnUIThread({
+                val fragment = LaunchActivity.getLastFragment()
+                if (fragment != null) {
+                    SafeModeBottomSheet(fragment).show()
+                }
+            }, 800)
+        }
+        watchdog.scheduleEarlyCrashReset()
+        watchdog.start()
+        if (!startWithSafeMode && !pluginsSafeMode) {
+            PluginSinkGate.install()
         }
 
         pluginsDir = File(ApplicationLoader.getFilesDirFixed(), PluginsConstants.PLUGINS)
@@ -409,11 +441,121 @@ class PluginsController private constructor() : PluginsHooks {
         return settings[pluginId]
     }
 
+    fun getPlugin(pluginId: String?): Plugin? =
+        if (pluginId.isNullOrEmpty()) null else plugins[pluginId]
+
+    fun getPluginsSnapshot(): List<Plugin> = ArrayList(plugins.values)
+
+    fun isUnsafeMode(): Boolean = PluginPermissions.isUnsafeMode()
+
+    fun setUnsafeMode(enabled: Boolean) {
+        PluginPermissions.setUnsafeMode(enabled)
+    }
+
+    @JvmOverloads
+    fun reloadPlugin(pluginId: String, onDone: Runnable? = null) {
+        if (PluginSinkGate.refuseForeign(pluginId, "reloadPlugin")) {
+            onDone?.let { AndroidUtilities.runOnUIThread(it) }
+            return
+        }
+        runOnPluginsQueue {
+            val plugin = plugins[pluginId]
+            val engine = getPluginEngine(pluginId)
+            if (plugin != null && engine != null && initialized && !stopping && pluginsEngine && !pluginsSafeMode) {
+                val wasEnabled = plugin.isEnabled()
+                if (wasEnabled) {
+                    engine.setPluginEnabled(pluginId, false, null)
+                }
+                if (engine is PythonPluginsEngine) {
+                    val path = engine.getPluginPath(pluginId)
+                    if (wasEnabled) {
+                        preferences.edit {
+                            putBoolean(PREF_PLUGIN_ENABLED_KEY_PREFIX + pluginId, true)
+                        }
+                        runCatching { engine.loadPlugin(pluginId, path) }
+                            .onFailure { FileLog.e("Failed to reload plugin $pluginId", it) }
+                    }
+                } else if (wasEnabled) {
+                    engine.setPluginEnabled(pluginId, true, null)
+                }
+                interestedPluginsCache.clear()
+            }
+            onDone?.let { AndroidUtilities.runOnUIThread(it) }
+        }
+    }
+
+    fun exportPluginSettings(pluginId: String): Map<String, *> {
+        if (pluginId.isEmpty()) {
+            return emptyMap<String, Any?>()
+        }
+        val engine = getPluginEngine(pluginId) ?: enginesMap[PluginsConstants.PYTHON]
+        return engine?.getAllPluginSettings(pluginId) ?: emptyMap<String, Any?>()
+    }
+
+    fun replacePluginSettings(pluginId: String, settingsJson: String) {
+        if (pluginId.isEmpty()) {
+            return
+        }
+        val engine = getPluginEngine(pluginId) ?: enginesMap[PluginsConstants.PYTHON] ?: return
+        try {
+            val obj = JSONObject(settingsJson)
+            engine.clearPluginSettings(pluginId)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val raw = obj.opt(key)
+                if (raw != null && raw !== JSONObject.NULL) {
+                    engine.setPluginSetting(pluginId, key, jsonToJavaValue(raw))
+                }
+            }
+            if (isPluginActive(pluginId)) {
+                loadPluginSettings(pluginId)
+            }
+        } catch (e: Throwable) {
+            FileLog.e("PluginsController: replacePluginSettings failed for $pluginId", e)
+        }
+    }
+
+    private fun jsonToJavaValue(value: Any?): Any? {
+        return when (value) {
+            null, JSONObject.NULL -> null
+            is JSONObject -> {
+                val map = LinkedHashMap<String, Any?>()
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    map[k] = jsonToJavaValue(value.opt(k))
+                }
+                map
+            }
+            is JSONArray -> {
+                val list = ArrayList<Any?>(value.length())
+                for (i in 0 until value.length()) {
+                    list.add(jsonToJavaValue(value.opt(i)))
+                }
+                list
+            }
+            else -> value
+        }
+    }
+
+    internal fun clearSecurityState(pluginId: String) {
+        PluginPermissions.clear(pluginId)
+        PluginTrustLevel.clear(pluginId)
+        PluginCapabilityScan.clear(pluginId)
+        PluginAuditJournal.forget(pluginId)
+        (enginesMap[PluginsConstants.PYTHON] as? PythonPluginsEngine)?.clearAuditJournal(pluginId)
+    }
+
     fun setPluginEnabled(
         pluginId: String?,
         enabled: Boolean,
         callback: Utilities.Callback<String>?
     ) {
+        if (pluginId != null && PluginSinkGate.refuseForeign(pluginId, "setPluginEnabled")) {
+            AndroidUtilities.runOnUIThread { callback?.run("Operation denied") }
+            return
+        }
         runOnPluginsQueue {
             if (enabled && (stopping || !initialized || !pluginsEngine)) {
                 AndroidUtilities.runOnUIThread { callback?.run(LocaleController.getString(R.string.PluginsPySdkEngineDisabled)) }
@@ -428,10 +570,19 @@ class PluginsController private constructor() : PluginsHooks {
     }
 
     fun deletePlugin(pluginId: String?, callback: Utilities.Callback<String>?) {
+        if (pluginId != null && PluginSinkGate.refuseForeign(pluginId, "deletePlugin")) {
+            AndroidUtilities.runOnUIThread { callback?.run("Operation denied") }
+            return
+        }
         runOnPluginsQueue {
             val engine = getPluginEngine(pluginId)
             if (engine != null && pluginId != null) {
-                engine.deletePlugin(pluginId, callback)
+                engine.deletePlugin(pluginId) { error ->
+                    if (error == null) {
+                        clearSecurityState(pluginId)
+                    }
+                    callback?.run(error)
+                }
             }
         }
     }
@@ -734,9 +885,19 @@ class PluginsController private constructor() : PluginsHooks {
     }
 
     fun addXposedHook(pluginId: String?, unhook: XC_MethodHook.Unhook?) {
+        if (pluginId.isNullOrEmpty() || unhook == null) {
+            return
+        }
+        if (PluginSinkGate.refuseForeign(pluginId, "addXposedHook") ||
+            !PluginPermissions.check(pluginId, PluginPermissions.HOOKS, "Xposed hook")
+        ) {
+            runCatching { unhook.unhook() }
+            runCatching { (unhook.callback as? AutoCloseable)?.close() }
+            return
+        }
         addHook(
             pluginId,
-            if (unhook != null) XposedHookRecord(unhook) else null,
+            XposedHookRecord(unhook),
             "Added Xposed hook for plugin $pluginId"
         )
     }
@@ -751,9 +912,18 @@ class PluginsController private constructor() : PluginsHooks {
     }
 
     fun addPartialHook(pluginId: String?, handle: HookHandle?) {
+        if (pluginId.isNullOrEmpty() || handle == null) {
+            return
+        }
+        if (PluginSinkGate.refuseForeign(pluginId, "addPartialHook") ||
+            !PluginPermissions.check(pluginId, PluginPermissions.HOOKS, "partial hook")
+        ) {
+            runCatching { handle.unhook() }
+            return
+        }
         addHook(
             pluginId,
-            if (handle != null) PartialHookRecord(handle) else null,
+            PartialHookRecord(handle),
             "Added partial hook for plugin $pluginId"
         )
     }
@@ -929,6 +1099,27 @@ class PluginsController private constructor() : PluginsHooks {
     fun executeOnAppEvent(eventType: String?) {
         if (eventType == PluginsConstants.APP_RESUME) {
             AnalyzerUpdater.check()
+            if (pluginsEngine) {
+                PluginDenialNotice.flush()
+                PluginsWatchdog.consumeStartupNotice()?.let { msg ->
+                    AndroidUtilities.runOnUIThread {
+                        val fragment = LaunchActivity.getSafeLastFragment()
+                        if (fragment != null && fragment.parentActivity != null) {
+                            BulletinFactory.of(fragment)
+                                .createSimpleBulletin(R.raw.info, msg)
+                                .setDuration(Bulletin.DURATION_PROLONG)
+                                .show()
+                        }
+                    }
+                }
+            }
+        } else if (eventType == PluginsConstants.APP_PAUSE && pluginsEngine) {
+            watchdog.onAppBackgrounded()
+            for (plugin in plugins.values) {
+                if (plugin.isEnabled()) {
+                    watchdog.noteHealthy(plugin.getId())
+                }
+            }
         }
         if (!initialized || !isPluginEngineAvailable() || eventType == null) {
             return
@@ -1073,6 +1264,7 @@ class PluginsController private constructor() : PluginsHooks {
     private fun <T> executeGenericHook(
         hookName: String,
         initialObject: T?,
+        requiredPermission: String? = null,
         caller: EngineHookCaller<T>
     ): T? {
         if (!isPluginEngineAvailable()) {
@@ -1087,6 +1279,9 @@ class PluginsController private constructor() : PluginsHooks {
         var modifiedObject = initialObject
         for (pluginId in interestedPluginIds) {
             if (!isPluginActive(pluginId)) {
+                continue
+            }
+            if (requiredPermission != null && !PluginPermissions.check(pluginId, requiredPermission)) {
                 continue
             }
             val engine = getPluginEngine(pluginId)
@@ -1113,7 +1308,8 @@ class PluginsController private constructor() : PluginsHooks {
         account: Int,
         request: TLObject
     ): TLObject? {
-        return executeGenericHook(requestName, request) { engine, obj, pluginId ->
+        val perm = PluginSinkGate.requestPermission(PluginSinkGate.requestName(request))
+        return executeGenericHook(requestName, request, perm) { engine, obj, pluginId ->
             engine.executePreRequestHook(requestName, account, obj, pluginId)
         }
     }
@@ -1126,7 +1322,8 @@ class PluginsController private constructor() : PluginsHooks {
     ): PluginsHooks.PostRequestResult {
         return executeGenericHook(
             requestName,
-            PluginsHooks.PostRequestResult(response, error)
+            PluginsHooks.PostRequestResult(response, error),
+            PluginPermissions.MESSAGES_READ
         ) { engine, obj, pluginId ->
             engine.executePostRequestHook(requestName, account, obj?.response, obj?.error, pluginId)
         } ?: PluginsHooks.PostRequestResult(response, error)
@@ -1137,7 +1334,11 @@ class PluginsController private constructor() : PluginsHooks {
         account: Int,
         update: TLRPC.Update
     ): TLRPC.Update? {
-        return executeGenericHook(updateName, update) { engine, obj, pluginId ->
+        return executeGenericHook(
+            updateName,
+            update,
+            PluginPermissions.MESSAGES_READ
+        ) { engine, obj, pluginId ->
             engine.executeUpdateHook(updateName, account, obj, pluginId)
         }
     }
@@ -1147,7 +1348,11 @@ class PluginsController private constructor() : PluginsHooks {
         account: Int,
         updates: TLRPC.Updates
     ): TLRPC.Updates? {
-        return executeGenericHook(containerName, updates) { engine, obj, pluginId ->
+        return executeGenericHook(
+            containerName,
+            updates,
+            PluginPermissions.MESSAGES_READ
+        ) { engine, obj, pluginId ->
             engine.executeUpdatesHook(containerName, account, obj, pluginId)
         }
     }
@@ -1158,7 +1363,8 @@ class PluginsController private constructor() : PluginsHooks {
     ): SendMessagesHelper.SendMessageParams? {
         return executeGenericHook(
             PluginsConstants.SEND_MESSAGE_HOOK,
-            params
+            params,
+            PluginPermissions.MESSAGES_SEND
         ) { engine, obj, pluginId ->
             engine.executeSendMessageHook(account, obj, pluginId)
         }
@@ -1257,13 +1463,16 @@ class PluginsController private constructor() : PluginsHooks {
     }
 
     private object SingletonHolder {
-        val INSTANCE = PluginsController()
+        val INSTANCE = PluginsController().also { created = true }
     }
 
     companion object {
         const val PREF_PLUGIN_ENABLED_KEY_PREFIX = "plugin_enabled_"
         const val PLUGIN_FILE_ICON_NONE = -1
         const val PLUGIN_FILE_ICON_ID_START = 101
+
+        @Volatile
+        private var created = false
 
         private val enginesMap = ConcurrentHashMap<String, PluginsEngine>(
             mapOf(
@@ -1277,8 +1486,21 @@ class PluginsController private constructor() : PluginsHooks {
         }
 
         @JvmStatic
+        fun peekInstance(): PluginsController? {
+            return if (created) SingletonHolder.INSTANCE else null
+        }
+
+        @JvmStatic
         fun getInstance(): PluginsController {
             return SingletonHolder.INSTANCE
+        }
+
+        @JvmStatic
+        fun onUncaughtException(error: Throwable) {
+            try {
+                peekInstance()?.watchdog?.recordUncaught(error)
+            } catch (_: Throwable) {
+            }
         }
 
         @JvmStatic

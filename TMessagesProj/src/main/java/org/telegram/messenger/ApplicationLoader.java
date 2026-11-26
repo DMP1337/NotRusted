@@ -386,21 +386,9 @@ public class ApplicationLoader extends Application implements Provider {
             Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
                 var stackTrace = Log.getStackTraceString(e);
                 try {
-                    // we cant check crash source, so we just check if plugins engine is enabled
+                    // Let PluginsWatchdog attribute plugin-trace crashes and early crash loops cleanly
                     if (ExteraConfig.getPluginsEngine()) {
-                        var editor = PluginsController.getInstance().getPreferences().edit();
-                        editor.putBoolean("had_crash", true).apply();
-
-                        String pluginId = null;
-                        for (String id : PluginsController.getInstance().getPlugins().keySet()) {
-                            if (stackTrace.contains(id)) {
-                                pluginId = id;
-                            }
-                        }
-                        if (pluginId != null) {
-                            editor.putString("crashed_plugin_id", pluginId).apply();
-                            FileLog.e("Plugin crash detected for plugin: " + pluginId);
-                        }
+                        PluginsController.onUncaughtException(e);
                     }
 
                     android.content.ClipboardManager clipboard = (android.content.ClipboardManager) ApplicationLoader.applicationContext.getSystemService(Context.CLIPBOARD_SERVICE);
