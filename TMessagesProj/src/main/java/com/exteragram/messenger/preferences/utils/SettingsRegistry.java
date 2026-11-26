@@ -23,14 +23,18 @@ import com.exteragram.messenger.plugins.PluginsController;
 import com.exteragram.messenger.plugins.ui.PluginsInfoActivity;
 import com.exteragram.messenger.pillstack.ui.PillStackPreferencesActivity;
 import com.exteragram.messenger.preferences.BasePreferencesActivity;
-import com.exteragram.messenger.preferences.GeneralPreferencesActivity;
-import com.exteragram.messenger.preferences.MainPreferencesActivity;
-import com.exteragram.messenger.preferences.OtherPreferencesActivity;
 import com.exteragram.messenger.preferences.appearance.AppearancePreferencesActivity;
 import com.exteragram.messenger.preferences.appearance.AppNavigationPreferencesActivity;
 import com.exteragram.messenger.preferences.chats.ChatsPreferencesActivity;
 import com.exteragram.messenger.preferences.chats.InlineResultsPreferencesActivity;
 import com.exteragram.messenger.preferences.chats.SwipeActionsPreferencesActivity;
+import com.exteragram.messenger.preferences.unified.AyuSpecsActivity;
+import com.exteragram.messenger.preferences.unified.DataNetworkHubActivity;
+import com.exteragram.messenger.preferences.unified.LanguageAndTranslateActivity;
+import com.exteragram.messenger.preferences.unified.MoreSettingsActivity;
+import com.exteragram.messenger.preferences.unified.PersonalizationHubActivity;
+import com.exteragram.messenger.preferences.unified.PluginsAndAiHubActivity;
+import com.exteragram.messenger.preferences.unified.PremiumServicesActivity;
 import com.exteragram.messenger.utils.text.LocaleUtils;
 
 import org.telegram.messenger.AndroidUtilities;
@@ -60,12 +64,16 @@ public class SettingsRegistry {
     private final ConcurrentHashMap<String, Entry> entriesStringAlias = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Integer, String> primaryAliases = new ConcurrentHashMap<>();
     private static final Map<Class<? extends BaseFragment>, Integer> categoriesIcons = Map.ofEntries(
-            Map.entry(MainPreferencesActivity.class, R.drawable.extera_outline),
-            Map.entry(GeneralPreferencesActivity.class, R.drawable.msg_media),
+            Map.entry(PersonalizationHubActivity.class, R.drawable.msg_theme),
+            Map.entry(AyuSpecsActivity.class, R.drawable.msg_secret),
+            Map.entry(PluginsAndAiHubActivity.class, R.drawable.msg_plugins),
+            Map.entry(DataNetworkHubActivity.class, R.drawable.msg_data),
+            Map.entry(LanguageAndTranslateActivity.class, R.drawable.msg_language),
+            Map.entry(PremiumServicesActivity.class, R.drawable.msg_settings_premium),
+            Map.entry(MoreSettingsActivity.class, R.drawable.msg_settings),
             Map.entry(AppearancePreferencesActivity.class, R.drawable.msg_theme),
             Map.entry(ChatsPreferencesActivity.class, R.drawable.msg_discussion),
             Map.entry(PluginsInfoActivity.class, R.drawable.msg_plugins),
-            Map.entry(OtherPreferencesActivity.class, R.drawable.msg_fave),
             Map.entry(AiPreferencesActivity.class, R.drawable.msg_bot),
             Map.entry(AppNavigationPreferencesActivity.class, R.drawable.msg_list),
             Map.entry(PillStackPreferencesActivity.class, R.drawable.outline_header_search),

@@ -1467,4 +1467,67 @@
     <string name="TgWsProxyShareBlocked">Встроенный локальный TG-WS Proxy (127.0.0.1) нельзя отправить</string>
     <string name="TgWsProxyBuiltInFooter">Запускает локальный MTProto-over-WebSocket ретранслятор на 127.0.0.1 без необходимости внешнего прокси-сервера.</string>
     <string name="TgWsProxyStartFailed">Не удалось запустить TG-WS Proxy: %1$s</string>
+
+    <!-- Unified Settings Redesign -->
+    <string name="SettingsPersonalization">Персонализация</string>
+    <string name="SettingsPersonalizationInfo">Темы, внешний вид, чаты, стикеры и жесты</string>
+    <string name="PersonalizationThemesTitle">Темы, цвета и обои</string>
+    <string name="PersonalizationThemesSubtext">Темы, Monet, обои, размер текста и углы сообщений</string>
+    <string name="PersonalizationStyleTitle">Внешний вид и иконки</string>
+    <string name="PersonalizationStyleSubtext">Material Design 3, стекло, размытие, аватарки, иконки и шрифты</string>
+    <string name="PersonalizationChatListNavTitle">Список чатов, папки и меню</string>
+    <string name="PersonalizationChatListNavSubtext">Вид списка чатов, нижняя панель, боковое меню, вкладки папок, архив, плашки</string>
+    <string name="PersonalizationMessagesStickersTitle">Сообщения, стикеры и текст</string>
+    <string name="PersonalizationMessagesStickersSubtext">Стикеры, вид сообщений, ответы, реакции, широкие посты, числа и время</string>
+    <string name="PersonalizationGesturesMenuTitle">Жесты и меню сообщения</string>
+    <string name="PersonalizationGesturesMenuSubtext">Двойной тап, свайпы, кнопки при нажатии на сообщение, быстрые переходы, инлайн</string>
+    <string name="PersonalizationMediaCameraTitle">Камера, видео и плеер</string>
+    <string name="PersonalizationMediaCameraSubtext">Камера и кружки, качество видео/фото, музыкальный плеер, расшифровка голосовых</string>
+    <string name="PersonalizationFormattingHeader">Форматирование</string>
+
+    <string name="AyuSpecsTitle">AyuSpecs</string>
+    <string name="AyuSpecsInfo">Режим призрака, история сообщений, перенос настроек</string>
+    <string name="AyuSpecsGhostHeader">Режим призрака и история (AyuGram)</string>
+    <string name="AyuSpecsGhostMode">Режим призрака (Ghost Mode)</string>
+    <string name="AyuSpecsGhostModeSubtext">Скрыть прочтение, набор текста, онлайн и просмотр историй</string>
+    <string name="AyuSpecsHistory">Сохранение удалённых и изменённых</string>
+    <string name="AyuSpecsHistorySubtext">История правок и удалённых сообщений по чатам</string>
+    <string name="AyuSpecsLocalPremium">Локальный Telegram Premium</string>
+    <string name="AyuSpecsLocalPremiumSubtext">Клиентские фичи без подписки (слот из exteraless)</string>
+    <string name="AyuSpecsFilters">Фильтры и защита контента</string>
+    <string name="AyuSpecsFiltersSubtext">Отказ от фильтрации контента и дополнительные правила</string>
+    <string name="AyuSpecsTask4Notice">Функция подключается в Task 4 (AyuGram &amp; Ghost Mode)</string>
+    <string name="AyuSpecsTransferHeader">Перенос настроек и данных</string>
+    <string name="AyuSpecsExportExtera">Экспорт настроек (.extera)</string>
+    <string name="AyuSpecsExportExteraSubtext">Сохранить все настройки оформления и прокси в файл</string>
+    <string name="AyuSpecsImportExtera">Импорт настроек (.extera)</string>
+    <string name="AyuSpecsImportExteraSubtext">Выбрать файл .extera для восстановления настроек</string>
+    <string name="AyuSpecsImportExteraInvalid">Выбранный файл не является корректным бэкапом .extera.</string>
+    <string name="AyuSpecsImportAyuDb">Импорт базы AyuGram (.sqlite)</string>
+    <string name="AyuSpecsImportAyuDbSubtext">Восстановить сохранённую историю удалённых и изменённых сообщений</string>
+    <string name="AyuSpecsAyuDbTask4Notice">Будет активно в Task 4 после подключения AyuDatabase</string>
+
+    <string name="PluginsAndAiTitle">Плагины и ИИ</string>
+    <string name="PluginsAndAiInfo">Плагины, ИИ-помощник, замена встроенного ИИ</string>
+    <string name="PluginsAndAiPluginsSubtext">Управление плагинами и официальными каналами плагинов</string>
+    <string name="PluginsAndAiAssistantSubtext">Провайдеры ИИ, роли, история и параметры генерации</string>
+
+    <string name="DataAndNetworkTitle">Данные, сеть и прокси</string>
+    <string name="DataAndNetworkInfo">Прокси, встроенный TG-WS Proxy, память, ускорение</string>
+    <string name="DataNetworkProxyTitle">Прокси и встроенный TG-WS Proxy</string>
+    <string name="DataNetworkProxyOff">Прокси отключён · Встроенный TG-WS Proxy</string>
+    <string name="DataNetworkProxyActive">Активен: %1$s</string>
+
+    <string name="LanguageAndTranslateTitle">Язык и перевод</string>
+    <string name="LanguageAndTranslateInfo">Язык приложения и перевод сообщений</string>
+
+    <string name="PremiumAndServicesTitle">Премиум и сервисы</string>
+    <string name="PremiumAndServicesInfo">Premium, Звёзды, TON, Кошелёк, Бизнес и подарки</string>
+
+    <string name="MoreSettingsTitle">Дополнительно</string>
+    <string name="MoreSettingsInfo">Резервные копии, сброс, помощь и отладка</string>
+    <string name="MoreBackupsAndResetHeader">Резервные копии и сброс</string>
+    <string name="MoreDebugAndTelemetryHeader">Отладка и телеметрия</string>
+    <string name="MoreDebugMenu">Debug-меню</string>
+    <string name="MoreDangerZoneHeader">Опасная зона</string>
 </resources>

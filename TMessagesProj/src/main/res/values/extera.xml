@@ -1513,4 +1513,67 @@
     <string name="TgWsProxyShareBlocked">Built-in local TG-WS Proxy (127.0.0.1) cannot be shared</string>
     <string name="TgWsProxyBuiltInFooter">Runs a local MTProto-over-WebSocket relay on 127.0.0.1 without requiring an external proxy server.</string>
     <string name="TgWsProxyStartFailed">Failed to start TG-WS Proxy: %1$s</string>
+
+    <!-- Unified Settings Redesign -->
+    <string name="SettingsPersonalization">Personalization</string>
+    <string name="SettingsPersonalizationInfo">Themes, appearance, chats, stickers, gestures</string>
+    <string name="PersonalizationThemesTitle">Themes, Colors &amp; Wallpapers</string>
+    <string name="PersonalizationThemesSubtext">Themes, Monet, wallpapers, text size, message corners</string>
+    <string name="PersonalizationStyleTitle">Appearance &amp; Icons</string>
+    <string name="PersonalizationStyleSubtext">Material Design 3, glass, blur, avatars, app icons, fonts</string>
+    <string name="PersonalizationChatListNavTitle">Chat List, Folders &amp; Menu</string>
+    <string name="PersonalizationChatListNavSubtext">Chat list style, bottom bar, drawer, folder tabs, archive, pills</string>
+    <string name="PersonalizationMessagesStickersTitle">Messages, Stickers &amp; Text</string>
+    <string name="PersonalizationMessagesStickersSubtext">Stickers, message layout, replies, reactions, wide posts, numbers &amp; time</string>
+    <string name="PersonalizationGesturesMenuTitle">Gestures &amp; Message Menu</string>
+    <string name="PersonalizationGesturesMenuSubtext">Double tap, swipes, message context actions, quick transitions, inline</string>
+    <string name="PersonalizationMediaCameraTitle">Camera, Video &amp; Player</string>
+    <string name="PersonalizationMediaCameraSubtext">Camera &amp; video notes, photo/video quality, music player, voice-to-text</string>
+    <string name="PersonalizationFormattingHeader">Formatting</string>
+
+    <string name="AyuSpecsTitle">AyuSpecs</string>
+    <string name="AyuSpecsInfo">Ghost mode, message history, settings transfer</string>
+    <string name="AyuSpecsGhostHeader">Ghost Mode &amp; History (AyuGram)</string>
+    <string name="AyuSpecsGhostMode">Ghost Mode</string>
+    <string name="AyuSpecsGhostModeSubtext">Hide read status, typing, online status, and story views</string>
+    <string name="AyuSpecsHistory">Save Deleted &amp; Edited</string>
+    <string name="AyuSpecsHistorySubtext">Edit and deleted message history per chat</string>
+    <string name="AyuSpecsLocalPremium">Local Telegram Premium</string>
+    <string name="AyuSpecsLocalPremiumSubtext">Client-side features without subscription</string>
+    <string name="AyuSpecsFilters">Filters &amp; Content Protection</string>
+    <string name="AyuSpecsFiltersSubtext">Bypass content restrictions and additional rules</string>
+    <string name="AyuSpecsTask4Notice">This feature will be enabled in Task 4 (AyuGram &amp; Ghost Mode).</string>
+    <string name="AyuSpecsTransferHeader">Settings &amp; Data Transfer</string>
+    <string name="AyuSpecsExportExtera">Export Settings (.extera)</string>
+    <string name="AyuSpecsExportExteraSubtext">Save all customization and proxy settings to a file</string>
+    <string name="AyuSpecsImportExtera">Import Settings (.extera)</string>
+    <string name="AyuSpecsImportExteraSubtext">Choose an .extera backup file to restore settings</string>
+    <string name="AyuSpecsImportExteraInvalid">Selected file is not a valid .extera backup.</string>
+    <string name="AyuSpecsImportAyuDb">Import AyuGram Database (.sqlite)</string>
+    <string name="AyuSpecsImportAyuDbSubtext">Restore saved deleted and edited message history</string>
+    <string name="AyuSpecsAyuDbTask4Notice">Will become active in Task 4 after AyuDatabase is connected.</string>
+
+    <string name="PluginsAndAiTitle">Plugins &amp; AI</string>
+    <string name="PluginsAndAiInfo">Plugins, AI assistant, built-in AI replacement</string>
+    <string name="PluginsAndAiPluginsSubtext">Manage plugins and official plugin channels</string>
+    <string name="PluginsAndAiAssistantSubtext">AI providers, roles, history, generation settings</string>
+
+    <string name="DataAndNetworkTitle">Data, Network &amp; Proxy</string>
+    <string name="DataAndNetworkInfo">Proxy, built-in TG-WS Proxy, storage, speed boost</string>
+    <string name="DataNetworkProxyTitle">Proxy &amp; Built-in TG-WS Proxy</string>
+    <string name="DataNetworkProxyOff">Proxy disabled · Built-in TG-WS Proxy</string>
+    <string name="DataNetworkProxyActive">Active: %1$s</string>
+
+    <string name="LanguageAndTranslateTitle">Language &amp; Translate</string>
+    <string name="LanguageAndTranslateInfo">App language and message translation</string>
+
+    <string name="PremiumAndServicesTitle">Premium &amp; Services</string>
+    <string name="PremiumAndServicesInfo">Premium, Stars, TON, Wallet, Business, Gifts</string>
+
+    <string name="MoreSettingsTitle">More</string>
+    <string name="MoreSettingsInfo">Backups, reset, experimental, help, logs</string>
+    <string name="MoreBackupsAndResetHeader">Backups &amp; Reset</string>
+    <string name="MoreDebugAndTelemetryHeader">Debug &amp; Telemetry</string>
+    <string name="MoreDebugMenu">Debug Menu</string>
+    <string name="MoreDangerZoneHeader">Danger Zone</string>
 </resources>

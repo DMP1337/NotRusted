@@ -32,6 +32,7 @@ import androidx.annotation.Keep;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.exteragram.messenger.ExteraConfig;
 import com.exteragram.messenger.notifications.AccountNotifications;
 import com.exteragram.messenger.notifications.AccountNotificationsActivity;
 
@@ -108,6 +109,8 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
 
     private int notificationsServiceRow;
     private int notificationsServiceConnectionRow;
+    @Keep
+    private int disableNotificationDelayRow;
 
     private int notificationsSectionRow;
     @Keep
@@ -127,6 +130,8 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
     private int inappSoundRow;
     @Keep
     private int inappVibrateRow;
+    @Keep
+    private int exteraInAppVibrationRow;
     @Keep
     private int inappPreviewRow;
     @Keep
@@ -205,6 +210,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
         inappSectionRow = rowCount++;
         inappSoundRow = rowCount++;
         inappVibrateRow = rowCount++;
+        exteraInAppVibrationRow = rowCount++;
         inappPreviewRow = rowCount++;
         inchatSoundRow = rowCount++;
         inappPriorityRow = rowCount++;
@@ -218,6 +224,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
         otherSectionRow = rowCount++;
         notificationsServiceRow = rowCount++;
         notificationsServiceConnectionRow = rowCount++;
+        disableNotificationDelayRow = rowCount++;
         androidAutoAlertRow = -1;
         repeatRow = rowCount++;
         resetSection2Row = rowCount++;
@@ -657,6 +664,9 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                 enabled = preferences.getBoolean("EnableInAppVibrate", true);
                 editor.putBoolean("EnableInAppVibrate", !enabled);
                 editor.apply();
+            } else if (position == exteraInAppVibrationRow) {
+                enabled = ExteraConfig.getInAppVibration();
+                ExteraConfig.setInAppVibration(!enabled);
             } else if (position == inappPreviewRow) {
                 SharedPreferences preferences = MessagesController.getNotificationsSettings(currentAccount);
                 SharedPreferences.Editor editor = preferences.edit();
@@ -743,6 +753,9 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                 } else {
                     ConnectionsManager.getInstance(currentAccount).setPushConnectionEnabled(false);
                 }
+            } else if (position == disableNotificationDelayRow) {
+                enabled = ExteraConfig.getDisableNotificationDelay();
+                ExteraConfig.setDisableNotificationDelay(!enabled);
             } else if (position == accountsAllRow) {
                 SharedPreferences preferences = MessagesController.getGlobalNotificationsSettings();
                 enabled = preferences.getBoolean("AllAccounts", true);
@@ -1016,6 +1029,8 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                         checkCell.setTextAndCheck(getString(R.string.InAppSounds), preferences.getBoolean("EnableInAppSounds", true), true);
                     } else if (position == inappVibrateRow) {
                         checkCell.setTextAndCheck(getString(R.string.InAppVibrate), preferences.getBoolean("EnableInAppVibrate", true), true);
+                    } else if (position == exteraInAppVibrationRow) {
+                        checkCell.setTextAndCheck(getString(R.string.InAppVibration), ExteraConfig.getInAppVibration(), true);
                     } else if (position == inappPreviewRow) {
                         checkCell.setTextAndCheck(getString(R.string.InAppPreview), preferences.getBoolean("EnableInAppPreview", true), true);
                     } else if (position == inappPriorityRow) {
@@ -1030,6 +1045,8 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                         checkCell.setTextAndValueAndCheck(getString("NotificationsService", R.string.NotificationsService), getString("NotificationsServiceInfo", R.string.NotificationsServiceInfo), preferences.getBoolean("pushService", getMessagesController().keepAliveService), true, true);
                     } else if (position == notificationsServiceConnectionRow) {
                         checkCell.setTextAndValueAndCheck(getString("NotificationsServiceConnection", R.string.NotificationsServiceConnection), getString("NotificationsServiceConnectionInfo", R.string.NotificationsServiceConnectionInfo), preferences.getBoolean("pushConnection", getMessagesController().backgroundConnection), true, true);
+                    } else if (position == disableNotificationDelayRow) {
+                        checkCell.setTextAndCheck(getString(R.string.DisableNotificationDelay), ExteraConfig.getDisableNotificationDelay(), true);
                     } else if (position == badgeNumberShowRow) {
                         checkCell.setTextAndCheck(getString("BadgeNumberShow", R.string.BadgeNumberShow), getNotificationsController().showBadgeNumber, true);
                     } else if (position == badgeNumberMutedRow) {
@@ -1211,7 +1228,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                     position == callsSectionRow || position == badgeNumberSection || position == inappSectionRow ||
                     position == notificationsSectionRow || position == accountsSectionRow) {
                 return 0;
-            } else if (position == inappSoundRow || position == inappVibrateRow || position == notificationsServiceConnectionRow ||
+            } else if (position == inappSoundRow || position == inappVibrateRow || position == exteraInAppVibrationRow || position == notificationsServiceConnectionRow || position == disableNotificationDelayRow ||
                     position == inappPreviewRow || position == contactJoinedRow || position == pinnedMessageRow ||
                     position == notificationsServiceRow || position == badgeNumberMutedRow || position == badgeNumberMessagesRow ||
                     position == badgeNumberShowRow || position == inappPriorityRow || position == inchatSoundRow ||
