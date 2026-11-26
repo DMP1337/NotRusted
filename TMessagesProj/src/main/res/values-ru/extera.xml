@@ -12,8 +12,8 @@
 -->
 
 <resources>
-    <string name="exteraAppName" translatable="false">exteraGram</string>
-    <string name="Preferences">Настройки exteraGram</string>
+    <string name="exteraAppName" translatable="false">NotRusted</string>
+    <string name="Preferences">Настройки NotRusted</string>
 
     <!-- Главное меню -->
     <string name="Links">Ссылки</string>
@@ -325,6 +325,12 @@
     <string name="AppIconOrbit">Орбита</string>
     <string name="AppIconSus">Предатель</string>
     <string name="AppIconWinter">Зима</string>
+    <string name="AppIconBlueprint">Чертёж</string>
+    <string name="AppIconRed">Красный</string>
+    <string name="AppIconQuack">Кря</string>
+    <string name="AppIconHand">Рука</string>
+    <string name="AppIconNothing">Nothing</string>
+    <string name="AppIconTelegramOriginal">Оригинал</string>
     <string name="AppIconsKeep">Оставить такую</string>
 
     <!-- Размытие -->
