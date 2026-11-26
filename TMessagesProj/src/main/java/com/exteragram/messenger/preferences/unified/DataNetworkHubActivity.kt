@@ -30,7 +30,7 @@ import org.telegram.ui.ProxyListActivity
 import java.util.ArrayList
 import java.util.regex.Pattern
 
-class DataNetworkHubActivity : BasePreferencesActivity(), NotificationCenter.NotificationCenterDelegate {
+class DataNetworkHubActivity : BasePreferencesActivity(), NotificationCenter.NotificationCenterDelegate, TgWsProxyBridge.StateListener {
 
     companion object {
         private val SAVE_PATH_PATTERN = Pattern.compile("^(?!\\.{1,2}$)[A-Za-z0-9._ -]{1,255}$")
@@ -50,13 +50,23 @@ class DataNetworkHubActivity : BasePreferencesActivity(), NotificationCenter.Not
     override fun onFragmentCreate(): Boolean {
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.proxySettingsChanged)
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.proxyChangedByRotation)
+        TgWsProxyBridge.addListener(this)
         return super.onFragmentCreate()
     }
 
     override fun onFragmentDestroy() {
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.proxySettingsChanged)
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.proxyChangedByRotation)
+        TgWsProxyBridge.removeListener(this)
         super.onFragmentDestroy()
+    }
+
+    override fun onStateChanged(state: TgWsProxyBridge.State, boundPort: Int, secretWithPrefix: String) {
+        AndroidUtilities.runOnUIThread {
+            if (fragmentView != null) {
+                listView.adapter?.update(true)
+            }
+        }
     }
 
     override fun didReceivedNotification(id: Int, account: Int, vararg args: Any?) {
@@ -85,7 +95,11 @@ class DataNetworkHubActivity : BasePreferencesActivity(), NotificationCenter.Not
                     getString(R.string.Ultra)
                 ),
                 downloadSpeedBoost
-            ) { downloadSpeedBoost = it }.setSearchable(this).setLinkAlias("downloadSpeedBoost", this)
+            ) { downloadSpeedBoost = it }.apply {
+                text = getString(R.string.DownloadSpeedBoost)
+                setSearchable(this@DataNetworkHubActivity)
+                setLinkAlias("downloadSpeedBoost", this@DataNetworkHubActivity)
+            }
         )
         items.add(uCheck(Item.UPLOAD_SPEED_BOOST, getString(R.string.UploadSpeedBoost), uploadSpeedBoost, linkAlias = "uploadSpeedBoost"))
         items.add(UItem.asShadow(getString(R.string.SpeedBoostInfo)))

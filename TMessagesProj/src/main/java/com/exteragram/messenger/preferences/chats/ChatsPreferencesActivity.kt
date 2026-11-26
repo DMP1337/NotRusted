@@ -399,13 +399,13 @@ class ChatsPreferencesActivity(
                 items.add(uCheck(ChatsItem.SHOW_FORWARDS_COUNT, getString(R.string.ShowForwardsCount), showForwardsCount, linkAlias = "showForwardsCount"))
                 items.add(uCheck(ChatsItem.HIDE_SHARE_BUTTON, LocaleController.formatString(R.string.HideShareButton, getString(R.string.ShareFile)), hideShareButton, linkAlias = "hideShareButton"))
                 items.add(uCheck(ChatsItem.SHOW_RESULTS_BEFORE_VOTING, getString(R.string.ShowPollResultsBeforeVoting), showResultsBeforeVoting, getString(R.string.ShowPollResultsBeforeVotingHint), linkAlias = "showResultsBeforeVoting"))
+                items.add(uCheck(ChatsItem.AUTO_RUN_WIDGETS, getString(R.string.AutoRunWidgets), autoRunWidgets, getString(R.string.AutoRunWidgetsInfo), linkAlias = "autoRunWidgets"))
                 items.add(UItem.asShadow())
 
                 items.add(UItem.asHeader(getString(R.string.PersonalizationFormattingHeader)))
                 items.add(uCheck(ChatsItem.DISABLE_NUMBER_ROUNDING, getString(R.string.DisableNumberRounding), disableNumberRounding, "1.23K -> 1,234", linkAlias = "disableNumberRounding", multiline = false))
                 items.add(uCheck(ChatsItem.FORMAT_TIME_WITH_SECONDS, getString(R.string.FormatTimeWithSeconds), formatTimeWithSeconds, "12:34 -> 12:34:56", linkAlias = "formatTimeWithSeconds", multiline = false))
                 items.add(uCheck(ChatsItem.FILTER_ZALGO, getString(R.string.FilterZalgo), filterZalgo, linkAlias = "filterZalgo"))
-                items.add(uCheck(ChatsItem.AUTO_RUN_WIDGETS, getString(R.string.AutoRunWidgets), autoRunWidgets, getString(R.string.AutoRunWidgetsInfo), linkAlias = "autoRunWidgets"))
                 items.add(UItem.asShadow(LocaleController.formatString(R.string.FilterZalgoInfo, ZalgoFilter.filter("Z̷͍͌ā̸̜l̸̞̂g̷͍̝o̶̩̓"))))
             }
 

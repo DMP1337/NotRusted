@@ -1,6 +1,7 @@
 package com.exteragram.messenger.preferences.unified
 
 import android.app.Activity
+import android.content.DialogInterface
 import android.content.Intent
 import android.view.View
 import com.exteragram.messenger.backup.BackupBottomSheet
@@ -23,6 +24,7 @@ class AyuSpecsActivity : BasePreferencesActivity() {
 
     companion object {
         private const val REQ_IMPORT_EXTERA = 9101
+        private const val MAX_BACKUP_FILE_SIZE = 4L * 1024L * 1024L
     }
 
     enum class Item {
@@ -94,20 +96,44 @@ class AyuSpecsActivity : BasePreferencesActivity() {
             try {
                 val cacheDir = FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE)
                 tempFile = File(cacheDir, "import_preview_${System.currentTimeMillis()}${PreferencesUtils.EXTENSION}")
+                var tooLarge = false
                 ctx.contentResolver.openInputStream(uri)?.use { input ->
                     FileOutputStream(tempFile).use { output ->
-                        input.copyTo(output)
+                        val buffer = ByteArray(8192)
+                        var totalBytes = 0L
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            totalBytes += read
+                            if (totalBytes > MAX_BACKUP_FILE_SIZE) {
+                                tooLarge = true
+                                break
+                            }
+                            output.write(buffer, 0, read)
+                        }
                     }
                 }
-                valid = tempFile.exists() && PreferencesUtils.getInstance().isBackup(tempFile)
+                if (tooLarge) {
+                    tempFile.delete()
+                } else {
+                    valid = tempFile.exists() && PreferencesUtils.getInstance().isBackup(tempFile)
+                }
             } catch (e: Exception) {
                 FileLog.e(e)
             }
             val fileForSheet = tempFile
             AndroidUtilities.runOnUIThread {
-                if (parentActivity == null) return@runOnUIThread
+                if (parentActivity == null || isFinished || isFinishing()) {
+                    fileForSheet?.delete()
+                    return@runOnUIThread
+                }
                 if (valid && fileForSheet != null) {
-                    BackupBottomSheet(this, fileForSheet).showIfPossible()
+                    val sheet = BackupBottomSheet(this, fileForSheet)
+                    sheet.setOnDismissListener(DialogInterface.OnDismissListener { fileForSheet.delete() })
+                    sheet.showIfPossible()
+                    if (!sheet.isShowing) {
+                        fileForSheet.delete()
+                    }
                 } else {
                     fileForSheet?.delete()
                     BulletinFactory.of(this).createErrorBulletin(getString(R.string.AyuSpecsImportExteraInvalid)).show()

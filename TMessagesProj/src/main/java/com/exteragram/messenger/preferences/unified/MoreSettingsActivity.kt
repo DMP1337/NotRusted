@@ -62,6 +62,14 @@ class MoreSettingsActivity : BasePreferencesActivity() {
         val id: Int = ordinal + 1
     }
 
+    private var deleteAccountTimer: CountDownTimer? = null
+
+    override fun onFragmentDestroy() {
+        deleteAccountTimer?.cancel()
+        deleteAccountTimer = null
+        super.onFragmentDestroy()
+    }
+
     override fun getTitle(): String = getString(R.string.MoreSettingsTitle)
 
     override fun fillItems(items: ArrayList<UItem>, adapter: UniversalAdapter) {
@@ -213,7 +221,8 @@ class MoreSettingsActivity : BasePreferencesActivity() {
                 button.isEnabled = false
                 val buttonText = button.text
 
-                object : CountDownTimer(30000, 100) {
+                deleteAccountTimer?.cancel()
+                deleteAccountTimer = object : CountDownTimer(30000, 100) {
                     override fun onTick(millisUntilFinished: Long) {
                         button.text = String.format(Locale.getDefault(), "%s • %d", buttonText, millisUntilFinished / 1000 + 1)
                     }
@@ -221,8 +230,13 @@ class MoreSettingsActivity : BasePreferencesActivity() {
                     override fun onFinish() {
                         button.text = buttonText
                         button.isEnabled = true
+                        deleteAccountTimer = null
                     }
                 }.start()
+            }
+            setOnDismissListener {
+                deleteAccountTimer?.cancel()
+                deleteAccountTimer = null
             }
         }.also { showDialog(it) }
     }

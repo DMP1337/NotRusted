@@ -26,7 +26,7 @@ import androidx.recyclerview.widget.RecyclerView;
 //import com.google.mlkit.common.model.RemoteModelManager;
 //import com.google.mlkit.nl.translate.TranslateRemoteModel;
 
-import com.exteragram.messenger.preferences.GeneralPreferencesActivity;
+import com.exteragram.messenger.preferences.unified.LanguageAndTranslateActivity;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
@@ -297,7 +297,7 @@ public class LanguageSelectActivity extends BaseFragment implements Notification
 //                            .show();
 //                            return;
 //                    }
-                    presentFragment(new GeneralPreferencesActivity());
+                    presentFragment(new LanguageAndTranslateActivity());
                     return;
                 }
                 if (getParentActivity() == null || parentLayout == null || !(view instanceof TextRadioCell)) {

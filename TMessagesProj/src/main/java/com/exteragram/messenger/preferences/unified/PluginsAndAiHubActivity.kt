@@ -38,9 +38,9 @@ class PluginsAndAiHubActivity : BasePreferencesActivity() {
         items.add(UItem.asShadow())
 
         items.add(UItem.asHeader(getString(R.string.AIFeatures)))
-        items.add(uCheck(Item.TELEGRAM_AI_EDITOR, getString(R.string.AIFeaturesEditor), telegramAiEditor, linkAlias = "telegramAiEditor"))
-        items.add(uCheck(Item.TELEGRAM_AI_SUMMARIES, getString(R.string.AIFeaturesSummaries), telegramAiSummaries, linkAlias = "telegramAiSummaries"))
-        items.add(uCheck(Item.TELEGRAM_AI_INSTANT_VIEW_SUMMARIES, getString(R.string.AIFeaturesInstantViewSummaries), telegramAiInstantViewSummaries, linkAlias = "telegramAiInstantViewSummaries"))
+        items.add(uCheck(Item.TELEGRAM_AI_EDITOR, getString(R.string.AIFeaturesEditor), telegramAiEditor, searchable = false))
+        items.add(uCheck(Item.TELEGRAM_AI_SUMMARIES, getString(R.string.AIFeaturesSummaries), telegramAiSummaries, searchable = false))
+        items.add(uCheck(Item.TELEGRAM_AI_INSTANT_VIEW_SUMMARIES, getString(R.string.AIFeaturesInstantViewSummaries), telegramAiInstantViewSummaries, searchable = false))
         items.add(UItem.asShadow(getString(R.string.AIReplaceTelegramInfo)))
     }
 
