@@ -50,6 +50,11 @@ import com.exteragram.messenger.plugins.PluginsController
 import com.exteragram.messenger.plugins.analyzer.AnalyzerReport
 import com.exteragram.messenger.plugins.analyzer.PluginAnalyzer
 import com.exteragram.messenger.plugins.pip.PipController
+import com.exteragram.messenger.plugins.security.PluginCapabilityScan
+import com.exteragram.messenger.plugins.security.PluginPermissions
+import com.exteragram.messenger.plugins.security.PluginTrustLevel
+import com.exteragram.messenger.plugins.ui.PluginPermissionCell
+import com.exteragram.messenger.plugins.ui.PluginPermissionsActivity
 import com.exteragram.messenger.pluginsSafeMode
 import com.exteragram.messenger.pluginsStaticAnalysis
 import com.exteragram.messenger.pluginsUnknownSources
@@ -137,11 +142,21 @@ class InstallPluginBottomSheet(
     private var riskAcknowledged = false
 
     private var analysisRunning = pluginsStaticAnalysis
+    private var capabilityScanRunning = true
     private var analysisTask: PluginAnalyzer.Task? = null
     private var analysisSnapshot: File? = null
     private var analysisSha256: String? = null
     private var dismissed = false
     private val analysisSection = PluginAnalysisSection(resourcesProvider, ::onAnalysisChanged, ::openReport)
+
+    private var scannedCapabilities: Map<String, List<String>>? = null
+    private val checkedPerms = LinkedHashSet<String>()
+    private val expandedPerms = HashSet<String>()
+    private val permissionCells = HashMap<String, PluginPermissionCell>()
+    private var permissionNoteView: TextView? = null
+    private var obfuscationWarningWrapper: FrameLayout? = null
+    private var dexCardWrapper: FrameLayout? = null
+    private var userTouchedPermissions = false
 
     private var errorView: View? = null
     private var errorTextView: TextView? = null
@@ -289,6 +304,16 @@ class InstallPluginBottomSheet(
             analysisSection.setDisabled()
         }
 
+        val previouslyGranted = PluginPermissions.getStored(plugin.getId()) ?: emptyList()
+        if (plugin.isPermissionsDeclared()) {
+            for (perm in PluginPermissions.getRequested(plugin)) {
+                if (previouslyGranted.contains(perm) || !PluginPermissions.isDangerous(perm)) {
+                    checkedPerms.add(perm)
+                }
+            }
+        }
+        startCapabilityScan(previouslyGranted)
+
         contentReady = true
         adapter?.update(false)
 
@@ -348,6 +373,8 @@ class InstallPluginBottomSheet(
             addSectionGap(items)
             analysisSection.fill(items)
         }
+
+        fillPermissionsSection(items)
 
         if (errorText != null) {
             errorView?.let {
@@ -439,6 +466,134 @@ class InstallPluginBottomSheet(
         enableAfterInstallRow?.visibility = View.VISIBLE
     }
 
+    private fun startCapabilityScan(previouslyGranted: List<String>) {
+        Utilities.globalQueue.postRunnable {
+            val result = PluginCapabilityScan.scan(File(params.filePath))
+            AndroidUtilities.runOnUIThread {
+                capabilityScanRunning = false
+                if (dismissed || installing) {
+                    return@runOnUIThread
+                }
+                scannedCapabilities = result
+                obfuscationWarningWrapper = null
+                dexCardWrapper = null
+                if (!userTouchedPermissions) {
+                    checkedPerms.clear()
+                    val obfuscated = PluginCapabilityScan.isObfuscated(result)
+                    for (perm in computeDisplayPermissions(result)) {
+                        if (previouslyGranted.contains(perm) || (!obfuscated && !PluginPermissions.isDangerous(perm))) {
+                            checkedPerms.add(perm)
+                        }
+                    }
+                }
+                applyButtonState(true)
+                adapter?.update(true)
+            }
+        }
+    }
+
+    private fun computeDisplayPermissions(capabilities: Map<String, List<String>>?): List<String> {
+        val obfuscated = PluginCapabilityScan.isObfuscated(capabilities)
+        val base = if (obfuscated) {
+            ArrayList(PluginPermissions.REQUESTABLE)
+        } else {
+            ArrayList<String>(PluginCapabilityScan.ordered(capabilities))
+        }
+        if (plugin.isPermissionsDeclared()) {
+            for (perm in PluginPermissions.getRequested(plugin)) {
+                if (!base.contains(perm)) {
+                    base.add(perm)
+                }
+            }
+        }
+        val ordered = PluginPermissions.sanitize(base)
+        ordered.remove(PluginPermissions.UI)
+        return ordered
+    }
+
+    private fun fillPermissionsSection(items: ArrayList<UItem>) {
+        addSectionGap(items)
+        items.add(pluginSheetHeader(LocaleController.getString(R.string.PluginPermissions)))
+        val caps = scannedCapabilities
+        val obfuscated = PluginCapabilityScan.isObfuscated(caps)
+        val displayPerms = computeDisplayPermissions(caps)
+        val noteRes = when {
+            obfuscated -> R.string.PluginsInstallObfuscatedChoice
+            displayPerms.isEmpty() -> R.string.PluginsInstallNothingFound
+            else -> R.string.PluginsInstallScanned
+        }
+        val noteView = permissionNoteView ?: TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
+            setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText2))
+            setPadding(dp(16f), dp(2f), dp(16f), dp(6f))
+            permissionNoteView = this
+        }
+        noteView.text = LocaleController.getString(noteRes)
+        items.add(UItem.asCustomShadow(2090, noteView).apply { transparent = true })
+
+        if (obfuscated) {
+            val wrapper = obfuscationWarningWrapper ?: FrameLayout(context).apply {
+                setPadding(dp(SECTION_GAP), dp(2f), dp(SECTION_GAP), dp(8f))
+                addView(
+                    PluginPermissionsActivity.createObfuscationWarning(
+                        context,
+                        PluginCapabilityScan.obfuscationEvidence(caps),
+                        resourcesProvider,
+                    ),
+                    LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT.toFloat()),
+                )
+                obfuscationWarningWrapper = this
+            }
+            items.add(UItem.asCustomShadow(2091, wrapper).apply { transparent = true })
+        }
+
+        val dex = PluginCapabilityScan.dexInfo(caps)
+        if (dex != null) {
+            val wrapper = dexCardWrapper ?: FrameLayout(context).apply {
+                setPadding(dp(SECTION_GAP), dp(2f), dp(SECTION_GAP), dp(8f))
+                addView(
+                    PluginPermissionsActivity.createDexCard(context, dex, resourcesProvider),
+                    LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT.toFloat()),
+                )
+                dexCardWrapper = this
+            }
+            items.add(UItem.asCustomShadow(2092, wrapper).apply { transparent = true })
+        }
+
+        for ((index, perm) in displayPerms.withIndex()) {
+            val cell = permissionCells.getOrPut(perm) {
+                PluginPermissionCell(context, PluginPermissionCell.TYPE_SWITCH, resourcesProvider)
+            }
+            cell.set(
+                perm,
+                PluginPermissionsActivity.shortTitleOf(perm),
+                PluginPermissionsActivity.infoOf(perm),
+                PluginCapabilityScan.evidenceOf(caps, perm),
+                index < displayPerms.lastIndex,
+            )
+            cell.setChecked(perm in checkedPerms, false)
+            cell.setExpanded(perm in expandedPerms, false)
+            cell.setOnExpandChanged {
+                if (cell.isExpanded()) {
+                    expandedPerms.add(perm)
+                } else {
+                    expandedPerms.remove(perm)
+                }
+            }
+            cell.setOnToggle {
+                userTouchedPermissions = true
+                val next = perm !in checkedPerms
+                if (next) {
+                    checkedPerms.add(perm)
+                } else {
+                    checkedPerms.remove(perm)
+                }
+                cell.setChecked(next, true)
+            }
+            items.add(UItem.asCustom(2000 + index, cell))
+        }
+    }
+
     private fun startAnalysis() {
         val installedPath = if (isUpdate) PluginsController.getInstance().getPluginPath(plugin.getId()) else null
         val request = PluginAnalyzer.Request(
@@ -526,7 +681,7 @@ class InstallPluginBottomSheet(
             isFocusable = false
             return@run
         }
-        if (analysisRunning) {
+        if (analysisRunning || capabilityScanRunning) {
             setColor(disabledColor)
             setText(LocaleController.getString(R.string.PluginAnalyzing), animated)
             setSubText(null, animated)
@@ -1162,7 +1317,7 @@ class InstallPluginBottomSheet(
             }
             return
         }
-        if (analysisRunning || needsRiskAcknowledgement()) {
+        if (analysisRunning || capabilityScanRunning || needsRiskAcknowledgement()) {
             return
         }
 
@@ -1246,6 +1401,20 @@ class InstallPluginBottomSheet(
                     }
                     return@runOnUIThread
                 }
+
+                val selectedPerms = PluginPermissions.sanitize(checkedPerms)
+                val trustLevel = when {
+                    selectedPerms.any { PluginPermissions.isDangerous(it) } -> PluginTrustLevel.TRUSTED
+                    selectedPerms.any { it != PluginPermissions.UI } -> PluginTrustLevel.GATED
+                    else -> PluginTrustLevel.ISOLATED
+                }
+                scannedCapabilities?.let { PluginCapabilityScan.store(plugin.getId(), it) }
+                PluginTrustLevel.setLevel(plugin.getId(), trustLevel)
+                PluginPermissions.setGranted(plugin.getId(), selectedPerms)
+                if (isUpdate && PluginsController.getInstance().plugins[plugin.getId()]?.isEnabled() == true) {
+                    PluginsController.getInstance().reloadPlugin(plugin.getId())
+                }
+
                 if (enableAfterInstallation && !pluginsSafeMode) {
                     installing = true
                     setCanDismissWithSwipe(false)

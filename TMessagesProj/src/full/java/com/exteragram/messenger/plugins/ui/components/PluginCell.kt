@@ -67,6 +67,7 @@ class PluginCell(context: Context) : FrameLayout(context),
     private val requirementsLayout: PluginRequirementsView
     private val checkBox: Switch
     private val settingsButton: ImageView
+    private val permissionsButton: ImageView
     private val shareButton: ImageView
     private val openInButton: ImageView
     private val deleteButton: ImageView
@@ -244,6 +245,14 @@ class PluginCell(context: Context) : FrameLayout(context),
         }
         buttonsLayout.addView(
             settingsButton,
+            LayoutHelper.createFrame(40, 40f, Gravity.LEFT or Gravity.TOP, 0f, 0f, 8f, 0f)
+        )
+
+        permissionsButton = createButton(context, R.drawable.msg_permissions, false) {
+            pluginCellDelegate?.openPluginPermissions()
+        }
+        buttonsLayout.addView(
+            permissionsButton,
             LayoutHelper.createFrame(40, 40f, Gravity.LEFT or Gravity.TOP, 0f, 0f, 8f, 0f)
         )
 

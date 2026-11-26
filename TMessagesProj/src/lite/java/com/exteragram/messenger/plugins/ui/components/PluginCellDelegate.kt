@@ -16,4 +16,6 @@ package com.exteragram.messenger.plugins.ui.components
 
 interface PluginCellDelegate {
     fun openInExternalApp()
+
+    fun openPluginPermissions() {}
 }

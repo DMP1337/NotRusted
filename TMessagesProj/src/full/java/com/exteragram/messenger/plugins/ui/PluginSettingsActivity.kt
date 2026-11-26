@@ -49,6 +49,7 @@ import org.telegram.messenger.LocaleController.formatString
 import org.telegram.messenger.LocaleController.getString
 import org.telegram.messenger.NotificationCenter
 import org.telegram.messenger.R
+import org.telegram.ui.ActionBar.ActionBar
 import org.telegram.ui.ActionBar.ActionBarMenu
 import org.telegram.ui.ActionBar.ActionBarMenuItem
 import org.telegram.ui.ActionBar.AlertDialog
@@ -180,6 +181,15 @@ class PluginSettingsActivity : BasePreferencesActivity,
         val contentView = super.createView(context)
 
         val menu: ActionBarMenu = actionBar.createMenu()
+        actionBar.setActionBarMenuOnItemClick(object : ActionBar.ActionBarMenuOnItemClick() {
+            override fun onItemClick(id: Int) {
+                when (id) {
+                    -1 -> finishFragment()
+                    MENU_PERMISSIONS -> presentFragment(PluginPermissionsActivity(plugin.getId()))
+                    MENU_ACTIVITY_LOG -> presentFragment(PluginActivityLogActivity(plugin.getId()))
+                }
+            }
+        })
         translateItem = menu.addItem(1, 0).apply {
             val button = PluginTranslateButton(context, Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourceProvider))
             addView(button, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT.toFloat()))
@@ -228,6 +238,10 @@ class PluginSettingsActivity : BasePreferencesActivity,
                 }
             }
         }
+
+        val otherItem = menu.addItem(2, R.drawable.ic_ab_other)
+        otherItem.addSubItem(MENU_PERMISSIONS, R.drawable.msg_permissions, getString(R.string.PluginPermissions))
+        otherItem.addSubItem(MENU_ACTIVITY_LOG, R.drawable.msg_log, getString(R.string.PluginActivityLog))
 
         checkTargetSetting()
         updateTranslateItem(false)
@@ -722,5 +736,10 @@ class PluginSettingsActivity : BasePreferencesActivity,
                 }
             }
         }
+    }
+
+    companion object {
+        private const val MENU_PERMISSIONS = 10
+        private const val MENU_ACTIVITY_LOG = 11
     }
 }

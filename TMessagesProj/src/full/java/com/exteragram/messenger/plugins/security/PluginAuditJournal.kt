@@ -117,12 +117,14 @@ object PluginAuditJournal {
 
     @JvmStatic
     fun forget(pluginId: String?) {
-        if (pluginId == null) {
-            return
-        }
         synchronized(ENTRIES) {
-            PROFILE.remove(pluginId)
-            ENTRIES.removeIf { it.pluginId == pluginId }
+            if (pluginId == null) {
+                PROFILE.clear()
+                ENTRIES.clear()
+            } else {
+                PROFILE.remove(pluginId)
+                ENTRIES.removeIf { it.pluginId == pluginId }
+            }
         }
     }
 

@@ -27,6 +27,8 @@ interface PluginCellDelegate {
 
     fun openPluginSettings()
 
+    fun openPluginPermissions()
+
     fun pinPlugin(view: View)
 
     fun canOpenInExternalApp(): Boolean

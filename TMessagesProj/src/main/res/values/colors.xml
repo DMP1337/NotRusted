@@ -11,6 +11,7 @@
     <color name="ic_background">#E83030</color>
     <color name="ic_background_sus">#FFDE2A</color>
     <color name="ic_background_cyberpunk">#0C0E15</color>
+    <color name="shortcut_icon_background">#FF2B2F33</color>
 
     <color name="black">#000000</color>
     <color name="white">#FFFFFF</color>

@@ -40,6 +40,7 @@ import com.exteragram.messenger.plugins.security.PluginGrantStore
 import com.exteragram.messenger.plugins.security.PluginPermissions
 import com.exteragram.messenger.plugins.security.PluginSinkGate
 import com.exteragram.messenger.plugins.security.PluginTrustLevel
+import com.exteragram.messenger.plugins.ui.PluginPermissionsActivity
 import com.exteragram.messenger.plugins.ui.PluginsActivity
 import com.exteragram.messenger.plugins.ui.components.InstallPluginBottomSheet
 import com.exteragram.messenger.plugins.ui.components.SafeModeBottomSheet
@@ -195,6 +196,15 @@ class PluginsController private constructor() : PluginsHooks {
         NativeCrashHandler.checkAndHandleNativeCrash()
         ensurePreferences()
         PluginGrantStore.warmUp()
+        PluginDenialNotice.openPermissionsScreen = { fragment, pid ->
+            fragment.presentFragment(PluginPermissionsActivity(pid))
+        }
+        PluginDenialNotice.permissionTitleResolver = { perm ->
+            PluginPermissionsActivity.titleOf(perm)
+        }
+        PluginDenialNotice.reloadPluginAction = { pid ->
+            reloadPlugin(pid)
+        }
         watchdog.recoverAfterCrash()
 
         var showSafeModeSheet = false
@@ -565,6 +575,8 @@ class PluginsController private constructor() : PluginsHooks {
             if (engine != null && pluginId != null) {
                 engine.setPluginEnabled(pluginId, enabled, callback)
                 interestedPluginsCache.clear()
+            } else if (callback != null) {
+                AndroidUtilities.runOnUIThread { callback.run("Plugin not found") }
             }
         }
     }
@@ -583,6 +595,8 @@ class PluginsController private constructor() : PluginsHooks {
                     }
                     callback?.run(error)
                 }
+            } else if (callback != null) {
+                AndroidUtilities.runOnUIThread { callback.run("Plugin not found") }
             }
         }
     }

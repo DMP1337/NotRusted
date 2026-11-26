@@ -275,8 +275,12 @@ def note_denied_class(plugin_id: str, name: str, permission: str) -> None:
     _record(plugin_id, "java class", name, False)
 
 
-def clear_plugin(plugin_id: str) -> None:
+def clear_plugin(plugin_id: Optional[str] = None) -> None:
     with _journal_lock:
+        if plugin_id is None:
+            _profile.clear()
+            _journal.clear()
+            return
         _profile.pop(plugin_id, None)
         kept = [e for e in _journal if e["plugin"] != plugin_id]
         _journal.clear()

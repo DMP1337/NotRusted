@@ -1,5 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_safe_mode"
+        android:enabled="true"
+        android:icon="@drawable/shortcut_safe_mode"
+        android:shortcutShortLabel="@string/PluginsSafeMode"
+        android:shortcutLongLabel="@string/PluginsSafeMode">
+        <intent
+            android:action="com.rustgram.app.action.TOGGLE_SAFE_MODE"
+            android:targetPackage="com.rustgram.app"
+            android:targetClass="com.exteragram.messenger.shortcuts.QuickToggleActivity" />
+    </shortcut>
+
     <share-target android:targetClass="org.telegram.ui.LaunchActivity">
         <data android:mimeType="*/*" />
         <category android:name="org.telegram.messenger.SHORTCUT_SHARE" />

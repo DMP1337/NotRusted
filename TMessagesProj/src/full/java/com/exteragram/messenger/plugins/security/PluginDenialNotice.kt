@@ -8,7 +8,6 @@ import android.text.TextUtils
 import com.exteragram.messenger.plugins.PluginsController
 import com.exteragram.messenger.plugins.ui.PluginsActivity
 import org.telegram.messenger.AndroidUtilities
-import org.telegram.messenger.ApplicationLoader
 import org.telegram.messenger.FileLog
 import org.telegram.messenger.LocaleController
 import org.telegram.messenger.NotificationCenter
@@ -19,7 +18,6 @@ import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.Components.Bulletin
 import org.telegram.ui.Components.BulletinFactory
 import org.telegram.ui.LaunchActivity
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 
@@ -93,15 +91,9 @@ object PluginDenialNotice {
         val name = plugin?.getDisplayName() ?: pluginId
         fragment.showDialog(
             AlertDialog.Builder(activity, fragment.resourceProvider)
-                .setTitle(getStr("PluginOverlayTitle", "Overlay permission required"))
-                .setMessage(
-                    getStr(
-                        "PluginOverlayText",
-                        "Plugin \"%1\$s\" wants to display windows over other apps.",
-                        name,
-                    ),
-                )
-                .setPositiveButton(getStr("PluginOverlayOpen", "Open Settings")) { _, _ ->
+                .setTitle(LocaleController.getString(R.string.PluginOverlayTitle))
+                .setMessage(LocaleController.formatString(R.string.PluginOverlayText, name))
+                .setPositiveButton(LocaleController.getString(R.string.PluginOverlayOpen)) { _, _ ->
                     try {
                         activity.startActivity(
                             Intent(
@@ -149,6 +141,9 @@ object PluginDenialNotice {
         val present = ArrayList<String>()
         val names = ArrayList<String>()
         for (id in ids) {
+            if (PluginPermissions.hasRecord(id)) {
+                continue
+            }
             val plugin = controller.plugins[id] ?: continue
             present.add(id)
             if (names.size < UNCONSENTED_NAMES) {
@@ -160,25 +155,22 @@ object PluginDenialNotice {
         }
         var list: CharSequence = TextUtils.join(", ", names)
         if (present.size > names.size) {
-            list = getStr(
-                "PluginsUnconsentedMore",
-                "%1\$s and %2\$d more",
+            list = LocaleController.formatString(
+                R.string.PluginsUnconsentedMore,
                 list,
                 present.size - names.size,
             )
         }
         val single = if (present.size == 1) present[0] else null
-        val title = if (single != null) {
-            getStr("PluginUnconsentedTitle", "Plugin permissions not configured")
-        } else {
-            getStr("PluginsUnconsentedTitle", "Plugin permissions not configured")
-        }
+        val title = LocaleController.getString(
+            if (single != null) R.string.PluginUnconsentedTitle else R.string.PluginsUnconsentedTitle,
+        )
         BulletinFactory.of(fragment)
             .createSimpleBulletin(
                 R.raw.info,
                 title,
                 list,
-                getStr("PluginsUnconsentedAction", "Configure"),
+                LocaleController.getString(R.string.PluginsUnconsentedAction),
             ) {
                 if (single != null) {
                     presentPermissionsOrPlugins(fragment, single)
@@ -219,18 +211,11 @@ object PluginDenialNotice {
         val plugin = PluginsController.getInstance().plugins[pluginId]
         val name = plugin?.getDisplayName() ?: pluginId
         val permTitle = permissionTitleResolver?.invoke(permission) ?: PluginPermissions.describe(permission)
-        val text = getStr(
-            "PluginDeniedNotice",
-            "Plugin \"%1\$s\" was denied access to: %2\$s",
-            name,
-            permTitle,
-        )
+        val text = LocaleController.formatString(R.string.PluginDeniedNotice, name, permTitle)
         val grantable = PluginPermissions.isKnown(permission)
-        val actionLabel = if (grantable) {
-            getStr("PluginDeniedGrant", "Grant")
-        } else {
-            getStr("PluginDeniedOpen", "Permissions")
-        }
+        val actionLabel = LocaleController.getString(
+            if (grantable) R.string.PluginDeniedGrant else R.string.PluginDeniedOpen,
+        )
         BulletinFactory.of(fragment)
             .createSimpleBulletin(R.raw.error, text, actionLabel) {
                 if (grantable) {
@@ -261,14 +246,8 @@ object PluginDenialNotice {
         val permTitle = permissionTitleResolver?.invoke(permission) ?: PluginPermissions.describe(permission)
         AlertDialog.Builder(activity, fragment.resourceProvider)
             .setTitle(permTitle)
-            .setMessage(
-                getStr(
-                    "PluginGrantTrustedConfirm",
-                    "Granting this permission gives \"%1\$s\" Trusted access level (full control).",
-                    name,
-                ),
-            )
-            .setPositiveButton(getStr("PluginDeniedGrant", "Grant")) { _, _ ->
+            .setMessage(LocaleController.formatString(R.string.PluginGrantTrustedConfirm, name))
+            .setPositiveButton(LocaleController.getString(R.string.PluginDeniedGrant)) { _, _ ->
                 applyGrant(fragment, pluginId, name, permission, level)
             }
             .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
@@ -289,8 +268,8 @@ object PluginDenialNotice {
         BulletinFactory.of(fragment)
             .createSimpleBulletin(
                 R.raw.contact_check,
-                getStr("PluginGrantedRestart", "Granted to \"%1\$s\". Restart plugin to apply.", name),
-                getStr("PluginGrantedRestartAction", "Restart"),
+                LocaleController.formatString(R.string.PluginGrantedRestart, name),
+                LocaleController.getString(R.string.PluginGrantedRestartAction),
             ) {
                 val reload = reloadPluginAction
                 if (reload != null) {
@@ -312,13 +291,6 @@ object PluginDenialNotice {
         } else {
             fragment.presentFragment(PluginsActivity())
         }
-    }
-
-    private fun getStr(resName: String, fallback: String, vararg args: Any?): String {
-        val ctx = ApplicationLoader.applicationContext
-        val id = ctx?.resources?.getIdentifier(resName, "string", ctx.packageName) ?: 0
-        val template = if (id != 0) LocaleController.getString(id) else fallback
-        return if (args.isEmpty()) template else String.format(Locale.US, template, *args)
     }
 
     @JvmStatic

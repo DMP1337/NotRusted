@@ -44,6 +44,7 @@ import org.telegram.messenger.LocaleController.getString
 import org.telegram.messenger.NotificationCenter
 import org.telegram.messenger.R
 import org.telegram.messenger.browser.Browser
+import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.Cells.TextCheckCell
 import org.telegram.ui.Components.BulletinFactory
 import org.telegram.ui.Components.UItem
@@ -66,7 +67,8 @@ class PluginsInfoActivity : BasePreferencesActivity(),
         UNKNOWN_SOURCES,
         STATIC_ANALYSIS,
         SENSITIVE_REQUESTS,
-        CHECK_ANALYZER_UPDATES;
+        CHECK_ANALYZER_UPDATES,
+        UNSAFE_MODE;
 
         fun getId(): Int = ordinal + 1
     }
@@ -237,6 +239,20 @@ class PluginsInfoActivity : BasePreferencesActivity(),
                 .setLinkAlias("pluginsSafeMode", this),
         )
         items.add(UItem.asShadow(getString(R.string.PluginsSafeModeInfo2)))
+        items.add(
+            UItem.asCheck(
+                PreferenceItem.UNSAFE_MODE.getId(),
+                getString(R.string.PluginsUnsafeMode),
+                R.drawable.msg_warning,
+            )
+                .setChecked(PluginsController.getInstance().isUnsafeMode())
+                .setEnabled(pluginsEngine)
+                .setSearchable(this)
+                .setValue(getString(R.string.PluginsUnsafeModeInfo))
+                .setMultiline(true)
+                .setLinkAlias("pluginsUnsafeMode", this),
+        )
+        items.add(UItem.asShadow(getString(R.string.PluginsUnsafeModeSummary)))
 
         items.add(
             UItem.asHeader(
@@ -396,6 +412,29 @@ class PluginsInfoActivity : BasePreferencesActivity(),
                 PreferenceItem.SDK_AUTO_UPDATE -> toggleBooleanSettingAndRefresh(item) { pluginsPySdkAutoUpdate = it }
 
                 PreferenceItem.SDK_BETA_VERSIONS -> toggleBooleanSettingAndRefresh(item) { pluginsPySdkBetaVersions = it }
+
+                PreferenceItem.UNSAFE_MODE -> {
+                    val controller = PluginsController.getInstance()
+                    if (controller.isUnsafeMode()) {
+                        toggleBooleanSettingAndRefresh(item) { controller.setUnsafeMode(it) }
+                    } else {
+                        val activity = parentActivity ?: return
+                        AlertDialog.Builder(activity, resourceProvider).apply {
+                            setTitle(getString(R.string.PluginsUnsafeMode))
+                            setMessage(getString(R.string.PluginsUnsafeModeConfirm))
+                            setPositiveButton(getString(R.string.PluginsUnsafeModeEnable)) { _, _ ->
+                                controller.setUnsafeMode(true)
+                                item.setChecked(true)
+                                view.isChecked = true
+                                listView.adapter.update(true)
+                            }
+                            setNegativeButton(getString(R.string.Cancel), null)
+                        }.create().also {
+                            showDialog(it)
+                            it.redPositive()
+                        }
+                    }
+                }
 
                 else -> Unit
             }

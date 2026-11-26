@@ -29,7 +29,6 @@ import com.exteragram.messenger.plugins.security.PluginRuntime
 import com.exteragram.messenger.pluginsEngine
 import com.exteragram.messenger.pluginsSafeMode
 import org.telegram.messenger.AndroidUtilities
-import org.telegram.messenger.ApplicationLoader
 import org.telegram.messenger.FileLog
 import org.telegram.messenger.LocaleController
 import org.telegram.messenger.NotificationCenter
@@ -549,20 +548,14 @@ class PluginsWatchdog(private val controller: PluginsController) {
         AndroidUtilities.runOnUIThread {
             try {
                 AlertDialog.Builder(activity)
-                    .setTitle(resolveString("PluginNotRespondingTitle", "Plugin is not responding"))
-                    .setMessage(
-                        resolveString(
-                            "PluginNotRespondingMessage",
-                            "Plugin \"%1\$s\" is not responding. Disable it?",
-                            displayName,
-                        ),
-                    )
-                    .setPositiveButton(
-                        resolveString("PluginDisable", LocaleController.getString(R.string.Disable)),
-                    ) { _, _ -> forceDisablePlugin(pluginId, activity) }
-                    .setNeutralButton(
-                        resolveString("PluginWatchdogMute", "Mute"),
-                    ) { _, _ -> muteFromDialog(pluginId, displayName) }
+                    .setTitle(LocaleController.getString(R.string.PluginNotRespondingTitle))
+                    .setMessage(LocaleController.formatString(R.string.PluginNotRespondingMessage, displayName))
+                    .setPositiveButton(LocaleController.getString(R.string.PluginDisable)) { _, _ ->
+                        forceDisablePlugin(pluginId, activity)
+                    }
+                    .setNeutralButton(LocaleController.getString(R.string.PluginWatchdogMute)) { _, _ ->
+                        muteFromDialog(pluginId, displayName)
+                    }
                     .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
                     .show()
             } catch (t: Throwable) {
@@ -579,21 +572,20 @@ class PluginsWatchdog(private val controller: PluginsController) {
         AndroidUtilities.runOnUIThread {
             try {
                 AlertDialog.Builder(activity)
-                    .setTitle(resolveString("PluginSlowingDownTitle", "Plugin is slowing down the app"))
+                    .setTitle(LocaleController.getString(R.string.PluginSlowingDownTitle))
                     .setMessage(
-                        resolveString(
-                            "PluginSlowingDownMessage",
-                            "Plugin \"%1\$s\" is holding the main thread (%2\$d ms/s).",
+                        LocaleController.formatString(
+                            R.string.PluginSlowingDownMessage,
                             displayName,
                             millisPerSecond,
                         ),
                     )
-                    .setPositiveButton(
-                        resolveString("PluginDisable", LocaleController.getString(R.string.Disable)),
-                    ) { _, _ -> controller.setPluginEnabled(pluginId, false, null) }
-                    .setNeutralButton(
-                        resolveString("PluginWatchdogMute", "Mute"),
-                    ) { _, _ -> muteFromDialog(pluginId, displayName) }
+                    .setPositiveButton(LocaleController.getString(R.string.PluginDisable)) { _, _ ->
+                        controller.setPluginEnabled(pluginId, false, null)
+                    }
+                    .setNeutralButton(LocaleController.getString(R.string.PluginWatchdogMute)) { _, _ ->
+                        muteFromDialog(pluginId, displayName)
+                    }
                     .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
                     .show()
             } catch (t: Throwable) {
@@ -608,7 +600,7 @@ class PluginsWatchdog(private val controller: PluginsController) {
         BulletinFactory.of(fragment)
             .createSimpleBulletin(
                 R.raw.chats_infotip,
-                resolveString("PluginWatchdogMuted", "Watchdog alerts muted for \"%1\$s\"", displayName),
+                LocaleController.formatString(R.string.PluginWatchdogMuted, displayName),
             )
             .show()
     }
@@ -706,13 +698,6 @@ class PluginsWatchdog(private val controller: PluginsController) {
             }
         }
 
-        private fun resolveString(resName: String, fallback: String, vararg args: Any?): String {
-            val ctx = ApplicationLoader.applicationContext
-            val id = ctx?.resources?.getIdentifier(resName, "string", ctx.packageName) ?: 0
-            val template = if (id != 0) LocaleController.getString(id) else fallback
-            return if (args.isEmpty()) template else String.format(Locale.US, template, *args)
-        }
-
         @JvmStatic
         fun findPluginInTrace(error: Throwable?, pluginIds: Collection<String>): String? {
             var depth = 0
@@ -772,16 +757,12 @@ class PluginsWatchdog(private val controller: PluginsController) {
             val controller = PluginsController.peekInstance() ?: return null
             val watchdog = controller.watchdog
             if (watchdog.consumeAutoSafeMode()) {
-                return resolveString(
-                    "PluginsAutoSafeMode",
-                    "Plugins Safe Mode enabled after repeated crashes",
-                )
+                return LocaleController.getString(R.string.PluginsAutoSafeMode)
             }
             val crashed = watchdog.consumeCrashedPlugin()
             if (crashed != null) {
-                return resolveString(
-                    "PluginsCrashedMessage",
-                    "Plugin \"%1\$s\" was disabled after crashing",
+                return LocaleController.formatString(
+                    R.string.PluginsCrashedMessage,
                     watchdog.displayNameOf(crashed),
                 )
             }
