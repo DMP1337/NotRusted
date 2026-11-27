@@ -2312,7 +2312,7 @@ public class StoriesController {
             }
             TLObject req;
 
-            final int captionLimit = UserConfig.getInstance(currentAccount).isPremium() ? MessagesController.getInstance(currentAccount).storyCaptionLengthLimitPremium : MessagesController.getInstance(currentAccount).storyCaptionLengthLimitDefault;
+            final int captionLimit = UserConfig.getInstance(currentAccount).isRealPremium() ? MessagesController.getInstance(currentAccount).storyCaptionLengthLimitPremium : MessagesController.getInstance(currentAccount).storyCaptionLengthLimitDefault;
             if (edit) {
                 if (entry.botId != 0) {
                     TL_bots.editPreviewMedia editPreviewMedia = new TL_bots.editPreviewMedia();

@@ -3733,7 +3733,7 @@ public class MessagesStorage extends BaseController {
     }
 
     private void keepLocalDefaultFilterPosition(ArrayList<Integer> filtersOrder) {
-        if (!AyuConfig.getLocalPremium() || getUserConfig().isPremium()) {
+        if (!AyuConfig.getLocalPremium() || getUserConfig().isRealPremium()) {
             return;
         }
         int local = -1;

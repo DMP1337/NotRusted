@@ -670,7 +670,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
         if (tone == null) {
             if (
                 tonesController.getSavedTonesCount() + 1 >
-                    (UserConfig.getInstance(currentAccount).isPremium() ?
+                    (UserConfig.getInstance(currentAccount).isRealPremium() ?
                         MessagesController.getInstance(currentAccount).config.aicomposeToneSavedLimitPremium.get() :
                         MessagesController.getInstance(currentAccount).config.aicomposeToneSavedLimitDefault.get()
                     )

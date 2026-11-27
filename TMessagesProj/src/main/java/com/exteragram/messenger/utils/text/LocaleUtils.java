@@ -512,7 +512,7 @@ public class LocaleUtils {
     }
 
     public static boolean canUseLocalPremiumEmojis(int account) {
-        return (AyuConfig.getLocalPremium() || RemoteUtils.getBooleanConfigValue(RemoteUtils.LOCAL_PREMIUM_EMOJIS, false)) && !UserConfig.getInstance(account).isPremium();
+        return (AyuConfig.getLocalPremium() || RemoteUtils.getBooleanConfigValue(RemoteUtils.LOCAL_PREMIUM_EMOJIS, false)) && !UserConfig.getInstance(account).isRealPremium();
     }
 
     public static Spannable createCopySpan(BaseFragment fragment) {

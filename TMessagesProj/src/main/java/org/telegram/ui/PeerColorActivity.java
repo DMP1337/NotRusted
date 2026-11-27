@@ -1998,7 +1998,7 @@ public class PeerColorActivity extends BaseFragment implements NotificationCente
                         me.color.background_emoji_id = 0;
                     }
                 }
-                if (getUserConfig().isPremium()) getConnectionsManager().sendRequest(req, null);
+                if (getUserConfig().isRealPremium()) getConnectionsManager().sendRequest(req, null);
             }
             if (
                     profilePage.selectedColor != UserObject.getProfileColorId(me) ||
@@ -2037,7 +2037,7 @@ public class PeerColorActivity extends BaseFragment implements NotificationCente
                     me.profile_color.flags &=~ 2;
                     me.profile_color.background_emoji_id = 0;
                 }
-                if (getUserConfig().isPremium()) getConnectionsManager().sendRequest(req, null);
+                if (getUserConfig().isRealPremium()) getConnectionsManager().sendRequest(req, null);
             }
             if (!eq(me.emoji_status, profilePage.selectedEmojiCollectible) && (profilePage.selectedEmojiCollectible != null || DialogObject.isEmojiStatusCollectible(me.emoji_status))) {
                 TLRPC.EmojiStatus new_emoji_status = new TLRPC.TL_emojiStatusEmpty();

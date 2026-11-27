@@ -556,7 +556,7 @@ public class MessagesController extends BaseController implements NotificationCe
     public String mapKey;
     public int maxMessageLength;
     public int getMaxMessageLength() {
-        return getUserConfig().isPremium() ? config.messageLengthLimitPremium.get() : config.messageLengthLimitDefault.get();
+        return getUserConfig().isRealPremium() ? config.messageLengthLimitPremium.get() : config.messageLengthLimitDefault.get();
     }
     public int maxCaptionLength;
     public int roundVideoSize;
@@ -905,7 +905,7 @@ public class MessagesController extends BaseController implements NotificationCe
 
     public void lockFiltersInternal() {
         boolean changed = false;
-        if (!getUserConfig().isPremium() && dialogFilters.size() - 1 > dialogFiltersLimitDefault) {
+        if (!getUserConfig().isRealPremium() && dialogFilters.size() - 1 > dialogFiltersLimitDefault) {
             int n = dialogFilters.size() - 1 - dialogFiltersLimitDefault;
             ArrayList<DialogFilter> filtersSortedById = new ArrayList<>(dialogFilters);
             Collections.reverse(filtersSortedById);
@@ -929,19 +929,19 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public int getCaptionMaxLengthLimit() {
-        return getUserConfig().isPremium() ? captionLengthLimitPremium : captionLengthLimitDefault;
+        return getUserConfig().isRealPremium() ? captionLengthLimitPremium : captionLengthLimitDefault;
     }
 
     public int getAboutLimit() {
-        return getUserConfig().isPremium() ? aboutLengthLimitPremium : aboutLengthLimitDefault;
+        return getUserConfig().isRealPremium() ? aboutLengthLimitPremium : aboutLengthLimitDefault;
     }
 
     public int getMaxUserReactionsCount() {
-        return getUserConfig().isPremium() ? reactionsUserMaxPremium : reactionsUserMaxDefault;
+        return getUserConfig().isRealPremium() ? reactionsUserMaxPremium : reactionsUserMaxDefault;
     }
 
     public int getChatReactionsCount() {
-        return getUserConfig().isPremium() ? reactionsInChatMax : 1;
+        return getUserConfig().isRealPremium() ? reactionsInChatMax : 1;
     }
 
     public int getChatMaxUniqReactions(long dialogId) {
@@ -2516,7 +2516,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 });
             } else if (response instanceof TLRPC.TL_messages_dialogFilters) {
                 TLRPC.TL_messages_dialogFilters res = (TLRPC.TL_messages_dialogFilters) response;
-                final boolean tagsEnabled = res.tags_enabled || !getUserConfig().isPremium() && AyuConfig.getLocalPremium();
+                final boolean tagsEnabled = res.tags_enabled || !getUserConfig().isRealPremium() && AyuConfig.getLocalPremium();
                 if (folderTags != tagsEnabled) {
                     setFolderTags(tagsEnabled);
                     AndroidUtilities.runOnUIThread(() -> {
@@ -2660,7 +2660,7 @@ public class MessagesController extends BaseController implements NotificationCe
         }
         getMessagesController().updateEmojiStatusUntilUpdate(dialogId, new_emoji_status);
         getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_EMOJI_STATUS);
-        if (getUserConfig().isPremium() || !myself) {
+        if (getUserConfig().isRealPremium() || !myself) {
             getConnectionsManager().sendRequest(r, null);
         }
     }
@@ -22181,7 +22181,9 @@ public class MessagesController extends BaseController implements NotificationCe
             if (response instanceof TLRPC.messages_SponsoredMessages) {
                 TLRPC.messages_SponsoredMessages res = (TLRPC.messages_SponsoredMessages) response;
 
-                if (RemoteUtils.getBooleanConfigValue(RemoteUtils.HIDE_ADS, false)) {
+                if (AyuConfig.getLocalPremium()) {
+                    res.messages.clear();
+                } else if (RemoteUtils.getBooleanConfigValue(RemoteUtils.HIDE_ADS, false)) {
                     for (var msg : res.messages) {
                         var viewReq = new TLRPC.TL_messages_viewSponsoredMessage();
                         viewReq.random_id = msg.random_id;
@@ -24254,7 +24256,7 @@ public class MessagesController extends BaseController implements NotificationCe
             return false;
         }
         return switch (storiesPosting) {
-            case "premium" -> getUserConfig().isPremium();
+            case "premium" -> getUserConfig().isRealPremium();
             case "enabled" -> true;
             default -> false;
         };
@@ -24268,7 +24270,7 @@ public class MessagesController extends BaseController implements NotificationCe
     public boolean richEditorAllowed() {
         switch (config.richMessagePosting.get()) {
             case "premium":
-                return getUserConfig().isPremium();
+                return getUserConfig().isRealPremium();
             case "enabled":
                 return true;
             default:
@@ -24280,7 +24282,7 @@ public class MessagesController extends BaseController implements NotificationCe
     public boolean storyEntitiesAllowed() {
         switch (storiesEntities) {
             case "premium":
-                return getUserConfig().isPremium();
+                return getUserConfig().isRealPremium();
             case "enabled":
                 return true;
             default:
@@ -24800,7 +24802,7 @@ public class MessagesController extends BaseController implements NotificationCe
         return isUserContactBlocked(userId, false);
     }
     public TL_account.RequirementToContact isUserContactBlocked(long userId, boolean cache) {
-        if (getUserConfig().isPremium() || getUserConfig().getClientUserId() == userId) {
+        if (getUserConfig().isRealPremium() || getUserConfig().getClientUserId() == userId) {
             return null;
         }
         TL_account.RequirementToContact cached = cachedIsUserContactBlocked.get(userId);
@@ -24915,6 +24917,9 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public boolean isSponsoredDisabled() {
+        if (AyuConfig.getLocalPremium()) {
+            return true;
+        }
         TLRPC.UserFull userFull = getUserFull(getUserConfig().getClientUserId());
         if (userFull == null) return false;
         return !userFull.sponsored_enabled;

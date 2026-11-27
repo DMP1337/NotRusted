@@ -602,7 +602,7 @@ public class UserConfig extends BaseController {
         ).setDuration(Bulletin.DURATION_PROLONG).show();
     }
 
-    public boolean isPremium() {
+    public boolean isRealPremium() {
         TLRPC.User user = currentUser;
         if (user == null) {
             return false;
@@ -610,8 +610,12 @@ public class UserConfig extends BaseController {
         return user.premium;
     }
 
+    public boolean isPremium() {
+        return isRealPremium() || AyuConfig.getLocalPremium();
+    }
+
     public boolean isPremiumOrLocal() {
-        return isPremium() || AyuConfig.getLocalPremium();
+        return isPremium();
     }
 
     public Long getEmojiStatus() {

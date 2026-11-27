@@ -4,7 +4,10 @@ import android.view.View
 import com.exteragram.messenger.preferences.BasePreferencesActivity
 import com.radolyn.ayugram.AyuConfig
 import org.telegram.messenger.LocaleController.getString
+import org.telegram.messenger.MessagesController
+import org.telegram.messenger.NotificationCenter
 import org.telegram.messenger.R
+import org.telegram.messenger.UserConfig
 import org.telegram.ui.Components.UItem
 import org.telegram.ui.Components.UniversalAdapter
 import org.telegram.ui.PeerColorActivity
@@ -51,7 +54,19 @@ class AyuLocalPremiumActivity : BasePreferencesActivity() {
         if (item.id <= 0 || item.id > Item.entries.size) return
         when (Item.entries[item.id - 1]) {
             Item.LOCAL_PREMIUM -> {
-                toggleBooleanSettingAndRefresh(item) { AyuConfig.localPremium = it }
+                toggleBooleanSettingAndRefresh(item) { enabled ->
+                    AyuConfig.localPremium = enabled
+                    for (a in 0 until UserConfig.MAX_ACCOUNT_COUNT) {
+                        val userConfig = UserConfig.getInstance(a)
+                        if (!userConfig.isClientActivated) continue
+                        MessagesController.getInstance(a).updatePremium(userConfig.isPremium)
+                        NotificationCenter.getInstance(a).postNotificationName(NotificationCenter.currentUserPremiumStatusChanged)
+                        NotificationCenter.getInstance(a).postNotificationName(NotificationCenter.mainUserInfoChanged)
+                        NotificationCenter.getInstance(a).postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_ALL)
+                    }
+                    NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.premiumStatusChangedGlobal)
+                    NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.reloadInterface)
+                }
             }
             Item.OPEN_PEER_COLORS -> presentFragment(PeerColorActivity(0L))
         }
