@@ -21,6 +21,9 @@ public interface BackendSink {
 
     void onThinking();
 
+    default void onReasoning(String text) {
+    }
+
     void onChunk(String accumulatedResponse);
 
     void onComplete(String response);

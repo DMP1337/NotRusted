@@ -18,6 +18,9 @@ public interface GenerationCallback {
     default void onThinking() {
     }
 
+    default void onReasoning(String text) {
+    }
+
     void onChunk(String string);
 
     void onResponse(String finalResponse);

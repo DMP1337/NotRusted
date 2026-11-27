@@ -30,11 +30,17 @@ public class Service {
         ON_DEVICE
     }
 
+    public static final int REASONING_OFF = 0;
+    public static final int REASONING_LOW = 1;
+    public static final int REASONING_MEDIUM = 2;
+    public static final int REASONING_HIGH = 3;
+
     private String id;
     private String url;
     private String model;
     private String key;
     private boolean reasoningEnabled;
+    private Integer reasoningEffort;
     private Kind kind;
 
     public Service(String url, String model, String key) {
@@ -127,11 +133,25 @@ public class Service {
     }
 
     public boolean isReasoningEnabled() {
-        return reasoningEnabled;
+        return getReasoningEffort() > REASONING_OFF;
     }
 
     public void setReasoningEnabled(boolean reasoningEnabled) {
         this.reasoningEnabled = reasoningEnabled;
+        this.reasoningEffort = reasoningEnabled ? REASONING_MEDIUM : REASONING_OFF;
+    }
+
+    public int getReasoningEffort() {
+        if (reasoningEffort != null) {
+            return Math.max(REASONING_OFF, Math.min(REASONING_HIGH, reasoningEffort));
+        }
+        return reasoningEnabled ? REASONING_MEDIUM : REASONING_OFF;
+    }
+
+    public void setReasoningEffort(int effort) {
+        int clamped = Math.max(REASONING_OFF, Math.min(REASONING_HIGH, effort));
+        this.reasoningEffort = clamped;
+        this.reasoningEnabled = clamped > REASONING_OFF;
     }
 
     @Override

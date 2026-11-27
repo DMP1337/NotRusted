@@ -167,6 +167,22 @@ public class Client {
         return roleOverride != null ? roleOverride : (serviceOverride == null ? AiController.getInstance().getSelectedRole() : null);
     }
 
+    public void listModels(Service service, org.telegram.messenger.Utilities.Callback2<List<String>, String> callback) {
+        REQUEST_EXECUTOR.execute(() -> {
+            List<String> result = null;
+            String error = null;
+            try {
+                result = restBackend.listModels(service != null ? service : getSelectedService());
+            } catch (Exception e) {
+                FileLog.e("AI listModels", e);
+                error = e.getMessage() != null ? e.getMessage() : "Unknown error";
+            }
+            final List<String> finalResult = result;
+            final String finalError = error;
+            AndroidUtilities.runOnUIThread(() -> callback.run(finalResult, finalError));
+        });
+    }
+
     public String getResponse(String prompt, GenerationCallback callback) {
         return getResponse(prompt, false, false, null, callback);
     }
@@ -386,6 +402,15 @@ public class Client {
         @Override
         public void onThinking() {
             notifyThinking(requestId, callback);
+        }
+
+        @Override
+        public void onReasoning(String text) {
+            AndroidUtilities.runOnUIThread(() -> {
+                if (activeRequests.containsKey(requestId) && callback != null) {
+                    callback.onReasoning(text);
+                }
+            });
         }
 
         @Override

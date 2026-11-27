@@ -113,7 +113,7 @@ public class RestBackend implements Backend {
         }
 
         Service service = request.service();
-        String fallbackKey = endpoint.url() + '\n' + service.getModel() + '\n' + service.isReasoningEnabled();
+        String fallbackKey = endpoint.url() + '\n' + service.getModel() + '\n' + service.getReasoningEffort();
         RequestOptions initialOptions = new RequestOptions(
                 getDisabledReasoningEffort(service),
                 !endpoint.responsesApi() && isOpenAiService(endpoint.url().toLowerCase(Locale.ROOT)),
@@ -274,8 +274,13 @@ public class RestBackend implements Backend {
     }
 
     private String getDisabledReasoningEffort(Service selectedService) {
-        if (selectedService.isReasoningEnabled()) {
-            return null;
+        int effort = selectedService.getReasoningEffort();
+        if (effort == Service.REASONING_LOW) {
+            return REASONING_EFFORT_LOW;
+        } else if (effort == Service.REASONING_MEDIUM) {
+            return "medium";
+        } else if (effort == Service.REASONING_HIGH) {
+            return "high";
         }
 
         String baseUrl = selectedService.getUrl();
@@ -291,8 +296,69 @@ public class RestBackend implements Backend {
             return getOpenAiReasoningEffort(lowerModel);
         } else if (isPerplexityService(lowerBaseUrl) && (isGeminiReasoningModel(lowerModel) || isOpenAiReasoningModel(lowerModel))) {
             return REASONING_EFFORT_MINIMAL;
+        } else if (com.exteragram.messenger.ai.network.ModelsCatalog.supportsReasoning(model)) {
+            return REASONING_EFFORT_NONE;
         }
         return null;
+    }
+
+    public java.util.List<String> listModels(Service service) throws Exception {
+        String base = service.getUrl();
+        if (TextUtils.isEmpty(base)) {
+            throw new IOException("empty url");
+        }
+        String lower = base.toLowerCase(Locale.ROOT);
+        String modelsUrl;
+        if (isGeminiService(lower)) {
+            modelsUrl = "https://generativelanguage.googleapis.com/v1beta/openai/models";
+        } else {
+            String url = base.trim();
+            while (url.endsWith("/")) {
+                url = url.substring(0, url.length() - 1);
+            }
+            for (String suffix : new String[]{CHAT_COMPLETIONS_PATH, "/responses", "/agent"}) {
+                if (url.toLowerCase(Locale.ROOT).endsWith(suffix)) {
+                    url = url.substring(0, url.length() - suffix.length());
+                    break;
+                }
+            }
+            modelsUrl = url + "/models";
+        }
+        Request.Builder builder = new Request.Builder()
+                .url(modelsUrl)
+                .addHeader("User-Agent", formatUserAgent())
+                .get();
+        if (!TextUtils.isEmpty(service.getKey())) {
+            builder.addHeader("Authorization", "Bearer " + service.getKey());
+        }
+        try (Response response = httpClient.newCall(builder.build()).execute()) {
+            if (!response.isSuccessful()) {
+                throw new IOException("HTTP " + response.code());
+            }
+            JSONObject json = new JSONObject(response.body().string());
+            java.util.TreeSet<String> result = new java.util.TreeSet<>();
+            JSONArray data = json.optJSONArray("data");
+            if (data != null) {
+                for (int i = 0; i < data.length(); i++) {
+                    JSONObject item = data.optJSONObject(i);
+                    String id = item == null ? data.optString(i, null) : item.optString("id", null);
+                    if (!TextUtils.isEmpty(id)) {
+                        result.add(id);
+                    }
+                }
+            }
+            JSONArray models = json.optJSONArray("models");
+            if (models != null) {
+                for (int i = 0; i < models.length(); i++) {
+                    JSONObject item = models.optJSONObject(i);
+                    String name = item == null ? null : item.optString("name", null);
+                    if (!TextUtils.isEmpty(name)) {
+                        result.add(name.startsWith("models/") ? name.substring(7) : name);
+                    }
+                }
+            }
+            return new java.util.ArrayList<>(result);
+        }
     }
 
     private void applyReasoningEffort(JSONObject jsonBody, String effort, boolean reasoningObject) throws Exception {
@@ -440,7 +506,7 @@ public class RestBackend implements Backend {
 
     private void handleStreamResponse(ResponseBody body, BackendSink sink, boolean responsesApi) {
         var responseBuilder = new StringBuilder();
-        var reasoningFilter = new ReasoningContentFilter();
+        var reasoningFilter = new com.exteragram.messenger.ai.network.ReasoningFilter();
         var chunkLength = 0;
         String streamError = null;
 
@@ -474,6 +540,10 @@ public class RestBackend implements Backend {
                     String content = reasoningFilter.filter(part.content());
                     if (reasoningFilter.consumeReasoningSignal()) {
                         sink.onThinking();
+                    }
+                    String reasoningText = reasoningFilter.consumeReasoning();
+                    if (reasoningText != null) {
+                        sink.onReasoning(reasoningText);
                     }
 
                     if (!TextUtils.isEmpty(content)) {
@@ -785,90 +855,6 @@ public class RestBackend implements Backend {
             return null;
         }
         return !trimmed.startsWith("<") && trimmed.length() <= MAX_PLAIN_ERROR_LENGTH && trimmed.indexOf('\n') < 0 ? trimmed : null;
-    }
-
-    private static class ReasoningContentFilter {
-        private String pending = "";
-        private boolean inReasoning;
-        private boolean reasoningSignal;
-
-        String filter(String chunk) {
-            if (TextUtils.isEmpty(chunk)) {
-                return null;
-            }
-
-            String text = pending + chunk;
-            pending = "";
-            StringBuilder result = new StringBuilder(text.length());
-            int index = 0;
-
-            while (index < text.length()) {
-                String lowerText = text.toLowerCase(Locale.ROOT);
-                if (inReasoning) {
-                    reasoningSignal = true;
-                    int closeIndex = lowerText.indexOf(THINK_CLOSE_TAG, index);
-                    if (closeIndex < 0) {
-                        pending = getCloseTagPrefixSuffix(text, index);
-                        return result.toString();
-                    }
-                    index = closeIndex + THINK_CLOSE_TAG.length();
-                    inReasoning = false;
-                } else {
-                    int openIndex = lowerText.indexOf(THINK_OPEN_TAG, index);
-                    if (openIndex < 0) {
-                        pending = getOpenTagPrefixSuffix(text, index);
-                        reasoningSignal = !pending.isEmpty();
-                        int safeEnd = text.length() - pending.length();
-                        if (safeEnd > index) {
-                            result.append(text, index, safeEnd);
-                        }
-                        return result.toString();
-                    }
-                    result.append(text, index, openIndex);
-                    index = openIndex + THINK_OPEN_TAG.length();
-                    inReasoning = true;
-                    reasoningSignal = true;
-                }
-            }
-
-            return result.toString();
-        }
-
-        boolean consumeReasoningSignal() {
-            boolean value = reasoningSignal;
-            reasoningSignal = false;
-            return value;
-        }
-
-        String flush() {
-            String value = inReasoning ? "" : pending;
-            pending = "";
-            return value;
-        }
-
-        private String getOpenTagPrefixSuffix(String text, int start) {
-            int max = Math.min(THINK_OPEN_TAG.length() - 1, text.length() - start);
-            String lowerText = text.toLowerCase(Locale.ROOT);
-            for (int length = max; length > 0; length--) {
-                String suffix = lowerText.substring(text.length() - length);
-                if (THINK_OPEN_TAG.startsWith(suffix)) {
-                    return text.substring(text.length() - length);
-                }
-            }
-            return "";
-        }
-
-        private String getCloseTagPrefixSuffix(String text, int start) {
-            int max = Math.min(THINK_CLOSE_TAG.length() - 1, text.length() - start);
-            String lowerText = text.toLowerCase(Locale.ROOT);
-            for (int length = max; length > 0; length--) {
-                String suffix = lowerText.substring(text.length() - length);
-                if (THINK_CLOSE_TAG.startsWith(suffix)) {
-                    return text.substring(text.length() - length);
-                }
-            }
-            return "";
-        }
     }
 
     private record Endpoint(String url, boolean responsesApi) {

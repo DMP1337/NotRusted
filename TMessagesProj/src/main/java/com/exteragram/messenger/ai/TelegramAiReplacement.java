@@ -60,7 +60,7 @@ public final class TelegramAiReplacement {
             Utilities.Callback<TLRPC.TL_composedMessageWithAI> onResult,
             Utilities.Callback2<Integer, String> onError
     ) {
-        return run(buildComposeTask(req, selectedTone, fromLang), req.text.text, text -> {
+        return run(buildComposeTask(req, selectedTone, fromLang), req.text == null ? "" : req.text.text, text -> {
             TLRPC.TL_composedMessageWithAI res = new TLRPC.TL_composedMessageWithAI();
             res.result_text = text;
             onResult.run(res);
@@ -104,8 +104,13 @@ public final class TelegramAiReplacement {
 
             @Override
             public void onResponse(String finalResponse) {
+                String cleaned = cleanResponse(finalResponse, tag);
+                if (TextUtils.isEmpty(cleaned)) {
+                    onError.run(0, "empty response");
+                    return;
+                }
                 TLRPC.TL_textWithEntities result = new TLRPC.TL_textWithEntities();
-                result.text = cleanResponse(finalResponse, tag);
+                result.text = cleaned;
                 onResult.run(result);
             }
 
