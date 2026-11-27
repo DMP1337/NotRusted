@@ -52,7 +52,7 @@ jmethodID jclass_ConnectionsManager_onCaptchaCheck;
 jclass jclass_SensitiveRequestConfirmation;
 jmethodID jclass_SensitiveRequestConfirmation_request;
 
-bool check_utf8(const char *data, size_t len);
+extern "C" bool notrusted_check_utf8(const char *data, size_t len);
 
 jlong getFreeBuffer(JNIEnv *env, jclass c, jint length) {
     return (jlong) (intptr_t) BuffersStorage::getInstance().getFreeBuffer((uint32_t) length);
@@ -133,7 +133,7 @@ static void enqueueRequest(jint instanceNum, NativeByteBuffer *buffer, uint32_t 
             errorCode = error->code;
             const char *text = error->text.c_str();
             size_t size = error->text.size();
-            if (check_utf8(text, size)) {
+            if (notrusted_check_utf8(text, size)) {
                 errorText = jniEnv[instanceNum]->NewStringUTF(text);
             } else {
                 errorText = jniEnv[instanceNum]->NewStringUTF("UTF-8 ERROR");
@@ -236,7 +236,7 @@ bool requestConfirmation(JNIEnv *env, jint instanceNum, jint token, uint32_t con
             raw.push_back((jlong) detail.value);
             continue;
         }
-        jstring text = check_utf8(detail.text.data(), detail.text.size()) ? env->NewStringUTF(detail.text.c_str()) : nullptr;
+        jstring text = notrusted_check_utf8(detail.text.data(), detail.text.size()) ? env->NewStringUTF(detail.text.c_str()) : nullptr;
         if (text == nullptr) {
             env->ExceptionClear();
             raw.back() = 0;
@@ -977,59 +977,6 @@ extern "C" int registerNativeTgNetFunctions(JavaVM *vm, JNIEnv *env) {
     }
 
     return JNI_TRUE;
-}
-
-//
-// Copyright Aliaksei Levin (levlam@telegram.org), Arseny Smirnov (arseny30@gmail.com) 2014-2018
-//
-// Distributed under the Boost Software License, Version 1.0. (See accompanying
-// file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
-//
-
-bool check_utf8(const char *data, size_t len) {
-    const char *data_end = data + len;
-    do {
-        unsigned int a = (unsigned char) (*data++);
-        if ((a & 0x80) == 0) {
-            if (data == data_end + 1) {
-                return true;
-            }
-            continue;
-        }
-
-#define ENSURE(condition) \
-if (!(condition)) {       \
-    return false;             \
-}
-
-        ENSURE((a & 0x40) != 0);
-
-        unsigned int b = (unsigned char) (*data++);
-        ENSURE((b & 0xc0) == 0x80);
-        if ((a & 0x20) == 0) {
-            ENSURE((a & 0x1e) > 0);
-            continue;
-        }
-
-        unsigned int c = (unsigned char) (*data++);
-        ENSURE((c & 0xc0) == 0x80);
-        if ((a & 0x10) == 0) {
-            int x = (((a & 0x0f) << 6) | (b & 0x20));
-            ENSURE(x != 0 && x != 0x360);
-            continue;
-        }
-
-        unsigned int d = (unsigned char) (*data++);
-        ENSURE((d & 0xc0) == 0x80);
-        if ((a & 0x08) == 0) {
-            int t = (((a & 0x07) << 6) | (b & 0x30));
-            ENSURE(0 < t && t < 0x110);
-            continue;
-        }
-
-        return false;
-#undef ENSURE
-    } while (1);
 }
 
 extern "C" void *notrusted_get_free_native_buffer(uint32_t length, uint8_t **out_bytes) {

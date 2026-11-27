@@ -1834,6 +1834,7 @@
     <string name="AiReasoningMedium">Medium</string>
     <string name="AiReasoningHigh">High</string>
     <string name="MonetStyle">Monet style</string>
+    <string name="MonetStyleExtera">exteraGram (Default)</string>
     <string name="MonetStyleTelemone">Telemone (Material 3)</string>
     <string name="MonetStyleClassic">Classic (Inugram)</string>
 </resources>

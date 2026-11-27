@@ -65,8 +65,9 @@ private const val DEFAULT_BOT_ID = 8083294286L
 private const val DEFAULT_BOT_NAME = "exteraAuthBot"
 private const val DEFAULT_SECTION_RADIUS_DP = 20
 const val SECTION_RADIUS_MAX_DP = 28
-const val MONET_STYLE_TELEMONE = 0
-const val MONET_STYLE_CLASSIC = 1
+const val MONET_STYLE_EXTERA = 0
+const val MONET_STYLE_TELEMONE = 1
+const val MONET_STYLE_CLASSIC = 2
 
 enum class CameraType(override val prefId: Int) : PrefEnum {
     CAMERA_1(0),
@@ -278,8 +279,12 @@ var newNavigationBarStyle by BooleanPref(false)
 var newFabStyle by BooleanPref(false)
 var newProfileActionsStyle by BooleanPref(false)
 var newPlayerStyle by BooleanPref(false)
-var monetStyle by IntegerPref(MONET_STYLE_TELEMONE)
-fun monetAssetSuffix(): String = if (monetStyle == MONET_STYLE_CLASSIC) "_gram" else ""
+var monetStyle by IntegerPref(MONET_STYLE_EXTERA)
+fun monetAssetSuffix(): String = when (monetStyle) {
+    MONET_STYLE_TELEMONE -> ""
+    MONET_STYLE_CLASSIC -> "_gram"
+    else -> "_extera"
+}
 var playerCoverColors by BooleanPref(false)
 var playerMiniCoverColors by BooleanPref(false)
 var lyricsOnline by BooleanPref(false)

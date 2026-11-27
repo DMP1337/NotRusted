@@ -10,6 +10,7 @@ pub mod ocr_passport;
 pub mod sensitive_policy;
 pub mod sensitive_switch;
 pub mod sqlite_jni;
+pub mod tgnet_core;
 
 #[cfg(test)]
 mod tests {
@@ -288,5 +289,104 @@ mod tests {
         // Silence -> all zeros
         let silence = vec![0i16; 200];
         assert_eq!(audio_native::compute_waveform2(&silence), [0u8; 63]);
+    }
+
+    #[test]
+    fn test_tgnet_utf8_and_config_atomic_io() {
+        unsafe {
+            assert!(tgnet_core::notrusted_check_utf8(b"Hello \xF0\x9F\xA6\x80".as_ptr(), 10));
+            assert!(!tgnet_core::notrusted_check_utf8(b"\xFF\xFE\xFD".as_ptr(), 3));
+            assert!(tgnet_core::notrusted_check_utf8(std::ptr::null(), 0));
+        }
+
+        let dir = std::env::temp_dir().join("notrusted_tgnet_cfg_test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("tgnet.dat");
+        let bak = dir.join("tgnet.dat.bak");
+
+        assert!(tgnet_core::config_write_path(&cfg, &bak, b"payload_v1"));
+        assert!(!bak.exists());
+        assert_eq!(tgnet_core::config_read_path(&cfg).as_deref(), Some(&b"payload_v1"[..]));
+
+        // Simulate crash leaving .bak behind -> recovery restores it
+        fs::rename(&cfg, &bak).unwrap();
+        assert!(tgnet_core::config_recover_backup_path(&cfg, &bak));
+        assert!(cfg.exists());
+        assert!(!bak.exists());
+        assert_eq!(tgnet_core::config_read_path(&cfg).as_deref(), Some(&b"payload_v1"[..]));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_tl_binary_codec_and_hot_mtproto_envelope() {
+        let mut w = tgnet_core::TlWriter::new();
+        w.write_i32(-42);
+        w.write_i64(123_456_789_012);
+        w.write_f64(3.25);
+        w.write_bool(true);
+        w.write_bool(false);
+        w.write_string("hi");
+        let long_bytes = vec![0xABu8; 300];
+        w.write_bytes(&long_bytes);
+
+        assert_eq!(tgnet_core::calc_bytes_serialized_len(2), 4);
+        assert_eq!(tgnet_core::calc_bytes_serialized_len(300), 304);
+
+        let raw = w.into_vec();
+        let mut r = tgnet_core::TlReader::new(&raw);
+        assert_eq!(r.read_i32(), Some(-42));
+        assert_eq!(r.read_i64(), Some(123_456_789_012));
+        assert_eq!(r.read_f64(), Some(3.25));
+        assert_eq!(r.read_bool(), Some(true));
+        assert_eq!(r.read_bool(), Some(false));
+        assert_eq!(r.read_string(), Some("hi"));
+        assert_eq!(r.read_bytes(), Some(long_bytes.as_slice()));
+        assert_eq!(r.remaining(), 0);
+
+        // Hot TL Peer variants
+        let mut pw = tgnet_core::TlWriter::new();
+        tgnet_core::TlPeer::User(10).write(&mut pw);
+        tgnet_core::TlPeer::Chat(20).write(&mut pw);
+        tgnet_core::TlPeer::Channel(30).write(&mut pw);
+        let pbytes = pw.into_vec();
+        let mut pr = tgnet_core::TlReader::new(&pbytes);
+        assert_eq!(tgnet_core::TlPeer::read(&mut pr), Some(tgnet_core::TlPeer::User(10)));
+        assert_eq!(tgnet_core::TlPeer::read(&mut pr), Some(tgnet_core::TlPeer::Chat(20)));
+        assert_eq!(tgnet_core::TlPeer::read(&mut pr), Some(tgnet_core::TlPeer::Channel(30)));
+
+        // GzipPacked roundtrip
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+        use std::io::Write;
+        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(b"mtproto_inner").unwrap();
+        let gz = enc.finish().unwrap();
+        assert_eq!(tgnet_core::tl_gunzip_payload(&gz).as_deref(), Some(&b"mtproto_inner"[..]));
+
+        // MsgContainer + RpcResult
+        let mut cw = tgnet_core::TlWriter::new();
+        cw.write_u32(tgnet_core::TL_MSG_CONTAINER);
+        cw.write_u32(1);
+        cw.write_i64(999);
+        cw.write_i32(3);
+        let mut rpc = tgnet_core::TlWriter::new();
+        rpc.write_u32(tgnet_core::TL_RPC_RESULT);
+        rpc.write_i64(777);
+        rpc.write_u32(0xDEAD_BEEF);
+        let rpc_bytes = rpc.into_vec();
+        cw.write_u32(rpc_bytes.len() as u32);
+        let mut container_bytes = cw.into_vec();
+        container_bytes.extend_from_slice(&rpc_bytes);
+
+        let mut cr = tgnet_core::TlReader::new(&container_bytes);
+        let msgs = tgnet_core::parse_msg_container(&mut cr).unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].msg_id, 999);
+        let mut rr = tgnet_core::TlReader::new(msgs[0].body);
+        let (req_id, payload) = tgnet_core::parse_rpc_result(&mut rr).unwrap();
+        assert_eq!(req_id, 777);
+        assert_eq!(payload, &0xDEAD_BEEFu32.to_le_bytes());
     }
 }

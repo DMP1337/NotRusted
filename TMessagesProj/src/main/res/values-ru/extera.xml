@@ -1780,6 +1780,7 @@
     <string name="AiReasoningMedium">Средние</string>
     <string name="AiReasoningHigh">Высокие</string>
     <string name="MonetStyle">Стиль Monet</string>
+    <string name="MonetStyleExtera">exteraGram (по умолчанию)</string>
     <string name="MonetStyleTelemone">Telemone (Material 3)</string>
     <string name="MonetStyleClassic">Классический (Inugram)</string>
 </resources>

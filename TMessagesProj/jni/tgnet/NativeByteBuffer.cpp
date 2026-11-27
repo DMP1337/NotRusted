@@ -14,6 +14,12 @@
 #include "ConnectionsManager.h"
 #include "BuffersStorage.h"
 
+extern "C" {
+uint32_t notrusted_tl_calc_bytes_size(uint32_t length);
+int32_t notrusted_tl_write_bytes_header(uint8_t *dst, uint32_t dst_cap, uint32_t length, uint32_t *out_header_len, uint32_t *out_padding);
+int32_t notrusted_tl_read_bytes_header(const uint8_t *src, uint32_t src_rem, uint32_t *out_length, uint32_t *out_header_len, uint32_t *out_padding);
+}
+
 static int buffersCount = 0;
 
 NativeByteBuffer::NativeByteBuffer(uint32_t size) {
@@ -304,65 +310,30 @@ void NativeByteBuffer::writeString(std::string s, bool *error) {
 }
 
 void NativeByteBuffer::writeByteArray(uint8_t *b, uint32_t offset, uint32_t length, bool *error) {
-    if (length <= 253) {
-        if (!calculateSizeOnly) {
-            if (_position + 1 > _limit) {
-                if (error != nullptr) {
-                    *error = true;
-                }
-                if (LOGS_ENABLED) DEBUG_E("write byte array error");
-                return;
-            }
-            buffer[_position++] = (uint8_t) length;
-        } else {
-            _capacity += 1;
-        }
-    } else {
-        if (!calculateSizeOnly) {
-            if (_position + 4 > _limit) {
-                if (error != nullptr) {
-                    *error = true;
-                }
-                if (LOGS_ENABLED) DEBUG_E("write byte array error");
-                return;
-            }
-            buffer[_position++] = (uint8_t) 254;
-            buffer[_position++] = (uint8_t) length;
-            buffer[_position++] = (uint8_t) (length >> 8);
-            buffer[_position++] = (uint8_t) (length >> 16);
-        } else {
-            _capacity += 4;
-        }
+    if (calculateSizeOnly) {
+        _capacity += notrusted_tl_calc_bytes_size(length);
+        return;
     }
-    if (!calculateSizeOnly) {
-        if (_position + length > _limit) {
-            if (error != nullptr) {
-                *error = true;
-            }
-            if (LOGS_ENABLED) DEBUG_E("write byte array error");
-            return;
-        }
-        writeBytesInternal(b, offset, length);
-    } else {
-        _capacity += length;
-    }
-    uint32_t addition = (length + (length <= 253 ? 1 : 4)) % 4;
-    if (addition != 0) {
-        addition = 4 - addition;
-    }
-    if (!calculateSizeOnly && _position + addition > _limit) {
+    uint32_t header_len = 0;
+    uint32_t addition = 0;
+    if (_position > _limit || !notrusted_tl_write_bytes_header(buffer + _position, _limit - _position, length, &header_len, &addition)) {
         if (error != nullptr) {
             *error = true;
         }
         if (LOGS_ENABLED) DEBUG_E("write byte array error");
         return;
     }
-    for (uint32_t a = 0; a < addition; a++) {
-        if (!calculateSizeOnly) {
-            buffer[_position++] = (uint8_t) 0;
-        } else {
-            _capacity += 1;
+    _position += header_len;
+    if (_position + length + addition > _limit) {
+        if (error != nullptr) {
+            *error = true;
         }
+        if (LOGS_ENABLED) DEBUG_E("write byte array error");
+        return;
+    }
+    writeBytesInternal(b, offset, length);
+    for (uint32_t a = 0; a < addition; a++) {
+        buffer[_position++] = (uint8_t) 0;
     }
 }
 
@@ -553,76 +524,34 @@ ByteArray *NativeByteBuffer::readBytes(uint32_t length, bool *error) {
 }
 
 std::string NativeByteBuffer::readString(bool *error) {
-    uint32_t sl = 1;
-    if (_position + 1 > _limit || calculateSizeOnly) {
+    uint32_t l = 0;
+    uint32_t header_len = 0;
+    uint32_t addition = 0;
+    if (calculateSizeOnly || _position >= _limit || !notrusted_tl_read_bytes_header(buffer + _position, _limit - _position, &l, &header_len, &addition)) {
         if (error != nullptr) {
             *error = true;
         }
         if (LOGS_ENABLED) DEBUG_E("read string error");
         return std::string("");
     }
-    uint32_t l = buffer[_position++];
-    if (l >= 254) {
-        if (_position + 3 > _limit) {
-            if (error != nullptr) {
-                *error = true;
-            }
-            if (LOGS_ENABLED) DEBUG_E("read string error");
-            return std::string("");
-        }
-        l = buffer[_position] | (buffer[_position + 1] << 8) | (buffer[_position + 2] << 16);
-        _position += 3;
-        sl = 4;
-    }
-    uint32_t addition = (l + sl) % 4;
-    if (addition != 0) {
-        addition = 4 - addition;
-    }
-    if (_position + l + addition > _limit) {
-        if (error != nullptr) {
-            *error = true;
-        }
-        if (LOGS_ENABLED) DEBUG_E("read string error");
-        return std::string("");
-    }
+    _position += header_len;
     std::string result = std::string((const char *) (buffer + _position), l);
     _position += l + addition;
     return result;
 }
 
 ByteArray *NativeByteBuffer::readByteArray(bool *error) {
-    uint32_t sl = 1;
-    if (_position + 1 > _limit || calculateSizeOnly) {
+    uint32_t l = 0;
+    uint32_t header_len = 0;
+    uint32_t addition = 0;
+    if (calculateSizeOnly || _position >= _limit || !notrusted_tl_read_bytes_header(buffer + _position, _limit - _position, &l, &header_len, &addition)) {
         if (error != nullptr) {
             *error = true;
         }
         if (LOGS_ENABLED) DEBUG_E("read byte array error");
         return nullptr;
     }
-    uint32_t l = buffer[_position++];
-    if (l >= 254) {
-        if (_position + 3 > _limit) {
-            if (error != nullptr) {
-                *error = true;
-            }
-            if (LOGS_ENABLED) DEBUG_E("read byte array error");
-            return nullptr;
-        }
-        l = buffer[_position] | (buffer[_position + 1] << 8) | (buffer[_position + 2] << 16);
-        _position += 3;
-        sl = 4;
-    }
-    uint32_t addition = (l + sl) % 4;
-    if (addition != 0) {
-        addition = 4 - addition;
-    }
-    if (_position + l + addition > _limit) {
-        if (error != nullptr) {
-            *error = true;
-        }
-        if (LOGS_ENABLED) DEBUG_E("read byte array error");
-        return nullptr;
-    }
+    _position += header_len;
     ByteArray *result = new ByteArray(l);
     memcpy(result->bytes, buffer + _position, sizeof(uint8_t) * l);
     _position += l + addition;
@@ -630,38 +559,17 @@ ByteArray *NativeByteBuffer::readByteArray(bool *error) {
 }
 
 NativeByteBuffer *NativeByteBuffer::readByteBuffer(bool copy, bool *error) {
-    uint32_t sl = 1;
-    if (_position + 1 > _limit || calculateSizeOnly) {
+    uint32_t l = 0;
+    uint32_t header_len = 0;
+    uint32_t addition = 0;
+    if (calculateSizeOnly || _position >= _limit || !notrusted_tl_read_bytes_header(buffer + _position, _limit - _position, &l, &header_len, &addition)) {
         if (error != nullptr) {
             *error = true;
         }
         if (LOGS_ENABLED) DEBUG_E("read byte buffer error");
         return nullptr;
     }
-    uint32_t l = buffer[_position++];
-    if (l >= 254) {
-        if (_position + 3 > _limit) {
-            if (error != nullptr) {
-                *error = true;
-            }
-            if (LOGS_ENABLED) DEBUG_E("read byte buffer error");
-            return nullptr;
-        }
-        l = buffer[_position] | (buffer[_position + 1] << 8) | (buffer[_position + 2] << 16);
-        _position += 3;
-        sl = 4;
-    }
-    uint32_t addition = (l + sl) % 4;
-    if (addition != 0) {
-        addition = 4 - addition;
-    }
-    if (_position + l + addition > _limit) {
-        if (error != nullptr) {
-            *error = true;
-        }
-        if (LOGS_ENABLED) DEBUG_E("read byte buffer error");
-        return nullptr;
-    }
+    _position += header_len;
     NativeByteBuffer *result = nullptr;
     if (copy) {
         result = BuffersStorage::getInstance().getFreeBuffer(l);

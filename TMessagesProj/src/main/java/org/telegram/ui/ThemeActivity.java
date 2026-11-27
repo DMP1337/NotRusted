@@ -1670,7 +1670,11 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         if (getParentActivity() == null) {
             return;
         }
-        CharSequence[] items = new CharSequence[]{getString(R.string.MonetStyleTelemone), getString(R.string.MonetStyleClassic)};
+        CharSequence[] items = new CharSequence[]{
+                getString(R.string.MonetStyleExtera),
+                getString(R.string.MonetStyleTelemone),
+                getString(R.string.MonetStyleClassic)
+        };
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
         builder.setTitle(getString(R.string.MonetStyle));
         builder.setItems(items, (d, which) -> {
@@ -2927,7 +2931,13 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                         cell.heightDp = 60;
                         cell.offsetFromImage = 64;
                         cell.imageLeft = 20;
-                        cell.setSubtitle(getString(com.exteragram.messenger.ExteraConfig.getMonetStyle() == com.exteragram.messenger.ExteraConfig.MONET_STYLE_CLASSIC ? R.string.MonetStyleClassic : R.string.MonetStyleTelemone));
+                        int monetStyle = com.exteragram.messenger.ExteraConfig.getMonetStyle();
+                        int monetSubtitleRes = monetStyle == com.exteragram.messenger.ExteraConfig.MONET_STYLE_TELEMONE
+                                ? R.string.MonetStyleTelemone
+                                : (monetStyle == com.exteragram.messenger.ExteraConfig.MONET_STYLE_CLASSIC
+                                        ? R.string.MonetStyleClassic
+                                        : R.string.MonetStyleExtera);
+                        cell.setSubtitle(getString(monetSubtitleRes));
                     } else if (position == stickersRow) {
                         cell.setColors(Theme.key_dialogIcon, Theme.key_windowBackgroundWhiteBlackText);
                         cell.setTextAndIcon(getString(R.string.StickersName), R.drawable.msg2_sticker, false);
