@@ -1,6 +1,7 @@
 package com.exteragram.messenger.plugins.security
 
 import android.text.TextUtils
+import com.exteragram.messenger.nativecore.NotRustedNative
 import com.exteragram.messenger.plugins.Plugin
 import com.exteragram.messenger.plugins.PluginsController
 import org.json.JSONArray
@@ -42,7 +43,8 @@ object PluginCapabilityScan {
             return result
         }
         return try {
-            val json = capabilityScanner?.invoke(file.absolutePath)
+            val pyJson = capabilityScanner?.invoke(file.absolutePath)
+            val json = if (!TextUtils.isEmpty(pyJson)) pyJson else NotRustedNative.scanPluginFile(file.absolutePath)
             parse(json)
         } catch (t: Throwable) {
             FileLog.e("PluginCapabilityScan: scan failed", t)

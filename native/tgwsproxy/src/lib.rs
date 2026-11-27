@@ -1,10 +1,14 @@
+pub mod ayu_filter_native;
 pub mod balancer;
+pub mod capability_scan_native;
 pub mod cfproxy;
 pub mod config;
 pub mod crypto;
 pub mod faketls;
 pub mod jni_bridge;
+pub mod lyrics_native;
 pub mod proxy;
+pub mod reasoning_native;
 pub mod ws;
 
 use config::*;
@@ -534,5 +538,44 @@ mod tests {
 
         ClearLogs();
         assert_eq!(take_c_string(GetLogs()), "");
+    }
+
+    #[test]
+    fn test_ayu_filter_native_regex_set_reversed_and_fallback() {
+        let global = r#"[
+            {"regex":"casino|bet\\d+","caseInsensitive":true,"reversed":false,"enabled":true},
+            {"regex":"disabled","caseInsensitive":false,"reversed":false,"enabled":false}
+        ]"#;
+        let per_chat = r#"[
+            {"dialogId":-200,"filters":[{"regex":"important","caseInsensitive":true,"reversed":true,"enabled":true}]},
+            {"dialogId":-300,"filters":[{"regex":"foo(?=bar)","caseInsensitive":false,"reversed":false,"enabled":true}]}
+        ]"#;
+        assert!(ayu_filter_native::set_rules_json(global, per_chat));
+        assert_eq!(ayu_filter_native::match_text("Mega CASINO", -100, true), 1);
+        assert_eq!(ayu_filter_native::match_text("Mega CASINO", 100, false), 0);
+        assert_eq!(ayu_filter_native::match_text("disabled", -100, true), 0);
+        // Reversed rule on -200
+        assert_eq!(ayu_filter_native::match_text("random", -200, true), 1);
+        assert_eq!(ayu_filter_native::match_text("Important note", -200, true), 0);
+        // PCRE lookahead falls back to Java (-1)
+        assert_eq!(ayu_filter_native::match_text("nothing", -300, true), -1);
+    }
+
+    #[test]
+    fn test_reasoning_native_and_lyrics_and_capability_scan() {
+        assert_eq!(
+            reasoning_native::strip_reasoning("Hi <THINK>secret</think>Rust!"),
+            "Hi Rust!"
+        );
+        let lrc = "[offset:100]\n[00:01.00]<00:01.00>Hello <00:01.50>world";
+        let json = lyrics_native::parse_lrc_to_json(lrc);
+        assert!(json.contains("\"time_ms\":1100"));
+        assert!(json.contains("Hello world"));
+
+        let src = "import requests\nXposedBridge.hookAllMethods()\nexec(base64.b64decode('x'))";
+        let caps = capability_scan_native::scan_source_text(src);
+        assert!(caps.contains_key("network"));
+        assert!(caps.contains_key("hooks"));
+        assert!(caps.contains_key("obfuscation"));
     }
 }

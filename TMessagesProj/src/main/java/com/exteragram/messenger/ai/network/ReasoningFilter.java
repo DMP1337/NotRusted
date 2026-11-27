@@ -1,5 +1,7 @@
 package com.exteragram.messenger.ai.network;
 
+import com.exteragram.messenger.nativecore.NotRustedNative;
+
 import java.util.Locale;
 
 public final class ReasoningFilter {
@@ -15,6 +17,10 @@ public final class ReasoningFilter {
     public static String strip(String text) {
         if (text == null || text.isEmpty()) {
             return "";
+        }
+        String nativeOut = NotRustedNative.stripReasoning(text);
+        if (nativeOut != null) {
+            return nativeOut;
         }
         ReasoningFilter filter = new ReasoningFilter();
         String out = filter.filter(text);

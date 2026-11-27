@@ -163,8 +163,9 @@
     private static native <methods>;
 }
 
-# Embedded Rust tg-ws-proxy JNI bridge
+# Embedded Rust tg-ws-proxy & NotRustedNative JNI bridges
 -keep class com.exteragram.messenger.proxy.TgWsProxyBridge { *; }
+-keep class com.exteragram.messenger.nativecore.NotRustedNative { *; }
 
 # AyuGram Room DB, DAOs, entities and Gson models
 -keep class com.radolyn.ayugram.database.AyuDatabase { *; }

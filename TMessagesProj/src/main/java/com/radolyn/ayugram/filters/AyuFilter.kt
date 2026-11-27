@@ -1,6 +1,7 @@
 package com.radolyn.ayugram.filters
 
 import androidx.collection.LruCache
+import com.exteragram.messenger.nativecore.NotRustedNative
 import com.google.gson.Gson
 import com.google.gson.annotations.Expose
 import com.radolyn.ayugram.AyuConfig
@@ -224,6 +225,9 @@ object AyuFilter {
         return builder
     }
 
+    @Volatile
+    private var nativeRulesSynced = false
+
     @JvmStatic
     fun rebuildCache() {
         synchronized(cacheLock) {
@@ -231,7 +235,29 @@ object AyuFilter {
             chatFilterEntries = null
             excludedDialogs = null
             customFilteredUsersData = null
+            nativeRulesSynced = false
             filteredCache.clear()
+        }
+    }
+
+    private fun ensureNativeRulesSynced(): Boolean {
+        if (nativeRulesSynced) {
+            return true
+        }
+        if (!NotRustedNative.nativeLoaded) {
+            return false
+        }
+        synchronized(cacheLock) {
+            if (nativeRulesSynced) {
+                return true
+            }
+            val globalJson = gson.toJson(getRegexFilters()) ?: "[]"
+            val chatJson = gson.toJson(getChatFilterEntries()) ?: "[]"
+            if (NotRustedNative.setAyuFilterRules(globalJson, chatJson)) {
+                nativeRulesSynced = true
+                return true
+            }
+            return false
         }
     }
 
@@ -243,6 +269,19 @@ object AyuFilter {
     }
 
     private fun isFilteredInternal(text: CharSequence, dialogId: Long): Boolean {
+        if (ensureNativeRulesSynced()) {
+            val nativeVerdict = NotRustedNative.matchAyuFilter(
+                text.toString(),
+                dialogId,
+                AyuConfig.filtersEnableInChats
+            )
+            if (nativeVerdict == 1) {
+                return true
+            }
+            if (nativeVerdict == 0) {
+                return false
+            }
+        }
         val chatEntries = getChatFilterEntries()
         for (entry in chatEntries) {
             if (entry.dialogId == dialogId) {
