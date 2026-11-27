@@ -1,6 +1,9 @@
 pub mod aes_ige;
+pub mod audio_native;
+pub mod crash_handler;
 pub mod crypto_utils;
 pub mod fs_utils;
+pub mod image_native;
 pub mod jni_exports;
 pub mod lottie_jni;
 pub mod ocr_passport;
@@ -226,5 +229,64 @@ mod tests {
         let mut rgba = [0u8; 16];
         ocr_passport::nv12_to_rgba(&nv12, 2, 2, &mut rgba, 8);
         assert_eq!(&rgba[0..4], &[255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn test_image_blur_stackblur_invert_cdt_and_gradients() {
+        // fast_blur_impl on 16x16 RGBA
+        let mut rgba = vec![0u8; 16 * 16 * 4];
+        for i in 0..(16 * 16) {
+            rgba[i * 4] = if i % 2 == 0 { 200 } else { 40 };
+            rgba[i * 4 + 3] = 255;
+        }
+        image_native::fast_blur_impl(16, 16, 64, &mut rgba, 3, false, false);
+        assert!(rgba[0] > 40 && rgba[0] < 200);
+
+        // stack_blur_rgba
+        let mut stack_buf = vec![120u8; 16 * 16 * 4];
+        stack_buf[0] = 250;
+        image_native::stack_blur_rgba(16, 16, 64, &mut stack_buf, 2);
+        assert!(stack_buf[0] < 250 && stack_buf[0] >= 120);
+
+        // need_invert_rgba: dark semi-transparent -> 1, bright opaque -> 0
+        let dark = [10u8, 10, 10, 128].repeat(16);
+        assert_eq!(image_native::need_invert_rgba(4, 4, 16, &dark), 1);
+        let bright = [240u8, 240, 240, 255].repeat(16);
+        assert_eq!(image_native::need_invert_rgba(4, 4, 16, &bright), 0);
+
+        // calc_cdt_slices
+        let hsv = vec![128u8; 8 * 8 * 4];
+        let mut out = vec![0u8; 16 * 256 * 4];
+        let mut calc = vec![0u32; 16 + 16 + 16 * 256 + 16 * 256];
+        image_native::calc_cdt_slices(&hsv, 8, 8, &mut out, &mut calc);
+        assert_eq!(out[3], 255);
+
+        // draw_dithered_gradient_rgba & generate_gradient_rgba
+        let mut grad = vec![0u8; 8 * 8 * 4];
+        let colors = [0xff, 0x00, 0x00, 0xff, 0x00, 0xff, 0x00, 0xff];
+        image_native::draw_dithered_gradient_rgba(8, 8, 32, &mut grad, &colors, 0, 0, 8, 8);
+        assert_eq!(grad[3], 255);
+
+        let mut gen = vec![0u8; 8 * 8 * 4];
+        let gen_colors = [
+            0xff, 0x10, 0x20, 0xff, 0x10, 0xff, 0x20, 0xff, 0x20, 0x10, 0xff, 0xff, 0xff, 0xff,
+            0x00, 0xff,
+        ];
+        image_native::generate_gradient_rgba(8, 8, 32, &mut gen, 0, 0.5, &gen_colors);
+        assert_eq!(gen[3], 0xff);
+    }
+
+    #[test]
+    fn test_audio_waveform2_bitpacking() {
+        let mut samples = vec![0i16; 200];
+        samples[0] = 32767;
+        samples[2] = 0;
+        let packed = audio_native::compute_waveform2(&samples);
+        assert_eq!(packed.len(), 63);
+        // First 5 bits should be 31 (0x1f)
+        assert_eq!(packed[0] & 0x1f, 31);
+        // Silence -> all zeros
+        let silence = vec![0i16; 200];
+        assert_eq!(audio_native::compute_waveform2(&silence), [0u8; 63]);
     }
 }

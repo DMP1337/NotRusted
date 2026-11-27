@@ -225,6 +225,7 @@ dependencies = [
  "flate2",
  "hmac",
  "jni",
+ "libc",
  "sha2",
 ]
 

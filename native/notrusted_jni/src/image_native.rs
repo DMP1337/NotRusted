@@ -1,0 +1,1089 @@
+use jni::objects::{JClass, JIntArray, JObject};
+use jni::sys::{jboolean, jfloat, jint, JNI_FALSE, JNI_TRUE};
+use jni::JNIEnv;
+use std::cell::RefCell;
+use std::ffi::c_void;
+
+#[repr(C)]
+#[derive(Default)]
+struct AndroidBitmapInfo {
+    width: u32,
+    height: u32,
+    stride: u32,
+    format: i32,
+    flags: u32,
+}
+
+const ANDROID_BITMAP_RESULT_SUCCESS: i32 = 0;
+const ANDROID_BITMAP_FORMAT_RGBA_8888: i32 = 1;
+
+#[cfg(target_os = "android")]
+extern "C" {
+    fn AndroidBitmap_getInfo(
+        env: *mut jni::sys::JNIEnv,
+        jbitmap: jni::sys::jobject,
+        info: *mut AndroidBitmapInfo,
+    ) -> i32;
+    fn AndroidBitmap_lockPixels(
+        env: *mut jni::sys::JNIEnv,
+        jbitmap: jni::sys::jobject,
+        addr_ptr: *mut *mut c_void,
+    ) -> i32;
+    fn AndroidBitmap_unlockPixels(
+        env: *mut jni::sys::JNIEnv,
+        jbitmap: jni::sys::jobject,
+    ) -> i32;
+}
+
+#[cfg(not(target_os = "android"))]
+unsafe fn AndroidBitmap_getInfo(
+    _env: *mut jni::sys::JNIEnv,
+    _jbitmap: jni::sys::jobject,
+    _info: *mut AndroidBitmapInfo,
+) -> i32 {
+    -1
+}
+
+#[cfg(not(target_os = "android"))]
+unsafe fn AndroidBitmap_lockPixels(
+    _env: *mut jni::sys::JNIEnv,
+    _jbitmap: jni::sys::jobject,
+    _addr_ptr: *mut *mut c_void,
+) -> i32 {
+    -1
+}
+
+#[cfg(not(target_os = "android"))]
+unsafe fn AndroidBitmap_unlockPixels(
+    _env: *mut jni::sys::JNIEnv,
+    _jbitmap: jni::sys::jobject,
+) -> i32 {
+    -1
+}
+
+#[inline]
+fn unpack_rgba(p: &[u8]) -> u64 {
+    (p[0] as u64)
+        | ((p[1] as u64) << 16)
+        | ((p[2] as u64) << 32)
+        | ((p[3] as u64) << 48)
+}
+
+#[inline]
+fn unpack_rgb565(p: &[u8]) -> u64 {
+    let ps = u16::from_ne_bytes([p[0], p[1]]) as u64;
+    let r = (((ps & 0xF800) >> 11) * 255) / 31;
+    let g = (((ps & 0x07E0) >> 5) * 255) / 63;
+    let b = ((ps & 0x001F) * 255) / 31;
+    r | (g << 16) | (b << 32)
+}
+
+#[inline]
+fn write_pixel(pix: &mut [u8], offset: usize, res: i64, is_565: bool) {
+    if is_565 {
+        let r = ((res & 0xff) >> 3) as u16;
+        let g = (((res >> 16) & 0xff) >> 2) as u16;
+        let b = (((res >> 32) & 0xff) >> 3) as u16;
+        let packed = (r << 11) | (g << 5) | b;
+        let bytes = packed.to_ne_bytes();
+        pix[offset] = bytes[0];
+        pix[offset + 1] = bytes[1];
+    } else {
+        pix[offset] = res as u8;
+        pix[offset + 1] = (res >> 16) as u8;
+        pix[offset + 2] = (res >> 32) as u8;
+        pix[offset + 3] = (res >> 48) as u8;
+    }
+}
+
+pub fn fast_blur_impl(
+    w: i32,
+    h: i32,
+    stride: i32,
+    pix: &mut [u8],
+    radius: i32,
+    is_more: bool,
+    is_565: bool,
+) {
+    if w <= 0 || h <= 0 || stride <= 0 {
+        return;
+    }
+    let shift: u32 = if is_more {
+        6
+    } else {
+        match radius {
+            1 => 2,
+            3 => 4,
+            7 => 6,
+            15 => 8,
+            _ => return,
+        }
+    };
+
+    let bpp = if is_565 { 2 } else { 4 };
+    let r1 = radius + 1;
+    let div = radius * 2 + 1;
+    if radius > 15 || div >= w || div >= h || w * h > 150 * 150 || stride > w * bpp {
+        return;
+    }
+
+    let wu = w as usize;
+    let hu = h as usize;
+    let su = stride as usize;
+    let bpp_u = bpp as usize;
+    let r1_u = r1 as usize;
+    let rad_u = radius as usize;
+
+    let mut rgb = vec![0u64; wu * hu];
+    let we = wu - r1_u;
+    let init_weight = ((r1 * (r1 + 1)) >> 1) as u64;
+
+    let mut yw = 0usize;
+    for y in 0..hu {
+        let cur0 = if is_565 {
+            unpack_rgb565(&pix[yw..])
+        } else {
+            unpack_rgba(&pix[yw..])
+        };
+        let mut rgballsum = (-(radius as i64) as u64).wrapping_mul(cur0);
+        let mut rgbsum = cur0.wrapping_mul(init_weight);
+
+        for i in 1..=rad_u {
+            let cur = if is_565 {
+                unpack_rgb565(&pix[yw + i * bpp_u..])
+            } else {
+                unpack_rgba(&pix[yw + i * bpp_u..])
+            };
+            rgbsum = rgbsum.wrapping_add(cur.wrapping_mul((r1_u - i) as u64));
+            rgballsum = rgballsum.wrapping_add(cur);
+        }
+
+        let mut x = 0usize;
+        let mut step_x = |start: usize, middle: usize, end: usize, x_idx: usize| {
+            rgb[y * wu + x_idx] = (rgbsum >> shift) & 0x00FF_00FF_00FF_00FF;
+            let c_start = if is_565 {
+                unpack_rgb565(&pix[yw + start * bpp_u..])
+            } else {
+                unpack_rgba(&pix[yw + start * bpp_u..])
+            };
+            let c_mid = if is_565 {
+                unpack_rgb565(&pix[yw + middle * bpp_u..])
+            } else {
+                unpack_rgba(&pix[yw + middle * bpp_u..])
+            };
+            let c_end = if is_565 {
+                unpack_rgb565(&pix[yw + end * bpp_u..])
+            } else {
+                unpack_rgba(&pix[yw + end * bpp_u..])
+            };
+            rgballsum = rgballsum
+                .wrapping_add(c_start)
+                .wrapping_sub(c_mid.wrapping_mul(2))
+                .wrapping_add(c_end);
+            rgbsum = rgbsum.wrapping_add(rgballsum);
+        };
+
+        while x < r1_u {
+            step_x(0, x, x + r1_u, x);
+            x += 1;
+        }
+        while x < we {
+            step_x(x - r1_u, x, x + r1_u, x);
+            x += 1;
+        }
+        while x < wu {
+            step_x(x - r1_u, x, wu - 1, x);
+            x += 1;
+        }
+
+        yw += su;
+    }
+
+    let he = hu - r1_u;
+    for x in 0..wu {
+        let mut rgballsum = (-(radius as i64) as u64).wrapping_mul(rgb[x]);
+        let mut rgbsum = rgb[x].wrapping_mul(init_weight);
+        for i in 1..=rad_u {
+            let v = rgb[i * wu + x];
+            rgbsum = rgbsum.wrapping_add(v.wrapping_mul((r1_u - i) as u64));
+            rgballsum = rgballsum.wrapping_add(v);
+        }
+
+        let mut y = 0usize;
+        let mut yi = x * bpp_u;
+
+        macro_rules! step_y {
+            ($start:expr, $middle:expr, $end:expr) => {{
+                let res = (rgbsum >> shift) as i64;
+                write_pixel(pix, yi, res, is_565);
+                rgballsum = rgballsum
+                    .wrapping_add(rgb[x + ($start) * wu])
+                    .wrapping_sub(rgb[x + ($middle) * wu].wrapping_mul(2))
+                    .wrapping_add(rgb[x + ($end) * wu]);
+                rgbsum = rgbsum.wrapping_add(rgballsum);
+                y += 1;
+                yi += su;
+            }};
+        }
+
+        while y < r1_u {
+            step_y!(0, y, y + r1_u);
+        }
+        while y < he {
+            step_y!(y - r1_u, y, y + r1_u);
+        }
+        while y < hu {
+            step_y!(y - r1_u, y, hu - 1);
+        }
+    }
+}
+
+pub fn need_invert_rgba(width: u32, height: u32, stride: u32, pix: &[u8]) -> i32 {
+    if width == 0 || height == 0 || stride == 0 || stride != width * 4 || width * height > 150 * 150
+    {
+        return 0;
+    }
+
+    let mut has_alpha = false;
+    let mut matching = 0.0f32;
+    let mut total = 0.0f32;
+    let su = stride as usize;
+
+    for y in 0..height as usize {
+        for x in 0..width as usize {
+            let idx = y * su + x * 4;
+            let a = pix[idx + 3];
+            let alpha = a as f32 / 255.0;
+
+            let r = (pix[idx] as f32 * alpha) as u8;
+            let g = (pix[idx + 1] as f32 * alpha) as u8;
+            let b = (pix[idx + 2] as f32 * alpha) as u8;
+
+            let cmax = r.max(g).max(b);
+            let cmin = r.min(g).min(b);
+
+            let brightness = cmax as f32 / 255.0;
+            let saturation = if cmax != 0 {
+                (cmax - cmin) as f32 / cmax as f32
+            } else {
+                0.0
+            };
+
+            if alpha < 1.0 {
+                has_alpha = true;
+            }
+            if alpha > 0.0 {
+                total += 1.0;
+                if saturation < 0.1 && brightness < 0.25 {
+                    matching += 1.0;
+                }
+            }
+        }
+    }
+
+    if has_alpha && total > 0.0 && (matching / total) > 0.85 {
+        1
+    } else {
+        0
+    }
+}
+
+pub fn calc_cdt_slices(
+    bytes: &[u8],
+    width: i32,
+    height: i32,
+    result: &mut [u8],
+    calc_bytes: &mut [u32],
+) {
+    const BINS: usize = 256;
+    const SEGMENTS: usize = 4;
+    let total_segments = SEGMENTS * SEGMENTS;
+
+    let image_width = width as f32;
+    let image_height = height as f32;
+    let clip_limit_f = 1.25f32;
+    let tile_area =
+        ((image_width / SEGMENTS as f32).floor() * (image_height / SEGMENTS as f32).floor()) as u32;
+    let clip_limit =
+        (clip_limit_f * tile_area as f32 / BINS as f32).max(1.0) as u32;
+    let scale = 255.0f32 / tile_area as f32;
+
+    let (cdfs_min, rest) = calc_bytes.split_at_mut(total_segments);
+    let (cdfs_max, rest) = rest.split_at_mut(total_segments);
+    let (cdfs, hist) = rest.split_at_mut(total_segments * BINS);
+    let hist = &mut hist[..total_segments * BINS];
+    hist.fill(0);
+
+    let x_mul = SEGMENTS as f32 / image_width;
+    let y_mul = SEGMENTS as f32 / image_height;
+    let wu = width as usize;
+    let hu = height as usize;
+
+    for i in 0..hu {
+        let y_offset = i * wu * 4;
+        for j in 0..wu {
+            let index = j * 4 + y_offset;
+            let tx = (j as f32 * x_mul) as usize;
+            let ty = (i as f32 * y_mul) as usize;
+            let t = ty * SEGMENTS + tx;
+            hist[t * BINS + bytes[index + 2] as usize] += 1;
+        }
+    }
+
+    for i in 0..total_segments {
+        let seg_off = i * BINS;
+        if clip_limit > 0 {
+            let mut clipped = 0u32;
+            for j in 0..BINS {
+                if hist[seg_off + j] > clip_limit {
+                    clipped += hist[seg_off + j] - clip_limit;
+                    hist[seg_off + j] = clip_limit;
+                }
+            }
+            let redist_batch = clipped / BINS as u32;
+            let residual = clipped - redist_batch * BINS as u32;
+            for j in 0..BINS {
+                hist[seg_off + j] += redist_batch;
+                if (j as u32) < residual {
+                    hist[seg_off + j] += 1;
+                }
+            }
+        }
+        cdfs[seg_off..seg_off + BINS].copy_from_slice(&hist[seg_off..seg_off + BINS]);
+
+        let mut h_min = BINS - 1;
+        for j in 0..h_min {
+            if cdfs[seg_off + j] != 0 {
+                h_min = j;
+            }
+        }
+
+        let mut cdf = 0u32;
+        for j in h_min..BINS {
+            cdf += cdfs[seg_off + j];
+            cdfs[seg_off + j] = (cdf as f32 * scale).min(255.0) as u8 as u32;
+        }
+
+        cdfs_min[i] = cdfs[seg_off + h_min];
+        cdfs_max[i] = cdfs[seg_off + BINS - 1];
+    }
+
+    for j in 0..total_segments {
+        let y_offset = j * BINS * 4;
+        for i in 0..BINS {
+            let index = i * 4 + y_offset;
+            result[index] = cdfs[j * BINS + i] as u8;
+            result[index + 1] = cdfs_min[j] as u8;
+            result[index + 2] = cdfs_max[j] as u8;
+            result[index + 3] = 255;
+        }
+    }
+}
+
+pub fn stack_blur_rgba(w: i32, h: i32, stride: i32, pixels: &mut [u8], radius: i32) {
+    if radius < 1 || w <= 0 || h <= 0 || stride <= 0 {
+        return;
+    }
+
+    let wm = w - 1;
+    let hm = h - 1;
+    let wh = (w * h) as usize;
+    let div = radius + radius + 1;
+    let r1 = radius + 1;
+    let half_div = (div + 1) >> 1;
+    let divsum = half_div * half_div;
+
+    let mut stack = vec![0i32; (div * 4) as usize];
+    let mut vmin = vec![0i32; w.max(h) as usize];
+
+    let mut r = vec![0i32; wh];
+    let mut g = vec![0i32; wh];
+    let mut b = vec![0i32; wh];
+    let mut a = vec![0i32; wh];
+
+    let dvcount = 256 * divsum as usize;
+    let mut dv = vec![0i32; dvcount];
+    for (i, item) in dv.iter_mut().enumerate() {
+        *item = (i as i32) / divsum;
+    }
+
+    let mut yi = 0usize;
+    for y in 0..h {
+        let mut ainsum = 0i32;
+        let mut aoutsum = 0i32;
+        let mut asum = 0i32;
+        let mut rinsum = 0i32;
+        let mut ginsum = 0i32;
+        let mut binsum = 0i32;
+        let mut routsum = 0i32;
+        let mut goutsum = 0i32;
+        let mut boutsum = 0i32;
+        let mut rsum = 0i32;
+        let mut gsum = 0i32;
+        let mut bsum = 0i32;
+
+        for i in -radius..=radius {
+            let s_idx = ((i + radius) * 4) as usize;
+            let offset = (y * stride + i.max(0).min(wm) * 4) as usize;
+            stack[s_idx] = pixels[offset] as i32;
+            stack[s_idx + 1] = pixels[offset + 1] as i32;
+            stack[s_idx + 2] = pixels[offset + 2] as i32;
+            stack[s_idx + 3] = pixels[offset + 3] as i32;
+
+            let rbs = r1 - i.abs();
+            rsum += stack[s_idx] * rbs;
+            gsum += stack[s_idx + 1] * rbs;
+            bsum += stack[s_idx + 2] * rbs;
+            asum += stack[s_idx + 3] * rbs;
+            if i > 0 {
+                rinsum += stack[s_idx];
+                ginsum += stack[s_idx + 1];
+                binsum += stack[s_idx + 2];
+                ainsum += stack[s_idx + 3];
+            } else {
+                routsum += stack[s_idx];
+                goutsum += stack[s_idx + 1];
+                boutsum += stack[s_idx + 2];
+                aoutsum += stack[s_idx + 3];
+            }
+        }
+        let mut stackpointer = radius;
+
+        for x in 0..w {
+            r[yi] = dv[rsum as usize];
+            g[yi] = dv[gsum as usize];
+            b[yi] = dv[bsum as usize];
+            a[yi] = dv[asum as usize];
+
+            rsum -= routsum;
+            gsum -= goutsum;
+            bsum -= boutsum;
+            asum -= aoutsum;
+
+            let stackstart = stackpointer - radius + div;
+            let s_idx = ((stackstart % div) * 4) as usize;
+
+            routsum -= stack[s_idx];
+            goutsum -= stack[s_idx + 1];
+            boutsum -= stack[s_idx + 2];
+            aoutsum -= stack[s_idx + 3];
+
+            if y == 0 {
+                vmin[x as usize] = (x + radius + 1).min(wm);
+            }
+
+            let offset = (y * stride + vmin[x as usize] * 4) as usize;
+            stack[s_idx] = pixels[offset] as i32;
+            stack[s_idx + 1] = pixels[offset + 1] as i32;
+            stack[s_idx + 2] = pixels[offset + 2] as i32;
+            stack[s_idx + 3] = pixels[offset + 3] as i32;
+
+            rinsum += stack[s_idx];
+            ginsum += stack[s_idx + 1];
+            binsum += stack[s_idx + 2];
+            ainsum += stack[s_idx + 3];
+
+            rsum += rinsum;
+            gsum += ginsum;
+            bsum += binsum;
+            asum += ainsum;
+
+            stackpointer = (stackpointer + 1) % div;
+            let s_idx2 = ((stackpointer % div) * 4) as usize;
+
+            routsum += stack[s_idx2];
+            goutsum += stack[s_idx2 + 1];
+            boutsum += stack[s_idx2 + 2];
+            aoutsum += stack[s_idx2 + 3];
+
+            rinsum -= stack[s_idx2];
+            ginsum -= stack[s_idx2 + 1];
+            binsum -= stack[s_idx2 + 2];
+            ainsum -= stack[s_idx2 + 3];
+
+            yi += 1;
+        }
+    }
+
+    for x in 0..w {
+        let mut ainsum = 0i32;
+        let mut aoutsum = 0i32;
+        let mut asum = 0i32;
+        let mut rinsum = 0i32;
+        let mut ginsum = 0i32;
+        let mut binsum = 0i32;
+        let mut routsum = 0i32;
+        let mut goutsum = 0i32;
+        let mut boutsum = 0i32;
+        let mut rsum = 0i32;
+        let mut gsum = 0i32;
+        let mut bsum = 0i32;
+
+        let mut yp = -radius * w;
+        for i in -radius..=radius {
+            let yi_i = (yp.max(0) + x) as usize;
+            let s_idx = ((i + radius) * 4) as usize;
+
+            stack[s_idx] = r[yi_i];
+            stack[s_idx + 1] = g[yi_i];
+            stack[s_idx + 2] = b[yi_i];
+            stack[s_idx + 3] = a[yi_i];
+
+            let rbs = r1 - i.abs();
+            rsum += r[yi_i] * rbs;
+            gsum += g[yi_i] * rbs;
+            bsum += b[yi_i] * rbs;
+            asum += a[yi_i] * rbs;
+
+            if i > 0 {
+                rinsum += stack[s_idx];
+                ginsum += stack[s_idx + 1];
+                binsum += stack[s_idx + 2];
+                ainsum += stack[s_idx + 3];
+            } else {
+                routsum += stack[s_idx];
+                goutsum += stack[s_idx + 1];
+                boutsum += stack[s_idx + 2];
+                aoutsum += stack[s_idx + 3];
+            }
+
+            if i < hm {
+                yp += w;
+            }
+        }
+
+        let mut stackpointer = radius;
+        for y in 0..h {
+            let offset = (stride * y + x * 4) as usize;
+            pixels[offset] = dv[rsum as usize] as u8;
+            pixels[offset + 1] = dv[gsum as usize] as u8;
+            pixels[offset + 2] = dv[bsum as usize] as u8;
+            pixels[offset + 3] = dv[asum as usize] as u8;
+
+            rsum -= routsum;
+            gsum -= goutsum;
+            bsum -= boutsum;
+            asum -= aoutsum;
+
+            let stackstart = stackpointer - radius + div;
+            let s_idx = ((stackstart % div) * 4) as usize;
+
+            routsum -= stack[s_idx];
+            goutsum -= stack[s_idx + 1];
+            boutsum -= stack[s_idx + 2];
+            aoutsum -= stack[s_idx + 3];
+
+            if x == 0 {
+                vmin[y as usize] = (y + r1).min(hm) * w;
+            }
+            let p = (x + vmin[y as usize]) as usize;
+
+            stack[s_idx] = r[p];
+            stack[s_idx + 1] = g[p];
+            stack[s_idx + 2] = b[p];
+            stack[s_idx + 3] = a[p];
+
+            rinsum += stack[s_idx];
+            ginsum += stack[s_idx + 1];
+            binsum += stack[s_idx + 2];
+            ainsum += stack[s_idx + 3];
+
+            rsum += rinsum;
+            gsum += ginsum;
+            bsum += binsum;
+            asum += ainsum;
+
+            stackpointer = (stackpointer + 1) % div;
+            let s_idx2 = (stackpointer * 4) as usize;
+
+            routsum += stack[s_idx2];
+            goutsum += stack[s_idx2 + 1];
+            boutsum += stack[s_idx2 + 2];
+            aoutsum += stack[s_idx2 + 3];
+
+            rinsum -= stack[s_idx2];
+            ginsum -= stack[s_idx2 + 1];
+            binsum -= stack[s_idx2 + 2];
+            ainsum -= stack[s_idx2 + 3];
+        }
+    }
+}
+
+pub fn draw_dithered_gradient_rgba(
+    width: i32,
+    height: i32,
+    stride: i32,
+    pixels: &mut [u8],
+    colors_bytes: &[u8],
+    start_x: i32,
+    start_y: i32,
+    end_x: i32,
+    end_y: i32,
+) {
+    if width <= 0 || height <= 0 || stride <= 0 || colors_bytes.len() < 8 {
+        return;
+    }
+
+    let mut colors_f = [[0.0f32; 2]; 4];
+    for i in 0..4usize {
+        let n = if i == 0 {
+            2
+        } else if i == 2 {
+            0
+        } else {
+            i
+        };
+        for j in 0..2usize {
+            colors_f[n][j] = colors_bytes[j * 4 + i] as f32 / 255.0;
+        }
+    }
+
+    let vx = end_x - start_x;
+    let vy = end_y - start_y;
+    let v_squared_mag = (vx * vx + vy * vy) as f32;
+
+    let hu = height as usize;
+    let wu = width as usize;
+    let su = stride as usize;
+    let mut pixels_f = vec![0.0f32; hu * su * 4];
+
+    // Fast deterministic xorshift32 PRNG for triangular PDF dither noise
+    let mut rng_state: u32 = 0x9E37_79B9 ^ ((width as u32) << 16) ^ (height as u32);
+    let mut next_unit = || -> f32 {
+        rng_state ^= rng_state << 13;
+        rng_state ^= rng_state >> 17;
+        rng_state ^= rng_state << 5;
+        (rng_state >> 8) as f32 / 16_777_215.0
+    };
+
+    for y in 0..height {
+        let offset = (y as usize) * su;
+        for x in 0..width {
+            let noise = (next_unit() - next_unit()) / 255.0;
+            pixels[offset + (x as usize) * 4 + 3] = 255;
+
+            let fraction = if v_squared_mag != 0.0 {
+                (vx * (x - start_x) + vy * (y - start_y)) as f32 / v_squared_mag
+            } else {
+                0.0
+            };
+
+            for i in 0..3usize {
+                let position = offset + (x as usize) * 4 + i;
+                let val =
+                    (pixels_f[position] + colors_f[i][0] + fraction * (colors_f[i][1] - colors_f[i][0]) + noise)
+                        .clamp(0.0, 1.0);
+                pixels_f[position] = val;
+
+                let component_f = (val * 255.0).round();
+                pixels[position] = component_f as u8;
+
+                let error = val - component_f / 255.0;
+                if x + 1 < width && position + 4 < pixels_f.len() {
+                    pixels_f[position + 4] += error * 7.0 / 16.0;
+                    if y + 1 < height && position + hu + 4 < pixels_f.len() {
+                        pixels_f[position + hu + 4] += error * 1.0 / 16.0;
+                    }
+                }
+                if y + 1 < height && position + hu < pixels_f.len() {
+                    pixels_f[position + hu] += error * 5.0 / 16.0;
+                    if x - 1 >= 0 && position + hu >= 4 && position + hu - 4 < pixels_f.len() {
+                        pixels_f[position + hu - 4] += error * 3.0 / 16.0;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn gather_positions(list: &[(f32, f32); 8], phase: i32) -> [(f32, f32); 4] {
+    let mut result = [(0.0f32, 0.0f32); 4];
+    for i in 0..4 {
+        let mut pos = phase + (i as i32) * 2;
+        while pos >= 8 {
+            pos -= 8;
+        }
+        while pos < 0 {
+            pos += 8;
+        }
+        let p = list[pos as usize];
+        result[i] = (p.0, 1.0 - p.1);
+    }
+    result
+}
+
+thread_local! {
+    static PIXEL_CACHE: RefCell<(usize, Vec<f32>)> = const { RefCell::new((0, Vec::new())) };
+}
+
+pub fn generate_gradient_rgba(
+    width: u32,
+    height: u32,
+    stride: u32,
+    pixels: &mut [u8],
+    phase: i32,
+    progress: f32,
+    colors_array: &[u8],
+) {
+    if width == 0 || height == 0 || colors_array.len() < 16 {
+        return;
+    }
+
+    const POSITIONS: [(f32, f32); 8] = [
+        (0.80, 0.10),
+        (0.60, 0.20),
+        (0.35, 0.25),
+        (0.25, 0.60),
+        (0.20, 0.90),
+        (0.40, 0.80),
+        (0.65, 0.75),
+        (0.75, 0.40),
+    ];
+
+    let mut previous_phase = phase + 1;
+    if previous_phase > 7 {
+        previous_phase = 0;
+    }
+    let previous = gather_positions(&POSITIONS, previous_phase);
+    let current = gather_positions(&POSITIONS, phase);
+
+    let colors_count =
+        if colors_array[12] == 0 && colors_array[13] == 0 && colors_array[14] == 0 && colors_array[15] == 0 {
+            3
+        } else {
+            4
+        };
+
+    let wu = width as usize;
+    let hu = height as usize;
+    let su = stride as usize;
+    let expected_size = wu * hu;
+
+    PIXEL_CACHE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        if guard.0 != expected_size {
+            guard.0 = expected_size;
+            guard.1.clear();
+            guard.1.resize(expected_size * 2, 0.0);
+            for y in 0..hu {
+                let direct_y = y as f32 / height as f32;
+                let center_dy = direct_y - 0.5;
+                let center_dy2 = center_dy * center_dy;
+                for x in 0..wu {
+                    let direct_x = x as f32 / width as f32;
+                    let center_dx = direct_x - 0.5;
+                    let center_dist = (center_dx * center_dx + center_dy2).sqrt();
+                    let swirl = 0.35 * center_dist;
+                    let theta = swirl * swirl * 0.8 * 8.0;
+                    let sin_t = theta.sin();
+                    let cos_t = theta.cos();
+                    let px = (0.5 + center_dx * cos_t - center_dy * sin_t).clamp(0.0, 1.0);
+                    let py = (0.5 + center_dx * sin_t + center_dy * cos_t).clamp(0.0, 1.0);
+                    let idx = (y * wu + x) * 2;
+                    guard.1[idx] = px;
+                    guard.1[idx + 1] = py;
+                }
+            }
+        }
+
+        let cache = &guard.1;
+        for y in 0..hu {
+            let offset = y * su;
+            for x in 0..wu {
+                let idx = (y * wu + x) * 2;
+                let pixel_x = cache[idx];
+                let pixel_y = cache[idx + 1];
+
+                let mut distance_sum = 0.0f32;
+                let mut r = 0.0f32;
+                let mut g = 0.0f32;
+                let mut b = 0.0f32;
+
+                for i in 0..colors_count {
+                    let color_x = previous[i].0 + (current[i].0 - previous[i].0) * progress;
+                    let color_y = previous[i].1 + (current[i].1 - previous[i].1) * progress;
+                    let dx = pixel_x - color_x;
+                    let dy = pixel_y - color_y;
+                    let mut dist = (0.9 - (dx * dx + dy * dy).sqrt()).max(0.0);
+                    dist = dist * dist * dist * dist;
+                    distance_sum += dist;
+
+                    r += dist * (colors_array[i * 4] as f32 / 255.0);
+                    g += dist * (colors_array[i * 4 + 1] as f32 / 255.0);
+                    b += dist * (colors_array[i * 4 + 2] as f32 / 255.0);
+                }
+
+                if distance_sum > 0.0 {
+                    pixels[offset + x * 4] = (b / distance_sum * 255.0) as u8;
+                    pixels[offset + x * 4 + 1] = (g / distance_sum * 255.0) as u8;
+                    pixels[offset + x * 4 + 2] = (r / distance_sum * 255.0) as u8;
+                }
+                pixels[offset + x * 4 + 3] = 0xff;
+            }
+        }
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_org_telegram_messenger_Utilities_needInvert<'local>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    bitmap: JObject<'local>,
+) -> jint {
+    if bitmap.is_null() {
+        return 0;
+    }
+    let raw_env = env.get_raw();
+    let raw_bmp = bitmap.as_raw();
+    let mut info = AndroidBitmapInfo::default();
+    if AndroidBitmap_getInfo(raw_env, raw_bmp, &mut info) != ANDROID_BITMAP_RESULT_SUCCESS {
+        return 0;
+    }
+    if info.width == 0
+        || info.height == 0
+        || info.stride == 0
+        || info.stride != info.width * 4
+        || info.width * info.height > 150 * 150
+    {
+        return 0;
+    }
+
+    let mut pixels_ptr: *mut c_void = std::ptr::null_mut();
+    if AndroidBitmap_lockPixels(raw_env, raw_bmp, &mut pixels_ptr) < 0 || pixels_ptr.is_null() {
+        return 0;
+    }
+    let slice = std::slice::from_raw_parts(
+        pixels_ptr as *const u8,
+        (info.height * info.stride) as usize,
+    );
+    let res = need_invert_rgba(info.width, info.height, info.stride, slice);
+    AndroidBitmap_unlockPixels(raw_env, raw_bmp);
+    res
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_org_telegram_messenger_Utilities_blurBitmap<'local>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    bitmap: JObject<'local>,
+    radius: jint,
+) {
+    if bitmap.is_null() {
+        return;
+    }
+    let raw_env = env.get_raw();
+    let raw_bmp = bitmap.as_raw();
+    let mut info = AndroidBitmapInfo::default();
+    if AndroidBitmap_getInfo(raw_env, raw_bmp, &mut info) != ANDROID_BITMAP_RESULT_SUCCESS {
+        return;
+    }
+    if info.width == 0 || info.height == 0 || info.stride == 0 {
+        return;
+    }
+
+    let mut pixels_ptr: *mut c_void = std::ptr::null_mut();
+    if AndroidBitmap_lockPixels(raw_env, raw_bmp, &mut pixels_ptr) < 0 || pixels_ptr.is_null() {
+        return;
+    }
+    let slice = std::slice::from_raw_parts_mut(
+        pixels_ptr as *mut u8,
+        (info.height * info.stride) as usize,
+    );
+    let is_565 = info.stride == info.width * 2;
+    let is_more = radius > 3;
+    fast_blur_impl(
+        info.width as i32,
+        info.height as i32,
+        info.stride as i32,
+        slice,
+        radius,
+        is_more,
+        is_565,
+    );
+    AndroidBitmap_unlockPixels(raw_env, raw_bmp);
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_org_telegram_messenger_Utilities_calcCDT<'local>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    hsv_buffer: JObject<'local>,
+    width: jint,
+    height: jint,
+    buffer: JObject<'local>,
+    calc_buffer: JObject<'local>,
+) {
+    if hsv_buffer.is_null() || buffer.is_null() || calc_buffer.is_null() || width <= 0 || height <= 0
+    {
+        return;
+    }
+    let Ok(bytes_ptr) = env.get_direct_buffer_address(&hsv_buffer.into()) else {
+        return;
+    };
+    let Ok(calc_ptr) = env.get_direct_buffer_address(&calc_buffer.into()) else {
+        return;
+    };
+    let Ok(result_ptr) = env.get_direct_buffer_address(&buffer.into()) else {
+        return;
+    };
+    if bytes_ptr.is_null() || calc_ptr.is_null() || result_ptr.is_null() {
+        return;
+    }
+
+    let bytes = std::slice::from_raw_parts(bytes_ptr, (width * height * 4) as usize);
+    let result = std::slice::from_raw_parts_mut(result_ptr, 16 * 256 * 4);
+    let calc_bytes =
+        std::slice::from_raw_parts_mut(calc_ptr as *mut u32, 16 + 16 + 16 * 256 + 16 * 256);
+    calc_cdt_slices(bytes, width, height, result, calc_bytes);
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_org_telegram_messenger_Utilities_stackBlurBitmap<'local>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    bitmap: JObject<'local>,
+    radius: jint,
+) {
+    if radius < 1 || bitmap.is_null() {
+        return;
+    }
+    let raw_env = env.get_raw();
+    let raw_bmp = bitmap.as_raw();
+    let mut info = AndroidBitmapInfo::default();
+    if AndroidBitmap_getInfo(raw_env, raw_bmp, &mut info) != ANDROID_BITMAP_RESULT_SUCCESS {
+        return;
+    }
+    if info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || info.width == 0 || info.height == 0 {
+        return;
+    }
+
+    let mut pixels_ptr: *mut c_void = std::ptr::null_mut();
+    if AndroidBitmap_lockPixels(raw_env, raw_bmp, &mut pixels_ptr) < 0 || pixels_ptr.is_null() {
+        return;
+    }
+    let slice = std::slice::from_raw_parts_mut(
+        pixels_ptr as *mut u8,
+        (info.height * info.stride) as usize,
+    );
+    stack_blur_rgba(
+        info.width as i32,
+        info.height as i32,
+        info.stride as i32,
+        slice,
+        radius,
+    );
+    AndroidBitmap_unlockPixels(raw_env, raw_bmp);
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_org_telegram_messenger_Utilities_drawDitheredGradient<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    bitmap: JObject<'local>,
+    colors: JIntArray<'local>,
+    start_x: jint,
+    start_y: jint,
+    end_x: jint,
+    end_y: jint,
+) -> jboolean {
+    if bitmap.is_null() || colors.is_null() {
+        return JNI_FALSE;
+    }
+    let raw_env = env.get_raw();
+    let raw_bmp = bitmap.as_raw();
+    let mut info = AndroidBitmapInfo::default();
+    if AndroidBitmap_getInfo(raw_env, raw_bmp, &mut info) != ANDROID_BITMAP_RESULT_SUCCESS {
+        return JNI_FALSE;
+    }
+    if info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 {
+        return JNI_FALSE;
+    }
+
+    let mut pixels_ptr: *mut c_void = std::ptr::null_mut();
+    if AndroidBitmap_lockPixels(raw_env, raw_bmp, &mut pixels_ptr) != ANDROID_BITMAP_RESULT_SUCCESS
+        || pixels_ptr.is_null()
+    {
+        return JNI_FALSE;
+    }
+
+    let Ok(colors_elems) = env.get_array_elements(&colors, jni::objects::ReleaseMode::NoCopyBack)
+    else {
+        AndroidBitmap_unlockPixels(raw_env, raw_bmp);
+        return JNI_FALSE;
+    };
+    let colors_bytes = std::slice::from_raw_parts(
+        colors_elems.as_ptr() as *const u8,
+        colors_elems.len() * 4,
+    );
+    let pixels = std::slice::from_raw_parts_mut(
+        pixels_ptr as *mut u8,
+        (info.height * info.stride) as usize,
+    );
+    draw_dithered_gradient_rgba(
+        info.width as i32,
+        info.height as i32,
+        info.stride as i32,
+        pixels,
+        colors_bytes,
+        start_x,
+        start_y,
+        end_x,
+        end_y,
+    );
+    drop(colors_elems);
+    AndroidBitmap_unlockPixels(raw_env, raw_bmp);
+    JNI_TRUE
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_org_telegram_messenger_Utilities_generateGradient<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    bitmap: JObject<'local>,
+    phase: jint,
+    progress: jfloat,
+    colors: JIntArray<'local>,
+) {
+    if bitmap.is_null() || colors.is_null() {
+        return;
+    }
+    let raw_env = env.get_raw();
+    let raw_bmp = bitmap.as_raw();
+    let mut info = AndroidBitmapInfo::default();
+    if AndroidBitmap_getInfo(raw_env, raw_bmp, &mut info) != ANDROID_BITMAP_RESULT_SUCCESS {
+        return;
+    }
+    if info.width == 0 || info.height == 0 {
+        return;
+    }
+
+    let mut pixels_ptr: *mut c_void = std::ptr::null_mut();
+    if AndroidBitmap_lockPixels(raw_env, raw_bmp, &mut pixels_ptr) < 0 || pixels_ptr.is_null() {
+        return;
+    }
+
+    let Ok(colors_elems) = env.get_array_elements(&colors, jni::objects::ReleaseMode::NoCopyBack)
+    else {
+        AndroidBitmap_unlockPixels(raw_env, raw_bmp);
+        return;
+    };
+    let colors_bytes = std::slice::from_raw_parts(
+        colors_elems.as_ptr() as *const u8,
+        colors_elems.len() * 4,
+    );
+    let pixels = std::slice::from_raw_parts_mut(
+        pixels_ptr as *mut u8,
+        (info.height * info.stride) as usize,
+    );
+    generate_gradient_rgba(
+        info.width,
+        info.height,
+        info.stride,
+        pixels,
+        phase,
+        progress,
+        colors_bytes,
+    );
+    drop(colors_elems);
+    AndroidBitmap_unlockPixels(raw_env, raw_bmp);
+}

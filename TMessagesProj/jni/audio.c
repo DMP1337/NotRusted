@@ -536,26 +536,6 @@ JNIEXPORT void Java_org_telegram_messenger_MediaController_stopRecord(JNIEnv *en
     cleanupRecorder();
 }
 
-JNIEXPORT jint Java_org_telegram_messenger_MediaController_isOpusFile(JNIEnv *env, jclass class, jstring path) {
-    const char *pathStr = (*env)->GetStringUTFChars(env, path, 0);
-    
-    int32_t result = 0;
-    
-    int32_t error = OPUS_OK;
-    OggOpusFile *file = op_test_file(pathStr, &error);
-    if (file != NULL) {
-        error = op_test_open(file);
-        op_free(file);
-        result = error == OPUS_OK;
-    }
-    
-    if (pathStr != 0) {
-        (*env)->ReleaseStringUTFChars(env, path, pathStr);
-    }
-    
-    return result;
-}
-
 static inline void set_bits(uint8_t *bytes, int32_t bitOffset, int32_t value) {
     bytes += bitOffset / 8;
     bitOffset %= 8;
@@ -563,75 +543,6 @@ static inline void set_bits(uint8_t *bytes, int32_t bitOffset, int32_t value) {
     uint16_t bits = (uint16_t) (value << bitOffset);
     bytes[0] |= (uint8_t) bits;
     bytes[1] |= (uint8_t) (bits >> 8);
-}
-
-JNIEXPORT jbyteArray Java_org_telegram_messenger_MediaController_getWaveform2(JNIEnv *env, jclass class, jshortArray array, jint length) {
-
-    jshort *sampleBuffer = (*env)->GetShortArrayElements(env, array, 0);
-    if (sampleBuffer == NULL) {
-        return NULL;
-    }
-
-    const int32_t resultSamples = 100;
-    uint16_t *samples = calloc(resultSamples, sizeof(uint16_t));
-    if (samples == NULL) {
-        (*env)->ReleaseShortArrayElements(env, array, sampleBuffer, JNI_ABORT);
-        return NULL;
-    }
-    uint64_t sampleIndex = 0;
-    uint16_t peakSample = 0;
-    int32_t sampleRate = (int32_t) MAX(1, length / resultSamples);
-    int32_t index = 0;
-
-    for (int32_t i = 0; i < length; i++) {
-        uint16_t sample = (uint16_t) abs(sampleBuffer[i]);
-        if (sample > peakSample) {
-            peakSample = sample;
-        }
-        if (sampleIndex++ % sampleRate == 0) {
-            if (index < resultSamples) {
-                samples[index++] = peakSample;
-            }
-            peakSample = 0;
-        }
-    }
-
-    int64_t sumSamples = 0;
-    for (int32_t i = 0; i < resultSamples; i++) {
-        sumSamples += samples[i];
-    }
-    uint16_t peak = (uint16_t) (sumSamples * 1.8f / resultSamples);
-    if (peak < 2500) {
-        peak = 2500;
-    }
-
-    for (int32_t i = 0; i < resultSamples; i++) {
-        uint16_t sample = (uint16_t) ((int64_t) samples[i]);
-        if (sample > peak) {
-            samples[i] = peak;
-        }
-    }
-
-    (*env)->ReleaseShortArrayElements(env, array, sampleBuffer, JNI_ABORT);
-
-    uint32_t bitstreamLength = resultSamples * 5 / 8 + 1;
-    jbyteArray result = (*env)->NewByteArray(env, bitstreamLength);
-    if (result) {
-        uint8_t *bytes = calloc(bitstreamLength + 4, 1);
-        if (bytes != NULL) {
-            for (int32_t i = 0; i < resultSamples; i++) {
-                int32_t value = MIN(31, abs((int32_t) samples[i]) * 31 / peak);
-                set_bits(bytes, i * 5, value & 31);
-            }
-            (*env)->SetByteArrayRegion(env, result, 0, bitstreamLength, (jbyte *) bytes);
-            free(bytes);
-        } else {
-            result = NULL;
-        }
-    }
-    free(samples);
-    
-    return result;
 }
 
 int16_t *sampleBuffer = NULL;
@@ -1129,77 +1040,6 @@ JNIEXPORT jboolean Java_org_telegram_messenger_MediaController_joinOpusFiles(JNI
 }
 
 #include <stdint.h>
-
-typedef struct {
-    DenoiseState *state;
-    float *input;
-    float *output;
-    int frame_size;
-} AudioNoiseSuppressorContext;
-
-static void destroyAudioNoiseSuppressorContext(AudioNoiseSuppressorContext *context) {
-    if (!context) {
-        return;
-    }
-    if (context->state) {
-        rnnoise_destroy(context->state);
-    }
-    free(context->input);
-    free(context->output);
-    free(context);
-}
-
-static AudioNoiseSuppressorContext *createAudioNoiseSuppressorContext() {
-    AudioNoiseSuppressorContext *context = calloc(1, sizeof(AudioNoiseSuppressorContext));
-    if (!context) {
-        return NULL;
-    }
-    context->frame_size = rnnoise_get_frame_size();
-    if (context->frame_size <= 0) {
-        destroyAudioNoiseSuppressorContext(context);
-        return NULL;
-    }
-    context->input = malloc(sizeof(float) * context->frame_size);
-    context->output = malloc(sizeof(float) * context->frame_size);
-    context->state = rnnoise_create(NULL);
-    if (!context->input || !context->output || !context->state) {
-        destroyAudioNoiseSuppressorContext(context);
-        return NULL;
-    }
-    return context;
-}
-
-static int processAudioNoiseSuppressor(
-        AudioNoiseSuppressorContext *context,
-        int16_t *samples,
-        int sampleCount
-) {
-    if (!context || !samples || sampleCount < 0) {
-        return 0;
-    }
-    int sampleOffset = 0;
-    while (sampleOffset < sampleCount) {
-        int blockSamples = MIN(context->frame_size, sampleCount - sampleOffset);
-        for (int index = 0; index < blockSamples; index++) {
-            context->input[index] = samples[sampleOffset + index];
-        }
-        for (int index = blockSamples; index < context->frame_size; index++) {
-            context->input[index] = 0.0f;
-        }
-        rnnoise_process_frame(context->state, context->output, context->input);
-        for (int index = 0; index < blockSamples; index++) {
-            if (!isfinite(context->output[index])) {
-                return 0;
-            }
-        }
-        for (int index = 0; index < blockSamples; index++) {
-            float sample = fmaxf(-32768.0f, fminf(32767.0f, context->output[index]));
-            samples[sampleOffset + index] = (int16_t) lrintf(sample);
-        }
-        sampleOffset += blockSamples;
-    }
-    return 1;
-}
 
 typedef struct {
     opus_int32 rate;
@@ -1984,41 +1824,4 @@ JNIEXPORT jbyteArray Java_org_telegram_utils_recorder_audio_AudioRecorderNative_
         jstring path
 ) {
     return Java_org_telegram_messenger_MediaController_getWaveform(env, clazz, path);
-}
-
-JNIEXPORT jlong Java_org_telegram_utils_recorder_audio_AudioNoiseSuppressor_nCreate(
-        JNIEnv *env,
-        jclass clazz
-) {
-    return (jlong) (intptr_t) createAudioNoiseSuppressorContext();
-}
-
-JNIEXPORT jboolean Java_org_telegram_utils_recorder_audio_AudioNoiseSuppressor_nProcess(
-        JNIEnv *env,
-        jclass clazz,
-        jlong handle,
-        jobject pcm,
-        jint sampleCount
-) {
-    AudioNoiseSuppressorContext *context =
-            (AudioNoiseSuppressorContext *) (intptr_t) handle;
-    int16_t *samples = (*env)->GetDirectBufferAddress(env, pcm);
-    jlong capacity = (*env)->GetDirectBufferCapacity(env, pcm);
-    if (!context || !samples || sampleCount < 0
-            || capacity < (jlong) sampleCount * sizeof(int16_t)) {
-        return JNI_FALSE;
-    }
-    return processAudioNoiseSuppressor(context, samples, sampleCount)
-            ? JNI_TRUE
-            : JNI_FALSE;
-}
-
-JNIEXPORT void Java_org_telegram_utils_recorder_audio_AudioNoiseSuppressor_nDestroy(
-        JNIEnv *env,
-        jclass clazz,
-        jlong handle
-) {
-    destroyAudioNoiseSuppressorContext(
-            (AudioNoiseSuppressorContext *) (intptr_t) handle
-    );
 }

@@ -247,7 +247,6 @@ add_library(${NATIVE_LIB} SHARED
         ffmpeg_jni.cc
         vpx_mem_wrapper.c
         tde2e/bridge.cpp
-        native_crash_handler.cpp
         tests.cpp
 )
 
@@ -360,7 +359,19 @@ target_link_options(${NATIVE_LIB} PRIVATE
         "-Wl,-u,Java_org_telegram_messenger_MrzRecognizer_findCornerPoints"
         "-Wl,-u,Java_org_telegram_messenger_MrzRecognizer_binarizeAndFindCharacters"
         "-Wl,-u,Java_org_telegram_messenger_MrzRecognizer_performRecognition"
-        "-Wl,-u,Java_org_telegram_messenger_MrzRecognizer_setYuvBitmapPixels")
+        "-Wl,-u,Java_org_telegram_messenger_MrzRecognizer_setYuvBitmapPixels"
+    "-Wl,-u,Java_com_exteragram_messenger_plugins_utils_NativeCrashHandler_init"
+    "-Wl,-u,Java_org_telegram_messenger_Utilities_needInvert"
+    "-Wl,-u,Java_org_telegram_messenger_Utilities_blurBitmap"
+    "-Wl,-u,Java_org_telegram_messenger_Utilities_calcCDT"
+    "-Wl,-u,Java_org_telegram_messenger_Utilities_stackBlurBitmap"
+    "-Wl,-u,Java_org_telegram_messenger_Utilities_drawDitheredGradient"
+    "-Wl,-u,Java_org_telegram_messenger_Utilities_generateGradient"
+    "-Wl,-u,Java_org_telegram_messenger_MediaController_getWaveform2"
+    "-Wl,-u,Java_org_telegram_messenger_MediaController_isOpusFile"
+    "-Wl,-u,Java_org_telegram_utils_recorder_audio_AudioNoiseSuppressor_nCreate"
+    "-Wl,-u,Java_org_telegram_utils_recorder_audio_AudioNoiseSuppressor_nProcess"
+    "-Wl,-u,Java_org_telegram_utils_recorder_audio_AudioNoiseSuppressor_nDestroy")
 target_link_libraries(${NATIVE_LIB}
         -Wl,--whole-archive rnnoise openh264 voipandroid -Wl,--no-whole-archive
         webrtc_absl
