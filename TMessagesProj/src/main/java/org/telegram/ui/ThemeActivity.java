@@ -218,6 +218,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
     private int themeListRow;
     private int themeListRow2;
     private int browseThemesRow;
+    private int monetStyleRow;
     private int themeAccentListRow;
     private int themeInfoRow;
     private int chatBlurRow;
@@ -679,6 +680,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         themeListRow = -1;
         themeListRow2 = -1;
         browseThemesRow = -1;
+        monetStyleRow = -1;
         themeAccentListRow = -1;
         themeInfoRow = -1;
         preferedHeaderRow = -1;
@@ -777,6 +779,9 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
             if (themeInfo.themeAccents != null && !themeInfo.themeAccents.isEmpty() && MonetAccentHelper.canEditAccent(accent)) {
                 editThemeRow = rowCount++;
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                monetStyleRow = rowCount++;
+            }
             createNewThemeRow = rowCount++;
             lastShadowRow = rowCount++;
         } else if (currentType == THEME_TYPE_BASIC) {
@@ -789,6 +794,9 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
 
             themeListRow2 = rowCount++;
             browseThemesRow = rowCount++;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                monetStyleRow = rowCount++;
+            }
             themeInfoRow = rowCount++;
 
             bubbleRadiusHeaderRow = rowCount++;
@@ -1248,6 +1256,8 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                 presentFragment(new AppIconsActivity());
             } else if (position == backgroundRow) {
                 presentFragment(new WallpapersListActivity(WallpapersListActivity.TYPE_ALL));
+            } else if (position == monetStyleRow) {
+                showMonetStyleDialog();
             } else if (position == browseThemesRow) {
                 presentFragment(new ThemeActivity(THEME_TYPE_THEMES_BROWSER));
             } else if (position == changeUserColor) {
@@ -1654,6 +1664,23 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
     @Override
     public boolean isSupportEdgeToEdge() {
         return true;
+    }
+
+    private void showMonetStyleDialog() {
+        if (getParentActivity() == null) {
+            return;
+        }
+        CharSequence[] items = new CharSequence[]{getString(R.string.MonetStyleTelemone), getString(R.string.MonetStyleClassic)};
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+        builder.setTitle(getString(R.string.MonetStyle));
+        builder.setItems(items, (d, which) -> {
+            com.exteragram.messenger.ExteraConfig.setMonetStyle(which);
+            Theme.reloadMonetThemes();
+            if (listAdapter != null) {
+                listAdapter.notifyDataSetChanged();
+            }
+        });
+        showDialog(builder.create());
     }
 
     private void editTheme() {
@@ -2894,6 +2921,10 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                         cell.setSubtitle(null);
                         cell.setColors(Theme.key_windowBackgroundWhiteBlueText4, Theme.key_windowBackgroundWhiteBlueText4);
                         cell.setTextAndIcon(getString(R.string.SettingsBrowseThemes), R.drawable.msg_colors, false);
+                    } else if (position == monetStyleRow) {
+                        cell.setColors(Theme.key_dialogIcon, Theme.key_windowBackgroundWhiteBlackText);
+                        cell.setTextAndIcon(getString(R.string.MonetStyle), R.drawable.msg_colors, false);
+                        cell.setSubtitle(getString(com.exteragram.messenger.ExteraConfig.getMonetStyle() == com.exteragram.messenger.ExteraConfig.MONET_STYLE_CLASSIC ? R.string.MonetStyleClassic : R.string.MonetStyleTelemone));
                     } else if (position == stickersRow) {
                         cell.setColors(Theme.key_dialogIcon, Theme.key_windowBackgroundWhiteBlackText);
                         cell.setTextAndIcon(getString(R.string.StickersName), R.drawable.msg2_sticker, false);
@@ -2975,7 +3006,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
             } else if (position == bubbleRadiusRow) {
                 return TYPE_BUBBLE_RADIUS;
             } else if (position == backgroundRow || position == editThemeRow || position == createNewThemeRow ||
-                        position == liteModeRow || position == stickersRow || position == browseThemesRow) {
+                        position == liteModeRow || position == stickersRow || position == browseThemesRow || position == monetStyleRow) {
                 return TYPE_TEXT_PREFERENCE;
             } else if (position == swipeGestureRow) {
                 return TYPE_SWIPE_GESTURE;

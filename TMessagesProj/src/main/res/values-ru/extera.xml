@@ -1771,4 +1771,15 @@
     <string name="AyuShadowBanAdded">Добавлено в теневой бан</string>
     <string name="AyuAttachMedia">Медиа-вложение</string>
     <string name="AyuEmptyMessage">Пустое сообщение</string>
+    <string name="AiPickModel">Выбрать модель</string>
+    <string name="AiModelSearchOrEnter">Поиск или ввод модели</string>
+    <string name="AiModelsEmpty">Модели не найдены</string>
+    <string name="AiModelUseCustom">Использовать свою модель</string>
+    <string name="AiReasoningOff">Выкл.</string>
+    <string name="AiReasoningLow">Низкие</string>
+    <string name="AiReasoningMedium">Средние</string>
+    <string name="AiReasoningHigh">Высокие</string>
+    <string name="MonetStyle">Стиль Monet</string>
+    <string name="MonetStyleTelemone">Telemone (Material 3)</string>
+    <string name="MonetStyleClassic">Классический (Inugram)</string>
 </resources>

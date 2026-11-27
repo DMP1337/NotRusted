@@ -1825,4 +1825,15 @@
     <string name="AyuShadowBanAdded">Added to shadow ban</string>
     <string name="AyuAttachMedia">Media attachment</string>
     <string name="AyuEmptyMessage">Empty message</string>
+    <string name="AiPickModel">Choose model</string>
+    <string name="AiModelSearchOrEnter">Search or enter a model</string>
+    <string name="AiModelsEmpty">No models found</string>
+    <string name="AiModelUseCustom">Use custom model</string>
+    <string name="AiReasoningOff">Off</string>
+    <string name="AiReasoningLow">Low</string>
+    <string name="AiReasoningMedium">Medium</string>
+    <string name="AiReasoningHigh">High</string>
+    <string name="MonetStyle">Monet style</string>
+    <string name="MonetStyleTelemone">Telemone (Material 3)</string>
+    <string name="MonetStyleClassic">Classic (Inugram)</string>
 </resources>

@@ -7491,6 +7491,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         WidgetMedia.onAppPaused(false);
         isResumed = true;
         PipCoordinator.getInstance().onActivityResume(this);
+        if (MonetUtils.isSupported()) {
+            MonetUtils.refreshMonetThemeIfChanged();
+        }
         if (onResumeStaticCallback != null) {
             onResumeStaticCallback.run();
             onResumeStaticCallback = null;

@@ -75,6 +75,17 @@ internal fun loadMainMenuLayout() {
         saveMainMenuLayout()
     }
 
+    if (!preferences.getBoolean("mainMenuQrMigrated", false)) {
+        editor.putBoolean("mainMenuQrMigrated", true).apply()
+        val qrId = MainMenuItem.QR.id
+        if (!mainMenuLayout.contains(qrId) && mainMenuHiddenItems.contains(qrId)) {
+            mainMenuHiddenItems.remove(Integer.valueOf(qrId))
+            val settingsIndex = mainMenuLayout.indexOf(MainMenuItem.SETTINGS.id)
+            mainMenuLayout.add(if (settingsIndex >= 0) settingsIndex else mainMenuLayout.size, qrId)
+            saveMainMenuLayout()
+        }
+    }
+
     val pluginsId = MainMenuItem.PLUGINS.id
     if (!PluginsController.isPluginEngineSupported()) {
         mainMenuLayout.remove(pluginsId)
@@ -123,6 +134,7 @@ fun getDefaultMainMenuLayout(): ArrayList<Int> = ArrayList<Int>().apply {
     add(MainMenuItem.FEED.id)
     add(MainMenuItem.WALLET.id)
     add(MainMenuItem.BOTS.id)
+    add(MainMenuItem.QR.id)
     addIf(hidden(), MainMenuItem.SETTINGS.id)
 }
 

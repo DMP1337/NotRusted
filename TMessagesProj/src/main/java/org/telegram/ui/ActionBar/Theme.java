@@ -4114,7 +4114,7 @@ public class Theme {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             themeInfo = new ThemeInfo();
             themeInfo.name = "Monet Light";
-            themeInfo.assetName = "monet_light.attheme";
+            themeInfo.assetName = monetAssetName("monet_light");
             themeInfo.previewBackgroundColor = MonetUtils.getColor("n1_10");
             themeInfo.previewInColor = MonetUtils.getColor("n1_50");
             themeInfo.previewOutColor = MonetUtils.getColor("a1_600");
@@ -4124,7 +4124,7 @@ public class Theme {
 
             themeInfo = new ThemeInfo();
             themeInfo.name = "Monet Dark";
-            themeInfo.assetName = "monet_dark.attheme";
+            themeInfo.assetName = monetAssetName("monet_dark");
             themeInfo.previewBackgroundColor = MonetUtils.getColor("n1_900");
             themeInfo.previewInColor = MonetUtils.getColor("n1_800");
             themeInfo.previewOutColor = MonetUtils.getColor("a1_200");
@@ -4134,7 +4134,7 @@ public class Theme {
 
             themeInfo = new ThemeInfo();
             themeInfo.name = "Monet Black";
-            themeInfo.assetName = "monet_black.attheme";
+            themeInfo.assetName = monetAssetName("monet_amoled");
             themeInfo.previewBackgroundColor = MonetUtils.getColor("mBlack");
             themeInfo.previewInColor = MonetUtils.getColor("n1_800");
             themeInfo.previewOutColor = MonetUtils.getColor("a1_200");
@@ -6676,6 +6676,30 @@ public class Theme {
         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.themeListUpdated);
     }
 
+    public static String monetAssetName(String base) {
+        return base + com.exteragram.messenger.ExteraConfig.monetAssetSuffix() + ".attheme";
+    }
+
+    public static void reloadMonetThemes() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || themesDict == null) {
+            return;
+        }
+        MonetUtils.invalidateCache();
+        String[][] pairs = {{"Monet Light", "monet_light"}, {"Monet Dark", "monet_dark"}, {"Monet Black", "monet_amoled"}};
+        for (String[] pair : pairs) {
+            ThemeInfo info = themesDict.get(pair[0]);
+            if (info != null) {
+                info.assetName = monetAssetName(pair[1]);
+            }
+        }
+        refreshMonetColors();
+        if (currentTheme != null && currentTheme.isMonet()) {
+            boolean night = isCurrentThemeNight();
+            applyTheme(currentTheme, night);
+            NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.needSetDayNightTheme, currentTheme, night, null, -1);
+        }
+    }
+
     public static ThemeInfo getActiveTheme() {
         return currentTheme;
     }
@@ -7833,7 +7857,7 @@ public class Theme {
                                 String key = line.substring(0, idx);
                                 String param = line.substring(idx + 1);
                                 int value;
-                                boolean harmonize = param.trim().endsWith("h");
+                                boolean harmonize = param.trim().endsWith("h") && !(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !param.trim().startsWith("#") && MonetUtils.getColorOrNull(param.trim(), key) != null);
                                 if (harmonize) {
                                     param = param.substring(0, param.length() - 1);
                                 }
@@ -7843,8 +7867,8 @@ public class Theme {
                                     } catch (Exception ignore) {
                                         value = Utilities.parseInt(param);
                                     }
-                                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && (param.startsWith("a") || param.startsWith("n") || param.startsWith("m"))) {
-                                    value = MonetUtils.getColor(param.trim());
+                                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && MonetUtils.getColorOrNull(param.trim(), key) != null) {
+                                    value = MonetUtils.getColorOrNull(param.trim(), key);
                                 } else {
                                     value = Utilities.parseInt(param);
                                 }
