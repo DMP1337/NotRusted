@@ -409,7 +409,7 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
                 break;
             default:
                 if (progressiveMediaSourceFactory == null) {
-                    progressiveMediaSourceFactory = new ProgressiveMediaSource.Factory(mediaDataSourceFactory);
+                    progressiveMediaSourceFactory = new ProgressiveMediaSource.Factory(mediaDataSourceFactory, new com.exteragram.messenger.player.SeekableFragmentsExtractorsFactory());
                 }
                 mediaSource = progressiveMediaSourceFactory.createMediaSource(mediaItem);
                 break;

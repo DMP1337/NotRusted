@@ -649,7 +649,7 @@ public final class LyricsRepository {
     }
 
     static String get(HttpUrl url) throws Exception {
-        return get(url, 1);
+        return get(url, 2);
     }
 
     private static String get(HttpUrl url, int maxAttempts) throws Exception {
@@ -676,15 +676,39 @@ public final class LyricsRepository {
                     return null;
                 }
                 if (code >= 200 && code < 300) {
-                    return response.body().string();
+                    final String text = response.body().string();
+                    if (looksLikeErrorPage(text) && attempt < maxAttempts) {
+                        Thread.sleep(retryDelay(null, attempt));
+                        continue;
+                    }
+                    return text;
                 }
-                if ((code != 429 && code != 503) || attempt >= maxAttempts) {
+                if (!isRetryableStatus(code) || attempt >= maxAttempts) {
                     throw new HttpError(code);
                 }
                 delay = retryDelay(response.header("Retry-After"), attempt);
+            } catch (java.io.IOException e) {
+                if (attempt >= maxAttempts) {
+                    throw e;
+                }
+                Thread.sleep(retryDelay(null, attempt));
+                continue;
             }
             Thread.sleep(delay);
         }
+    }
+
+    static boolean isRetryableStatus(int code) {
+        return code == 408 || code == 425 || code == 429 || (code >= 500 && code < 600);
+    }
+
+    static boolean looksLikeErrorPage(String body) {
+        if (body == null) {
+            return false;
+        }
+        final String head = body.trim();
+        final String lower = head.length() > 16 ? head.substring(0, 16).toLowerCase(java.util.Locale.ROOT) : head.toLowerCase(java.util.Locale.ROOT);
+        return lower.startsWith("<!doctype html") || lower.startsWith("<html");
     }
 
     private static long retryDelay(String retryAfter, int attempt) {
