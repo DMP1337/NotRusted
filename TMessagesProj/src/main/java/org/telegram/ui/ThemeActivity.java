@@ -2920,10 +2920,13 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                     } else if (position == browseThemesRow) {
                         cell.setSubtitle(null);
                         cell.setColors(Theme.key_windowBackgroundWhiteBlueText4, Theme.key_windowBackgroundWhiteBlueText4);
-                        cell.setTextAndIcon(getString(R.string.SettingsBrowseThemes), R.drawable.msg_colors, false);
+                        cell.setTextAndIcon(getString(R.string.SettingsBrowseThemes), R.drawable.msg_colors, Build.VERSION.SDK_INT >= Build.VERSION_CODES.S);
                     } else if (position == monetStyleRow) {
                         cell.setColors(Theme.key_dialogIcon, Theme.key_windowBackgroundWhiteBlackText);
-                        cell.setTextAndIcon(getString(R.string.MonetStyle), R.drawable.msg_colors, false);
+                        cell.setTextAndIcon(getString(R.string.MonetStyle), R.drawable.msg_colors, currentType == THEME_TYPE_THEMES_BROWSER);
+                        cell.heightDp = 60;
+                        cell.offsetFromImage = 64;
+                        cell.imageLeft = 20;
                         cell.setSubtitle(getString(com.exteragram.messenger.ExteraConfig.getMonetStyle() == com.exteragram.messenger.ExteraConfig.MONET_STYLE_CLASSIC ? R.string.MonetStyleClassic : R.string.MonetStyleTelemone));
                     } else if (position == stickersRow) {
                         cell.setColors(Theme.key_dialogIcon, Theme.key_windowBackgroundWhiteBlackText);

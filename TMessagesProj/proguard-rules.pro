@@ -162,3 +162,22 @@
 -keep class com.exteragram.messenger.security.SensitiveRequestSwitch {
     private static native <methods>;
 }
+
+# Embedded Rust tg-ws-proxy JNI bridge
+-keep class com.exteragram.messenger.proxy.TgWsProxyBridge { *; }
+
+# AyuGram Room DB, DAOs, entities and Gson models
+-keep class com.radolyn.ayugram.database.AyuDatabase { *; }
+-keep class com.radolyn.ayugram.database.AyuDatabase_Impl { *; }
+-keep class com.radolyn.ayugram.database.dao.** { *; }
+-keep class com.radolyn.ayugram.database.entities.** { *; }
+-keep class com.radolyn.ayugram.filters.AyuFilter$FilterModel { *; }
+-keep class com.radolyn.ayugram.filters.AyuFilter$ChatFilterEntry { *; }
+-keep class com.radolyn.ayugram.filters.AyuFilter$CustomFilteredUser { *; }
+-keep class com.radolyn.ayugram.utils.LocalQuoteColorData { *; }
+-keep class com.radolyn.ayugram.utils.LocalEmojiStatusData { *; }
+
+# Unified settings reflective instantiation, AI Gson models
+-keep class com.exteragram.messenger.preferences.unified.** { <init>(); }
+-keep class com.exteragram.messenger.ai.data.** { *; }
+

@@ -18,3 +18,4 @@
 -dontwarn androidx.car.app.SurfaceContainer
 -dontwarn java.awt.Component
 -dontwarn javax.script.**
+-keep class com.chaquo.python.PyInvocationHandler { *; }
