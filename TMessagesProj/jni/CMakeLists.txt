@@ -105,9 +105,13 @@ add_subdirectory(
         ${CMAKE_CURRENT_BINARY_DIR}/prisma
         EXCLUDE_FROM_ALL)
 
+# NotRusted native Rust core (AES-IGE, crypto/FS JNI, SensitiveRequestSwitch)
+add_library(notrusted_jni STATIC IMPORTED)
+set_target_properties(notrusted_jni PROPERTIES
+        IMPORTED_LOCATION ${CMAKE_HOME_DIRECTORY}/prebuild/lib/${ANDROID_ABI}/libnotrusted_jni.a)
+
 #tgnet
 add_library(tgnet STATIC
-        openssl/aes_ige.c
         tgnet/ApiScheme.cpp
         tgnet/BuffersStorage.cpp
         tgnet/ByteArray.cpp
@@ -138,6 +142,7 @@ target_include_directories(tgnet PUBLIC
         third_party/boringssl/include
         openssl/include)
 target_link_libraries(tgnet
+        notrusted_jni
         crypto)
 
 # tlottie (prebuilt Rust static library)
@@ -242,7 +247,6 @@ add_library(${NATIVE_LIB} SHARED
         lottie.cpp
         TgNetWrapper.cpp
         SensitiveRequestPolicy.cpp
-        SensitiveRequestSwitch.cpp
         ffmpeg_jni.cc
         fast-edge.cpp
         genann.c
@@ -319,6 +323,19 @@ target_include_directories(${NATIVE_LIB} PUBLIC
 target_link_options(${NATIVE_LIB} PRIVATE "-Wl,-z,max-page-size=16384")
 target_link_options(${NATIVE_LIB} PRIVATE "-Wl,-z,common-page-size=16384")
 target_link_options(${NATIVE_LIB} PRIVATE "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports.map")
+target_link_options(${NATIVE_LIB} PRIVATE
+        "-Wl,-u,Java_org_telegram_messenger_Utilities_aesIgeEncryption"
+        "-Wl,-u,Java_org_telegram_messenger_Utilities_aesIgeEncryptionByteArray"
+        "-Wl,-u,Java_org_telegram_messenger_Utilities_pbkdf2"
+        "-Wl,-u,Java_org_telegram_messenger_Utilities_aesCtrDecryption"
+        "-Wl,-u,Java_org_telegram_messenger_Utilities_aesCtrDecryptionByteArray"
+        "-Wl,-u,Java_org_telegram_messenger_Utilities_aesCbcEncryptionByteArray"
+        "-Wl,-u,Java_org_telegram_messenger_Utilities_aesCbcEncryption"
+        "-Wl,-u,Java_org_telegram_messenger_Utilities_getDirSize"
+        "-Wl,-u,Java_org_telegram_messenger_Utilities_getLastUsageFileTime"
+        "-Wl,-u,Java_org_telegram_messenger_Utilities_clearDir"
+        "-Wl,-u,Java_org_telegram_messenger_Utilities_readlink"
+        "-Wl,-u,Java_org_telegram_messenger_Utilities_readlinkFd")
 target_link_libraries(${NATIVE_LIB}
         -Wl,--whole-archive rnnoise openh264 voipandroid -Wl,--no-whole-archive
         webrtc_absl
@@ -342,6 +359,7 @@ target_link_libraries(${NATIVE_LIB}
         tdutils
         yuv
         avutil
+        notrusted_jni
         ssl
         crypto
         jnigraphics
