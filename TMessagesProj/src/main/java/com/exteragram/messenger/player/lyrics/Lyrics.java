@@ -350,6 +350,25 @@ public final class Lyrics {
             return null;
         }
         final String normalized = text.replace("\r\n", "\n").replace('\r', '\n');
+        if (normalized.indexOf('[') >= 0 && !WORD_TIME.matcher(normalized).find() && com.exteragram.messenger.nativecore.NotRustedNative.getNativeLoaded()) {
+            final String nativeJson = com.exteragram.messenger.nativecore.NotRustedNative.parseLrcJson(normalized);
+            if (nativeJson != null && nativeJson.length() > 2) {
+                try {
+                    final JSONArray arr = new JSONArray(nativeJson);
+                    if (arr.length() > 0) {
+                        final ArrayList<Line> nativeTimed = new ArrayList<>(arr.length());
+                        for (int i = 0; i < arr.length(); i++) {
+                            final JSONObject obj = arr.getJSONObject(i);
+                            nativeTimed.add(new Line(obj.getLong("time_ms"), obj.optString("text", "")));
+                        }
+                        if (!nativeTimed.isEmpty()) {
+                            return fromTimedLines(nativeTimed, source, provider);
+                        }
+                    }
+                } catch (JSONException ignore) {
+                }
+            }
+        }
         final String[] raw = normalized.split("\n");
         long offset = 0;
         final ArrayList<Line> timed = new ArrayList<>();

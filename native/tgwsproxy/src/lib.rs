@@ -9,6 +9,7 @@ pub mod jni_bridge;
 pub mod lyrics_native;
 pub mod proxy;
 pub mod reasoning_native;
+pub mod search_index_native;
 pub mod ws;
 
 use config::*;
@@ -567,9 +568,10 @@ mod tests {
             reasoning_native::strip_reasoning("Hi <THINK>secret</think>Rust!"),
             "Hi Rust!"
         );
-        let lrc = "[offset:100]\n[00:01.00]<00:01.00>Hello <00:01.50>world";
+        let lrc = "[offset:100]\n[00:01.00]<00:01.00>Hello <00:01.50>world\n[00:05]Plain line";
         let json = lyrics_native::parse_lrc_to_json(lrc);
-        assert!(json.contains("\"time_ms\":1100"));
+        assert!(json.contains("\"time_ms\":900"));
+        assert!(json.contains("\"time_ms\":4900"));
         assert!(json.contains("Hello world"));
 
         let src = "import requests\nXposedBridge.hookAllMethods()\nexec(base64.b64decode('x'))";
@@ -577,5 +579,23 @@ mod tests {
         assert!(caps.contains_key("network"));
         assert!(caps.contains_key("hooks"));
         assert!(caps.contains_key("obfuscation"));
+    }
+
+    #[test]
+    fn test_search_index_native_translit_multitoken_and_dialog_scope() {
+        let tsv = "\
+100\t10\t1700000100\tКино Группа крови\n\
+100\t11\t1700000200\tЁлка Прованс\n\
+-200\t20\t1700000300\tDaft Punk Instant Crush\n";
+        assert_eq!(search_index_native::replace_index(0, 4, tsv), 3);
+
+        // Translit + ё->е + multi-token
+        assert_eq!(search_index_native::query_index(0, 4, 0, "kino krovi", 10), "100:10");
+        assert_eq!(search_index_native::query_index(0, 4, 0, "елка", 10), "100:11");
+        assert_eq!(search_index_native::query_index(0, 4, -200, "daft", 10), "-200:20");
+        assert_eq!(search_index_native::query_index(0, 4, 100, "daft", 10), "");
+
+        assert!(search_index_native::match_text("kino krovi", "Группа крови", "Кино", ""));
+        assert!(!search_index_native::match_text("metallica", "Группа крови", "Кино", ""));
     }
 }

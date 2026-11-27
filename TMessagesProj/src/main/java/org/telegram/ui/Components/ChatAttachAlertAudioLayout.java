@@ -106,6 +106,7 @@ public class ChatAttachAlertAudioLayout extends ChatAttachAlert.AttachAlertLayou
         NotificationCenter.getInstance(parentAlert.currentAccount).addWeakObserver(this, NotificationCenter.messagePlayingPlayStateChanged);
         NotificationCenter.getInstance(parentAlert.currentAccount).addWeakObserver(this, NotificationCenter.musicListLoaded);
         loadAudio();
+        com.exteragram.messenger.nativecore.LocalMediaIndex.ensureLoadedAsync(parentAlert.currentAccount, org.telegram.messenger.MediaDataController.MEDIA_MUSIC, null);
 
         fadeView = new ChatAttachAlert.SearchFadeView(context, Theme.key_windowBackgroundWhite, resourcesProvider);
         fadeView.setVisibility(INVISIBLE);
@@ -127,7 +128,24 @@ public class ChatAttachAlertAudioLayout extends ChatAttachAlert.AttachAlertLayou
                         searchChatsNextRate = 0;
                         searchChatsHasMore = false;
                     }
-                    AndroidUtilities.runOnUIThread(searchChatsRunnable, 1500);
+                    final String qSnapshot = query;
+                    com.exteragram.messenger.nativecore.LocalMediaIndex.searchAsync(
+                        parentAlert.currentAccount,
+                        org.telegram.messenger.MediaDataController.MEDIA_MUSIC,
+                        0,
+                        qSnapshot,
+                        15,
+                        null,
+                        localResults -> {
+                            if (!TextUtils.equals(query, qSnapshot)) return;
+                            appendChatAudioEntries(localResults);
+                            if (!localResults.isEmpty()) {
+                                loadingSearchChats = false;
+                            }
+                            updateWithSavingScroll();
+                        }
+                    );
+                    AndroidUtilities.runOnUIThread(searchChatsRunnable, 250);
                 }
 
                 AndroidUtilities.cancelRunOnUIThread(searchGlobalRunnable);
@@ -137,7 +155,7 @@ public class ChatAttachAlertAudioLayout extends ChatAttachAlert.AttachAlertLayou
                         foundGlobal.clear();
                         searchGlobalHasMore = false;
                     }
-                    AndroidUtilities.runOnUIThread(searchGlobalRunnable, 1500);
+                    AndroidUtilities.runOnUIThread(searchGlobalRunnable, 350);
                 }
 
                 updateWithSavingScroll();
@@ -342,24 +360,15 @@ public class ChatAttachAlertAudioLayout extends ChatAttachAlert.AttachAlertLayou
                 adapter.whiteSectionEnd();
             }
         } else {
-            final String q = query.toLowerCase();
-            final String tq = AndroidUtilities.translitSafe(q);
-
             boolean addedHeader = false;
             for (int i = 0; i < audioEntries.size(); ++i) {
                 final MediaController.AudioEntry audioEntry = audioEntries.get(i);
-
-                boolean matches = false;
-                if (audioEntry.author != null) {
-                    final String a = audioEntry.author.toLowerCase();
-                    final String ta = AndroidUtilities.translitSafe(a);
-                    matches = matches || a.startsWith(q) || a.contains(" " + q) || ta.startsWith(tq) || ta.contains(" " + tq);
-                }
-                if (audioEntry.title != null) {
-                    final String t =  audioEntry.title.toLowerCase();
-                    final String tt = AndroidUtilities.translitSafe(t);
-                    matches = matches || t.startsWith(q) || t.contains(" " + q) || tt.startsWith(tq) || tt.contains(" " + tq);
-                }
+                final boolean matches = com.exteragram.messenger.nativecore.NotRustedNative.searchMatchText(
+                    query,
+                    audioEntry.title,
+                    audioEntry.author,
+                    audioEntry.messageObject != null ? audioEntry.messageObject.getDocumentName() : null
+                );
 
                 if (matches) {
                     if (!addedHeader) {
@@ -773,18 +782,6 @@ public class ChatAttachAlertAudioLayout extends ChatAttachAlert.AttachAlertLayou
 
                     audioEntry.messageObject = new MessageObject(parentAlert.currentAccount, message, false, true);
 
-                    final AudioInfo info = AudioInfo.getAudioInfo(file);
-                    if (info != null && info.getCover() != null) {
-                        final int size = dp(44);
-                        final Bitmap bitmap = info.getCover();
-                        if (bitmap.getWidth() > size || bitmap.getHeight() > size) {
-                            final float scale = Math.min((float) size / bitmap.getWidth(), (float) size / bitmap.getHeight());
-                            audioEntry.messageObject.audioCover = Bitmap.createScaledBitmap(bitmap, (int) (bitmap.getWidth() * scale), (int) (bitmap.getHeight() * scale), true);
-                        } else {
-                            audioEntry.messageObject.audioCover = bitmap;
-                        }
-                    }
-
                     newAudioEntries.add(audioEntry);
                     id--;
                 }
@@ -797,6 +794,37 @@ public class ChatAttachAlertAudioLayout extends ChatAttachAlert.AttachAlertLayou
                 updateWithSavingScroll();
             });
         });
+    }
+
+    private void appendChatAudioEntries(ArrayList<MessageObject> list) {
+        if (list == null || list.isEmpty()) return;
+        final HashSet<String> seen = new HashSet<>();
+        for (MediaController.AudioEntry existing : foundInChats) {
+            if (existing.messageObject != null) {
+                seen.add(existing.messageObject.getDialogId() + ":" + existing.messageObject.getId());
+            }
+        }
+        for (MessageObject msg : list) {
+            if (msg == null) continue;
+            final String key = msg.getDialogId() + ":" + msg.getId();
+            if (!seen.add(key)) continue;
+            final TLRPC.Document document = msg.getDocument();
+            if (document == null) continue;
+            TLRPC.TL_documentAttributeAudio attr = null;
+            for (int i = 0; i < document.attributes.size(); ++i) {
+                if (document.attributes.get(i) instanceof TLRPC.TL_documentAttributeAudio) {
+                    attr = (TLRPC.TL_documentAttributeAudio) document.attributes.get(i);
+                    break;
+                }
+            }
+            if (attr == null) continue;
+            final MediaController.AudioEntry audioEntry = new MediaController.AudioEntry();
+            audioEntry.messageObject = msg;
+            audioEntry.author = attr.performer;
+            audioEntry.title = attr.title;
+            audioEntry.duration = (int) attr.duration;
+            foundInChats.add(audioEntry);
+        }
     }
 
     private int searchChatsRequestId = -1;
@@ -860,28 +888,12 @@ public class ChatAttachAlertAudioLayout extends ChatAttachAlert.AttachAlertLayou
                 messagesController.putUsers(res.users, false);
                 messagesController.putChats(res.chats, false);
 
+                final ArrayList<MessageObject> serverMsgs = new ArrayList<>();
                 for (TLRPC.Message message : res.messages) {
-                    final MediaController.AudioEntry audioEntry = new MediaController.AudioEntry();
-                    audioEntry.messageObject = new MessageObject(account, message, false, true);
-
-                    final TLRPC.Document document = audioEntry.messageObject.getDocument();
-                    if (document == null) continue;
-
-                    TLRPC.TL_documentAttributeAudio attr = null;
-                    for (int i = 0; i < document.attributes.size(); ++i) {
-                        if (document.attributes.get(i) instanceof TLRPC.TL_documentAttributeAudio) {
-                            attr = (TLRPC.TL_documentAttributeAudio) document.attributes.get(i);
-                            break;
-                        }
-                    }
-                    if (attr == null) continue;
-
-                    audioEntry.author = attr.performer;
-                    audioEntry.title = attr.title;
-                    audioEntry.duration = (int) attr.duration;
-
-                    foundInChats.add(audioEntry);
+                    serverMsgs.add(new MessageObject(account, message, false, true));
                 }
+                com.exteragram.messenger.nativecore.LocalMediaIndex.indexMessages(account, org.telegram.messenger.MediaDataController.MEDIA_MUSIC, serverMsgs);
+                appendChatAudioEntries(serverMsgs);
 
                 searchChatsNextRate = res.next_rate;
                 searchChatsHasMore = res.next_rate != 0 || (res.count > 0 && foundInChats.size() < res.count);

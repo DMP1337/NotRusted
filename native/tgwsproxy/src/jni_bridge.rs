@@ -243,3 +243,68 @@ pub extern "system" fn Java_com_exteragram_messenger_nativecore_NotRustedNative_
     let json = crate::lyrics_native::parse_lrc_to_json(&t);
     string_to_jstring(&mut env, &json)
 }
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_exteragram_messenger_nativecore_NotRustedNative_nativeSearchIndexReplace(
+    mut env: JNIEnv,
+    _class: JClass,
+    account: jint,
+    media_type: jint,
+    entries_tsv: JString,
+) -> jint {
+    let tsv = jstring_to_string(&mut env, entries_tsv);
+    crate::search_index_native::replace_index(account, media_type, &tsv)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_exteragram_messenger_nativecore_NotRustedNative_nativeSearchIndexUpsert(
+    mut env: JNIEnv,
+    _class: JClass,
+    account: jint,
+    media_type: jint,
+    entries_tsv: JString,
+) -> jint {
+    let tsv = jstring_to_string(&mut env, entries_tsv);
+    crate::search_index_native::upsert_index(account, media_type, &tsv)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_exteragram_messenger_nativecore_NotRustedNative_nativeSearchIndexQuery(
+    mut env: JNIEnv,
+    _class: JClass,
+    account: jint,
+    media_type: jint,
+    dialog_id: jni::sys::jlong,
+    query: JString,
+    limit: jint,
+) -> jstring {
+    let q = jstring_to_string(&mut env, query);
+    let res = crate::search_index_native::query_index(
+        account,
+        media_type,
+        dialog_id,
+        &q,
+        limit.max(1) as usize,
+    );
+    string_to_jstring(&mut env, &res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_exteragram_messenger_nativecore_NotRustedNative_nativeSearchMatchText(
+    mut env: JNIEnv,
+    _class: JClass,
+    query: JString,
+    title: JString,
+    author: JString,
+    filename: JString,
+) -> jni::sys::jboolean {
+    let q = jstring_to_string(&mut env, query);
+    let t = jstring_to_string(&mut env, title);
+    let a = jstring_to_string(&mut env, author);
+    let f = jstring_to_string(&mut env, filename);
+    if crate::search_index_native::match_text(&q, &t, &a, &f) {
+        1
+    } else {
+        0
+    }
+}

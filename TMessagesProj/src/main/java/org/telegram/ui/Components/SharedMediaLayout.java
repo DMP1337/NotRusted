@@ -9227,7 +9227,13 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
         private int reqId = 0;
         private int lastReqId;
         private int currentType;
-        private int searchesInProgress;
+        private boolean localSearchInProgress;
+        private boolean serverSearchInProgress;
+        private int localSearchToken;
+
+        private boolean isSearchingInProgress() {
+            return localSearchInProgress || serverSearchInProgress;
+        }
 
         public MediaSearchAdapter(Context context, int type) {
             mContext = context;
@@ -9241,7 +9247,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
             if (reqId != 0) {
                 profileActivity.getConnectionsManager().cancelRequest(reqId, true);
                 reqId = 0;
-                searchesInProgress--;
+                serverSearchInProgress = false;
             }
             if (query == null || query.length() == 0) {
                 globalSearch.clear();
@@ -9274,7 +9280,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                 return;
             }
             final int currentReqId = ++lastReqId;
-            searchesInProgress++;
+            serverSearchInProgress = true;
             reqId = profileActivity.getConnectionsManager().sendRequest(req, (response, error) -> {
                 final ArrayList<MessageObject> messageObjects = new ArrayList<>();
                 if (error == null) {
@@ -9289,21 +9295,35 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                         }
                         messageObjects.add(new MessageObject(profileActivity.getCurrentAccount(), message, false, true));
                     }
+                    if (!messageObjects.isEmpty() && (currentType == 1 || currentType == 3 || currentType == 4)) {
+                        com.exteragram.messenger.nativecore.LocalMediaIndex.indexMessages(profileActivity.getCurrentAccount(), currentType, messageObjects);
+                    }
                 }
                 AndroidUtilities.runOnUIThread(() -> {
                     if (reqId != 0) {
                         if (currentReqId == lastReqId) {
                             int oldItemCounts = getItemCount();
-                            globalSearch = messageObjects;
-                            searchesInProgress--;
+                            final java.util.HashSet<Integer> localIds = new java.util.HashSet<>();
+                            for (int a = 0; a < searchResult.size(); a++) {
+                                localIds.add(searchResult.get(a).getId());
+                            }
+                            final ArrayList<MessageObject> deduped = new ArrayList<>(messageObjects.size());
+                            for (int a = 0; a < messageObjects.size(); a++) {
+                                MessageObject mo = messageObjects.get(a);
+                                if (!localIds.contains(mo.getId())) {
+                                    deduped.add(mo);
+                                }
+                            }
+                            globalSearch = deduped;
+                            serverSearchInProgress = false;
                             int count = getItemCount();
-                            if (searchesInProgress == 0 || count != 0) {
+                            if (!isSearchingInProgress() || count != 0) {
                                 switchToCurrentSelectedMode(false);
                             }
 
                             for (int a = 0; a < mediaPages.length; a++) {
                                 if (mediaPages[a].selectedType == currentType) {
-                                    if (searchesInProgress == 0 && count == 0) {
+                                    if (!isSearchingInProgress() && count == 0) {
                                         mediaPages[a].emptyView.title.setText(LocaleController.formatString("NoResultFoundFor", R.string.NoResultFoundFor, query));
                                         mediaPages[a].emptyView.button.setVisibility(View.GONE);
                                         mediaPages[a].emptyView.showProgress(false, true);
@@ -9335,14 +9355,19 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
             }
 
             if (TextUtils.isEmpty(query)) {
-                if (!searchResult.isEmpty() || !globalSearch.isEmpty() || searchesInProgress != 0) {
+                localSearchToken++;
+                localSearchInProgress = false;
+                if (!searchResult.isEmpty() || !globalSearch.isEmpty() || isSearchingInProgress()) {
                     searchResult.clear();
                     globalSearch.clear();
                     if (reqId != 0) {
                         profileActivity.getConnectionsManager().cancelRequest(reqId, true);
                         reqId = 0;
-                        searchesInProgress--;
                     }
+                    serverSearchInProgress = false;
+                }
+                if (currentType == 1 || currentType == 3 || currentType == 4) {
+                    com.exteragram.messenger.nativecore.LocalMediaIndex.ensureLoadedAsync(profileActivity.getCurrentAccount(), currentType, null);
                 }
             } else {
                 for (int a = 0; a < mediaPages.length; a++) {
@@ -9351,6 +9376,26 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                     }
                 }
 
+                if (currentType == 1 || currentType == 3 || currentType == 4) {
+                    final int token = ++localSearchToken;
+                    localSearchInProgress = true;
+                    final ArrayList<MessageObject> ramSnapshot = new ArrayList<>(sharedMediaData[currentType].messages);
+                    com.exteragram.messenger.nativecore.LocalMediaIndex.searchAsync(
+                        profileActivity.getCurrentAccount(),
+                        currentType,
+                        dialog_id,
+                        query,
+                        100,
+                        ramSnapshot,
+                        results -> {
+                            if (!searching || token != localSearchToken) {
+                                return;
+                            }
+                            localSearchInProgress = false;
+                            updateSearchResults(results);
+                        }
+                    );
+                }
 
                 AndroidUtilities.runOnUIThread(searchRunnable = () -> {
                     if (!sharedMediaData[currentType].messages.isEmpty() && (currentType == 1 || currentType == 4)) {
@@ -9359,72 +9404,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                     } else if (currentType == 3) {
                         queryServerSearch(query, 0, dialog_id, topicId);
                     }
-                    if (currentType == 1 || currentType == 4) {
-                        final ArrayList<MessageObject> copy = new ArrayList<>(sharedMediaData[currentType].messages);
-                        searchesInProgress++;
-                        Utilities.searchQueue.postRunnable(() -> {
-                            String search1 = query.trim().toLowerCase();
-                            if (search1.length() == 0) {
-                                updateSearchResults(new ArrayList<>());
-                                return;
-                            }
-                            String search2 = LocaleController.getInstance().getTranslitString(search1);
-                            if (search1.equals(search2) || search2.length() == 0) {
-                                search2 = null;
-                            }
-                            String[] search = new String[1 + (search2 != null ? 1 : 0)];
-                            search[0] = search1;
-                            if (search2 != null) {
-                                search[1] = search2;
-                            }
-
-                            ArrayList<MessageObject> resultArray = new ArrayList<>();
-
-                            for (int a = 0; a < copy.size(); a++) {
-                                MessageObject messageObject = copy.get(a);
-                                for (int b = 0; b < search.length; b++) {
-                                    String q = search[b];
-                                    String name = messageObject.getDocumentName();
-                                    if (name == null || name.length() == 0) {
-                                        continue;
-                                    }
-                                    name = name.toLowerCase();
-                                    if (name.contains(q)) {
-                                        resultArray.add(messageObject);
-                                        break;
-                                    }
-                                    if (currentType == 4) {
-                                        TLRPC.Document document;
-                                        if (messageObject.type == MessageObject.TYPE_TEXT) {
-                                            document = MessageObject.getMedia(messageObject.messageOwner).webpage.document;
-                                        } else {
-                                            document = MessageObject.getMedia(messageObject.messageOwner).document;
-                                        }
-                                        boolean ok = false;
-                                        for (int c = 0; c < document.attributes.size(); c++) {
-                                            TLRPC.DocumentAttribute attribute = document.attributes.get(c);
-                                            if (attribute instanceof TLRPC.TL_documentAttributeAudio) {
-                                                if (attribute.performer != null) {
-                                                    ok = attribute.performer.toLowerCase().contains(q);
-                                                }
-                                                if (!ok && attribute.title != null) {
-                                                    ok = attribute.title.toLowerCase().contains(q);
-                                                }
-                                                break;
-                                            }
-                                        }
-                                        if (ok) {
-                                            resultArray.add(messageObject);
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
-
-                            updateSearchResults(resultArray);
-                        });
-                    }
-                }, 300);
+                }, 250);
             }
         }
 
@@ -9433,17 +9413,17 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                 if (!searching) {
                     return;
                 }
-                searchesInProgress--;
+                localSearchInProgress = false;
                 int oldItemCount = getItemCount();
                 searchResult = documents;
                 int count = getItemCount();
-                if (searchesInProgress == 0 || count != 0) {
+                if (!isSearchingInProgress() || count != 0) {
                     switchToCurrentSelectedMode(false);
                 }
 
                 for (int a = 0; a < mediaPages.length; a++) {
                     if (mediaPages[a].selectedType == currentType) {
-                        if (searchesInProgress == 0 && count == 0) {
+                        if (!isSearchingInProgress() && count == 0) {
                             mediaPages[a].emptyView.title.setText(getString("NoResult", R.string.NoResult));
                             mediaPages[a].emptyView.button.setVisibility(View.GONE);
                             mediaPages[a].emptyView.showProgress(false, true);

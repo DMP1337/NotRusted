@@ -136,6 +136,48 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
     private int requestIndex;
 
     private String currentDataQuery;
+    private MessageObject lastServerMessage;
+
+    private int getLocalMediaType(FiltersView.MediaFilterData filter) {
+        if (filter == null) {
+            return -1;
+        }
+        if (filter.filterType == FiltersView.FILTER_TYPE_MUSIC) {
+            return org.telegram.messenger.MediaDataController.MEDIA_MUSIC;
+        } else if (filter.filterType == FiltersView.FILTER_TYPE_FILES) {
+            return org.telegram.messenger.MediaDataController.MEDIA_FILE;
+        } else if (filter.filterType == FiltersView.FILTER_TYPE_LINKS) {
+            return org.telegram.messenger.MediaDataController.MEDIA_URL;
+        }
+        return -1;
+    }
+
+    private void applySearchAdapterForFilter(FiltersView.MediaFilterData filter) {
+        if (filter != null) {
+            switch (filter.filterType) {
+                case FiltersView.FILTER_TYPE_MEDIA:
+                    adapter = TextUtils.isEmpty(currentSearchString) ? sharedPhotoVideoAdapter : dialogsAdapter;
+                    break;
+                case FiltersView.FILTER_TYPE_FILES:
+                    adapter = sharedDocumentsAdapter;
+                    break;
+                case FiltersView.FILTER_TYPE_LINKS:
+                    adapter = sharedLinksAdapter;
+                    break;
+                case FiltersView.FILTER_TYPE_MUSIC:
+                    adapter = sharedAudioAdapter;
+                    break;
+                case FiltersView.FILTER_TYPE_VOICE:
+                    adapter = sharedVoiceAdapter;
+                    break;
+            }
+        } else {
+            adapter = dialogsAdapter;
+        }
+        if (recyclerListView.getAdapter() != adapter) {
+            recyclerListView.setAdapter(adapter);
+        }
+    }
 
     private static SpannableStringBuilder[] arrowSpan = new SpannableStringBuilder[3];
 
@@ -632,6 +674,52 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
         requestIndex++;
         final int requestId = requestIndex;
         int currentAccount = UserConfig.selectedAccount;
+        final int localMediaType = (communityId == 0 && minDate == 0 && maxDate == 0) ? getLocalMediaType(currentSearchFilter) : -1;
+        if (!filterAndQueryIsSame) {
+            lastServerMessage = null;
+        }
+        if (localMediaType != -1 && TextUtils.isEmpty(finalQuery)) {
+            com.exteragram.messenger.nativecore.LocalMediaIndex.ensureLoadedAsync(currentAccount, localMediaType, null);
+        }
+        if (localMediaType != -1 && !TextUtils.isEmpty(finalQuery) && !filterAndQueryIsSame) {
+            com.exteragram.messenger.nativecore.LocalMediaIndex.searchAsync(
+                currentAccount,
+                localMediaType,
+                dialogId,
+                finalQuery,
+                50,
+                null,
+                localResults -> {
+                    if (requestId != requestIndex || !isLoading || localResults.isEmpty()) {
+                        return;
+                    }
+                    messages.clear();
+                    messagesById.clear();
+                    sections.clear();
+                    sectionArrays.clear();
+                    currentDataQuery = finalQuery;
+                    for (int i = 0; i < localResults.size(); i++) {
+                        MessageObject m = localResults.get(i);
+                        m.setQuery(finalQuery);
+                        ArrayList<MessageObject> byDate = sectionArrays.get(m.monthKey);
+                        if (byDate == null) {
+                            byDate = new ArrayList<>();
+                            sectionArrays.put(m.monthKey, byDate);
+                            sections.add(m.monthKey);
+                        }
+                        byDate.add(m);
+                        messages.add(m);
+                        messagesById.put(m.getId(), m);
+                    }
+                    applySearchAdapterForFilter(currentSearchFilter);
+                    emptyView.showProgress(false);
+                    emptyView.setVisibility(View.GONE);
+                    if (adapter != null) {
+                        adapter.notifyDataSetChanged();
+                    }
+                }
+            );
+        }
 
         AndroidUtilities.runOnUIThread(searchRunnable = () -> {
             TLMethod<TLRPC.messages_Messages> request;
@@ -649,8 +737,8 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
                 if (maxDate > 0) {
                     req.max_date = (int) (maxDate / 1000);
                 }
-                if (filterAndQueryIsSame && finalQuery.equals(lastMessagesSearchString) && !messages.isEmpty()) {
-                    MessageObject lastMessage = messages.get(messages.size() - 1);
+                if (filterAndQueryIsSame && finalQuery.equals(lastMessagesSearchString) && (lastServerMessage != null || !messages.isEmpty())) {
+                    MessageObject lastMessage = lastServerMessage != null ? lastServerMessage : messages.get(messages.size() - 1);
                     req.offset_id = lastMessage.getId();
                 } else {
                     req.offset_id = 0;
@@ -675,8 +763,8 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
                 if (maxDate > 0) {
                     req.max_date = (int) (maxDate / 1000);
                 }
-                if (filterAndQueryIsSame && finalQuery.equals(lastMessagesSearchString) && !messages.isEmpty()) {
-                    MessageObject lastMessage = messages.get(messages.size() - 1);
+                if (filterAndQueryIsSame && finalQuery.equals(lastMessagesSearchString) && (lastServerMessage != null || !messages.isEmpty())) {
+                    MessageObject lastMessage = lastServerMessage != null ? lastServerMessage : messages.get(messages.size() - 1);
                     req.offset_id = lastMessage.getId();
                     req.offset_rate = nextSearchRate;
                     long id = MessageObject.getPeerId(lastMessage.messageOwner.peer_id);
@@ -729,6 +817,14 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
                     MessagesStorage.getInstance(currentAccount).putUsersAndChats(res.users, res.chats, true, true);
                     MessagesController.getInstance(currentAccount).putUsers(res.users, false);
                     MessagesController.getInstance(currentAccount).putChats(res.chats, false);
+                    if (localMediaType != -1 && !messageObjects.isEmpty()) {
+                        com.exteragram.messenger.nativecore.LocalMediaIndex.indexMessages(currentAccount, localMediaType, messageObjects);
+                    }
+                    if (!messageObjects.isEmpty()) {
+                        lastServerMessage = messageObjects.get(messageObjects.size() - 1);
+                    }
+                    ArrayList<MessageObject> previousLocal = (!filterAndQueryIsSame && localMediaType != -1 && !TextUtils.isEmpty(finalQuery) && !messages.isEmpty())
+                        ? new ArrayList<>(messages) : null;
                     if (!filterAndQueryIsSame) {
                         messages.clear();
                         messagesById.clear();
@@ -737,9 +833,17 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
                     }
                     totalCount = res.count;
                     currentDataQuery = finalQuery;
+                    HashSet<String> seenKeys = new HashSet<>();
+                    if (previousLocal != null) {
+                        for (int i = 0; i < messages.size(); i++) {
+                            MessageObject m = messages.get(i);
+                            seenKeys.add(m.getDialogId() + ":" + m.getId());
+                        }
+                    }
                     int n = messageObjects.size();
                     for (int i = 0; i < n; i++) {
                         MessageObject messageObject = messageObjects.get(i);
+                        seenKeys.add(messageObject.getDialogId() + ":" + messageObject.getId());
                         ArrayList<MessageObject> messageObjectsByDate = sectionArrays.get(messageObject.monthKey);
                         if (messageObjectsByDate == null) {
                             messageObjectsByDate = new ArrayList<>();
@@ -752,6 +856,22 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
 
                         if (PhotoViewer.getInstance().isVisible()) {
                             PhotoViewer.getInstance().addPhoto(messageObject, photoViewerClassGuid);
+                        }
+                    }
+                    if (previousLocal != null) {
+                        for (int i = 0; i < previousLocal.size(); i++) {
+                            MessageObject localMsg = previousLocal.get(i);
+                            if (seenKeys.add(localMsg.getDialogId() + ":" + localMsg.getId())) {
+                                ArrayList<MessageObject> messageObjectsByDate = sectionArrays.get(localMsg.monthKey);
+                                if (messageObjectsByDate == null) {
+                                    messageObjectsByDate = new ArrayList<>();
+                                    sectionArrays.put(localMsg.monthKey, messageObjectsByDate);
+                                    sections.add(localMsg.monthKey);
+                                }
+                                messageObjectsByDate.add(localMsg);
+                                messages.add(localMsg);
+                                messagesById.put(localMsg.getId(), localMsg);
+                            }
                         }
                     }
                     if (messages.size() > totalCount) {

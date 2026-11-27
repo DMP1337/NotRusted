@@ -2621,7 +2621,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
                 Utilities.searchQueue.postRunnable(searchRunnable = () -> {
                     searchRunnable = null;
                     processSearch(query);
-                }, 300);
+                }, 50);
             }
         }
 
@@ -2648,39 +2648,11 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
 
                     for (int a = 0; a < copy.size(); a++) {
                         MessageObject messageObject = copy.get(a);
-                        for (String q : search) {
-                            String name = messageObject.getDocumentName();
-                            if (name == null || name.length() == 0) {
-                                continue;
-                            }
-                            name = name.toLowerCase();
-                            if (name.contains(q)) {
-                                resultArray.add(messageObject);
-                                break;
-                            }
-                            TLRPC.Document document;
-                            if (messageObject.type == MessageObject.TYPE_TEXT) {
-                                document = messageObject.messageOwner.media.webpage.document;
-                            } else {
-                                document = messageObject.messageOwner.media.document;
-                            }
-                            boolean ok = false;
-                            for (int c = 0; c < document.attributes.size(); c++) {
-                                TLRPC.DocumentAttribute attribute = document.attributes.get(c);
-                                if (attribute instanceof TLRPC.TL_documentAttributeAudio) {
-                                    if (attribute.performer != null) {
-                                        ok = attribute.performer.toLowerCase().contains(q);
-                                    }
-                                    if (!ok && attribute.title != null) {
-                                        ok = attribute.title.toLowerCase().contains(q);
-                                    }
-                                    break;
-                                }
-                            }
-                            if (ok) {
-                                resultArray.add(messageObject);
-                                break;
-                            }
+                        String name = messageObject.getDocumentName();
+                        String title = messageObject.getMusicTitle();
+                        String author = messageObject.getMusicAuthor();
+                        if (com.exteragram.messenger.nativecore.NotRustedNative.searchMatchText(query, title, author, name)) {
+                            resultArray.add(messageObject);
                         }
                     }
 

@@ -52,7 +52,7 @@ pub fn parse_lrc_to_json(input: &str) -> String {
         }
         let text = strip_inline_word_tags(rest.trim());
         for ts in timestamps {
-            let adj = (ts as i64).saturating_add(offset_ms).max(0) as u64;
+            let adj = (ts as i64).saturating_sub(offset_ms).max(0) as u64;
             lines.push(NativeLyricLine {
                 time_ms: adj,
                 text: text.clone(),
@@ -66,15 +66,32 @@ pub fn parse_lrc_to_json(input: &str) -> String {
 
 fn parse_bracket_ts(tag: &str) -> Option<u64> {
     let (mm_s, ss_s) = tag.trim().split_once(':')?;
+    if mm_s.is_empty() || mm_s.len() > 3 || !mm_s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
     let mm: u64 = mm_s.parse().ok()?;
-    let (sec_s, frac_s) = ss_s.split_once('.')?;
+    let (sec_s, frac_s) = if let Some(pair) = ss_s.split_once('.') {
+        pair
+    } else if let Some(pair) = ss_s.split_once(':') {
+        pair
+    } else {
+        (ss_s, "")
+    };
+    if sec_s.is_empty() || sec_s.len() > 2 || !sec_s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
     let sec: u64 = sec_s.parse().ok()?;
-    let frac = match frac_s.len() {
-        0 => 0,
-        1 => frac_s.parse::<u64>().ok()? * 100,
-        2 => frac_s.parse::<u64>().ok()? * 10,
-        3 => frac_s.parse::<u64>().ok()?,
-        _ => frac_s.chars().take(3).collect::<String>().parse::<u64>().ok()?,
+    let frac = if frac_s.is_empty() {
+        0
+    } else {
+        if frac_s.len() > 3 || !frac_s.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        match frac_s.len() {
+            1 => frac_s.parse::<u64>().ok()? * 100,
+            2 => frac_s.parse::<u64>().ok()? * 10,
+            _ => frac_s.parse::<u64>().ok()?,
+        }
     };
     Some(
         mm.saturating_mul(60_000)

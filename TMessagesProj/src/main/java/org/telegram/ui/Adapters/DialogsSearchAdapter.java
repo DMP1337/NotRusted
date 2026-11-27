@@ -1319,8 +1319,10 @@ public class DialogsSearchAdapter extends RecyclerListView.SelectionAdapter {
                 searchDialogsInternal(query, searchId);
                 if (dialogsType == DialogsActivity.DIALOGS_TYPE_BOT_REQUEST_PEER) {
                     waitingResponseCount -= 2;
-                    return;
                 }
+            }, 50);
+
+            if (dialogsType != DialogsActivity.DIALOGS_TYPE_BOT_REQUEST_PEER) {
                 AndroidUtilities.runOnUIThread(searchRunnable2 = () -> {
                     searchRunnable2 = null;
                     if (searchId != lastSearchId) {
@@ -1350,8 +1352,8 @@ public class DialogsSearchAdapter extends RecyclerListView.SelectionAdapter {
                         searchMessagesInternal(text, searchId);
                         searchForumMessagesInternal(text, searchId);
                     }
-                });
-            }, 300);
+                }, 250);
+            }
 
             final String finalHashtag = hashtag;
 

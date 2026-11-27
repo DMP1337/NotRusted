@@ -175,13 +175,37 @@ public class SelectAudioAlert extends BottomSheetWithRecyclerListView implements
                         willLoadGlobalAudio = query != null && query.length() > 3 && !TextUtils.isEmpty(MessagesController.getInstance(currentAccount).config.musicSearchUsername.get());
                     }
 
-//                    if (!TextUtils.isEmpty(lastQuery) && TextUtils.isEmpty(query)) {
-//                        loadSharedAudio();
-//                        loadGlobalAudio();
-//                    } else {
-                        loadSharedAudioDelayed();
-                        loadGlobalAudioDelayed();
-//                    }
+                    final String qSnapshot = query == null ? "" : query.trim();
+                    if (!qSnapshot.isEmpty()) {
+                        com.exteragram.messenger.nativecore.LocalMediaIndex.searchAsync(
+                            currentAccount,
+                            org.telegram.messenger.MediaDataController.MEDIA_MUSIC,
+                            0,
+                            qSnapshot,
+                            20,
+                            null,
+                            localResults -> {
+                                if (!TextUtils.equals(query == null ? "" : query.trim(), qSnapshot) || localResults.isEmpty()) return;
+                                final java.util.HashSet<String> seen = new java.util.HashSet<>();
+                                for (MessageObject m : sharedAudio) {
+                                    seen.add(m.getDialogId() + ":" + m.getId());
+                                }
+                                boolean added = false;
+                                for (MessageObject m : localResults) {
+                                    if (seen.add(m.getDialogId() + ":" + m.getId())) {
+                                        sharedAudio.add(m);
+                                        added = true;
+                                    }
+                                }
+                                if (added) {
+                                    willLoadSharedAudio = false;
+                                    adapter.update(true);
+                                }
+                            }
+                        );
+                    }
+                    loadSharedAudioDelayed();
+                    loadGlobalAudioDelayed();
                 }
                 adapter.update(true);
             }
@@ -204,6 +228,7 @@ public class SelectAudioAlert extends BottomSheetWithRecyclerListView implements
         recyclerListView.setItemAnimator(itemAnimator);
 
         if (!local) {
+            com.exteragram.messenger.nativecore.LocalMediaIndex.ensureLoadedAsync(currentAccount, org.telegram.messenger.MediaDataController.MEDIA_MUSIC, null);
             savedMusicList = new MessagesController.SavedMusicList(currentAccount, UserConfig.getInstance(currentAccount).getClientUserId());
             savedMusicList.load();
             loadSharedAudio();
@@ -477,7 +502,7 @@ public class SelectAudioAlert extends BottomSheetWithRecyclerListView implements
     }
     private void loadSharedAudioDelayed() {
         AndroidUtilities.cancelRunOnUIThread(loadSharedAudioRunnable);
-        AndroidUtilities.runOnUIThread(loadSharedAudioRunnable, 400);
+        AndroidUtilities.runOnUIThread(loadSharedAudioRunnable, 200);
     }
     private Runnable loadSharedAudioRunnable = this::loadSharedAudio;
     private void loadSharedAudio() {
@@ -515,10 +540,19 @@ public class SelectAudioAlert extends BottomSheetWithRecyclerListView implements
                 MessagesController.getInstance(currentAccount).putUsers(r.users, false);
                 MessagesController.getInstance(currentAccount).putChats(r.chats, false);
 
+                final java.util.HashSet<String> seen = new java.util.HashSet<>();
+                for (MessageObject existing : sharedAudio) {
+                    seen.add(existing.getDialogId() + ":" + existing.getId());
+                }
+                final ArrayList<MessageObject> serverBatch = new ArrayList<>();
                 for (final TLRPC.Message message : r.messages) {
                     final MessageObject messageObject = new MessageObject(currentAccount, message, false, true);
-                    sharedAudio.add(messageObject);
+                    serverBatch.add(messageObject);
+                    if (seen.add(messageObject.getDialogId() + ":" + messageObject.getId())) {
+                        sharedAudio.add(messageObject);
+                    }
                 }
+                com.exteragram.messenger.nativecore.LocalMediaIndex.indexMessages(currentAccount, org.telegram.messenger.MediaDataController.MEDIA_MUSIC, serverBatch);
 
                 sharedAudioHasMore = r instanceof TLRPC.TL_messages_messagesSlice && sharedAudio.size() < r.count;
                 nextSearchRate = r.next_rate;
@@ -555,7 +589,7 @@ public class SelectAudioAlert extends BottomSheetWithRecyclerListView implements
     }
     private void loadGlobalAudioDelayed() {
         AndroidUtilities.cancelRunOnUIThread(loadGlobalAudioRunnable);
-        AndroidUtilities.runOnUIThread(loadGlobalAudioRunnable, 400);
+        AndroidUtilities.runOnUIThread(loadGlobalAudioRunnable, 300);
     }
     private Runnable loadGlobalAudioRunnable = this::loadGlobalAudio;
     private void loadGlobalAudio() {

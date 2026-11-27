@@ -41,6 +41,29 @@ object NotRustedNative {
     external fun nativeParseLrcJson(lrcText: String): String?
 
     @JvmStatic
+    external fun nativeSearchIndexReplace(account: Int, mediaType: Int, entriesTsv: String): Int
+
+    @JvmStatic
+    external fun nativeSearchIndexUpsert(account: Int, mediaType: Int, entriesTsv: String): Int
+
+    @JvmStatic
+    external fun nativeSearchIndexQuery(
+        account: Int,
+        mediaType: Int,
+        dialogId: Long,
+        query: String,
+        limit: Int
+    ): String?
+
+    @JvmStatic
+    external fun nativeSearchMatchText(
+        query: String,
+        title: String,
+        author: String,
+        filename: String
+    ): Boolean
+
+    @JvmStatic
     fun setAyuFilterRules(globalJson: String, chatEntriesJson: String): Boolean {
         if (!nativeLoaded) return false
         return try {
@@ -78,5 +101,84 @@ object NotRustedNative {
         } catch (_: Throwable) {
             null
         }
+    }
+
+    @JvmStatic
+    fun parseLrcJson(lrcText: String): String? {
+        if (!nativeLoaded) return null
+        return try {
+            nativeParseLrcJson(lrcText)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    @JvmStatic
+    fun searchIndexReplace(account: Int, mediaType: Int, entriesTsv: String): Int {
+        if (!nativeLoaded) return 0
+        return try {
+            nativeSearchIndexReplace(account, mediaType, entriesTsv)
+        } catch (_: Throwable) {
+            0
+        }
+    }
+
+    @JvmStatic
+    fun searchIndexUpsert(account: Int, mediaType: Int, entriesTsv: String): Int {
+        if (!nativeLoaded) return 0
+        return try {
+            nativeSearchIndexUpsert(account, mediaType, entriesTsv)
+        } catch (_: Throwable) {
+            0
+        }
+    }
+
+    @JvmStatic
+    fun searchIndexQuery(
+        account: Int,
+        mediaType: Int,
+        dialogId: Long,
+        query: String,
+        limit: Int
+    ): String? {
+        if (!nativeLoaded) return null
+        return try {
+            nativeSearchIndexQuery(account, mediaType, dialogId, query, limit)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    @JvmStatic
+    fun searchMatchText(
+        query: String?,
+        title: String?,
+        author: String?,
+        filename: String?
+    ): Boolean {
+        val q = query?.trim().orEmpty()
+        if (q.isEmpty()) return true
+        val t = title.orEmpty()
+        val a = author.orEmpty()
+        val f = filename.orEmpty()
+        if (nativeLoaded) {
+            return try {
+                nativeSearchMatchText(q, t, a, f)
+            } catch (_: Throwable) {
+                fallbackMatchText(q, t, a, f)
+            }
+        }
+        return fallbackMatchText(q, t, a, f)
+    }
+
+    private fun fallbackMatchText(q: String, title: String, author: String, filename: String): Boolean {
+        val hay = "$title $author $filename".lowercase().replace('ё', 'е')
+        val needle = q.lowercase().replace('ё', 'е')
+        for (tok in needle.split(Regex("\\s+"))) {
+            if (tok.isNotEmpty() && !hay.contains(tok)) {
+                return false
+            }
+        }
+        return true
     }
 }

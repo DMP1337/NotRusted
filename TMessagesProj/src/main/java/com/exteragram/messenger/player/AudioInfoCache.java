@@ -28,7 +28,7 @@ import java.util.Map;
 
 public final class AudioInfoCache {
 
-    private static final int MAX_ENTRIES = 3;
+    private static final int MAX_ENTRIES = 64;
 
     private static final LinkedHashMap<String, AudioInfo> cache = new LinkedHashMap<>(MAX_ENTRIES + 1, 0.75f, true) {
         @Override

@@ -165,7 +165,7 @@
 
 # Embedded Rust tg-ws-proxy & NotRustedNative JNI bridges
 -keep class com.exteragram.messenger.proxy.TgWsProxyBridge { *; }
--keep class com.exteragram.messenger.nativecore.NotRustedNative { *; }
+-keep class com.exteragram.messenger.nativecore.** { *; }
 
 # AyuGram Room DB, DAOs, entities and Gson models
 -keep class com.radolyn.ayugram.database.AyuDatabase { *; }
