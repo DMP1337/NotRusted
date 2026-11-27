@@ -10,6 +10,7 @@ crate-type = ["staticlib", "rlib"]
 [dependencies]
 aes = "0.8"
 cipher = "0.4"
+flate2 = "1"
 sha2 = "0.10"
 hmac = "0.12"
 jni = "0.21"

@@ -241,16 +241,10 @@ add_library(${NATIVE_LIB} SHARED
         webm_encoder.c
         image.cpp
         intro/IntroRenderer.c
-        SqliteWrapper.cpp
         utilities.cpp
         gifvideo.cpp
-        lottie.cpp
         TgNetWrapper.cpp
-        SensitiveRequestPolicy.cpp
         ffmpeg_jni.cc
-        fast-edge.cpp
-        genann.c
-        secureid_ocr.cpp
         vpx_mem_wrapper.c
         tde2e/bridge.cpp
         native_crash_handler.cpp
@@ -335,7 +329,38 @@ target_link_options(${NATIVE_LIB} PRIVATE
         "-Wl,-u,Java_org_telegram_messenger_Utilities_getLastUsageFileTime"
         "-Wl,-u,Java_org_telegram_messenger_Utilities_clearDir"
         "-Wl,-u,Java_org_telegram_messenger_Utilities_readlink"
-        "-Wl,-u,Java_org_telegram_messenger_Utilities_readlinkFd")
+        "-Wl,-u,Java_org_telegram_messenger_Utilities_readlinkFd"
+        "-Wl,-u,Java_org_telegram_ui_Components_RLottieNative_nCreate"
+        "-Wl,-u,Java_org_telegram_ui_Components_RLottieNative_nCreateWithJson"
+        "-Wl,-u,Java_org_telegram_ui_Components_RLottieNative_nDestroy"
+        "-Wl,-u,Java_org_telegram_ui_Components_RLottieNative_nGetFrame"
+        "-Wl,-u,Java_org_telegram_SQLite_SQLitePreparedStatement_step"
+        "-Wl,-u,Java_org_telegram_SQLite_SQLitePreparedStatement_prepare"
+        "-Wl,-u,Java_org_telegram_SQLite_SQLitePreparedStatement_reset"
+        "-Wl,-u,Java_org_telegram_SQLite_SQLitePreparedStatement_finalize"
+        "-Wl,-u,Java_org_telegram_SQLite_SQLitePreparedStatement_bindByteBuffer"
+        "-Wl,-u,Java_org_telegram_SQLite_SQLitePreparedStatement_bindString"
+        "-Wl,-u,Java_org_telegram_SQLite_SQLitePreparedStatement_bindInt"
+        "-Wl,-u,Java_org_telegram_SQLite_SQLitePreparedStatement_bindLong"
+        "-Wl,-u,Java_org_telegram_SQLite_SQLitePreparedStatement_bindDouble"
+        "-Wl,-u,Java_org_telegram_SQLite_SQLitePreparedStatement_bindNull"
+        "-Wl,-u,Java_org_telegram_SQLite_SQLiteDatabase_closedb"
+        "-Wl,-u,Java_org_telegram_SQLite_SQLiteDatabase_beginTransaction"
+        "-Wl,-u,Java_org_telegram_SQLite_SQLiteDatabase_commitTransaction"
+        "-Wl,-u,Java_org_telegram_SQLite_SQLiteDatabase_opendb"
+        "-Wl,-u,Java_org_telegram_SQLite_SQLiteCursor_columnCount"
+        "-Wl,-u,Java_org_telegram_SQLite_SQLiteCursor_columnType"
+        "-Wl,-u,Java_org_telegram_SQLite_SQLiteCursor_columnIsNull"
+        "-Wl,-u,Java_org_telegram_SQLite_SQLiteCursor_columnIntValue"
+        "-Wl,-u,Java_org_telegram_SQLite_SQLiteCursor_columnLongValue"
+        "-Wl,-u,Java_org_telegram_SQLite_SQLiteCursor_columnDoubleValue"
+        "-Wl,-u,Java_org_telegram_SQLite_SQLiteCursor_columnStringValue"
+        "-Wl,-u,Java_org_telegram_SQLite_SQLiteCursor_columnByteArrayValue"
+        "-Wl,-u,Java_org_telegram_SQLite_SQLiteCursor_columnByteBufferValue"
+        "-Wl,-u,Java_org_telegram_messenger_MrzRecognizer_findCornerPoints"
+        "-Wl,-u,Java_org_telegram_messenger_MrzRecognizer_binarizeAndFindCharacters"
+        "-Wl,-u,Java_org_telegram_messenger_MrzRecognizer_performRecognition"
+        "-Wl,-u,Java_org_telegram_messenger_MrzRecognizer_setYuvBitmapPixels")
 target_link_libraries(${NATIVE_LIB}
         -Wl,--whole-archive rnnoise openh264 voipandroid -Wl,--no-whole-archive
         webrtc_absl
@@ -344,6 +369,7 @@ target_link_libraries(${NATIVE_LIB}
         tgcalls_tp
         tgnet
         prisma
+        notrusted_jni
         tlottie
         wallet_engine_jni
         wallet_engine_cpp
@@ -359,7 +385,6 @@ target_link_libraries(${NATIVE_LIB}
         tdutils
         yuv
         avutil
-        notrusted_jni
         ssl
         crypto
         jnigraphics

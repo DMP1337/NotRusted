@@ -1031,3 +1031,17 @@ if (!(condition)) {       \
 #undef ENSURE
     } while (1);
 }
+
+extern "C" void *notrusted_get_free_native_buffer(uint32_t length, uint8_t **out_bytes) {
+    NativeByteBuffer *buffer = BuffersStorage::getInstance().getFreeBuffer(length);
+    if (buffer == nullptr) {
+        if (out_bytes != nullptr) {
+            *out_bytes = nullptr;
+        }
+        return nullptr;
+    }
+    if (out_bytes != nullptr) {
+        *out_bytes = buffer->bytes();
+    }
+    return buffer;
+}

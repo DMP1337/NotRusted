@@ -2,7 +2,11 @@ pub mod aes_ige;
 pub mod crypto_utils;
 pub mod fs_utils;
 pub mod jni_exports;
+pub mod lottie_jni;
+pub mod ocr_passport;
+pub mod sensitive_policy;
 pub mod sensitive_switch;
+pub mod sqlite_jni;
 
 #[cfg(test)]
 mod tests {
@@ -140,5 +144,87 @@ mod tests {
         assert!(dir.join(".hidden").exists());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_sensitive_policy_classify_wrappers_and_describe() {
+        // invokeWithTakeout(takeout_id=42) -> messages.sendMessage(flags=1<<21, peer=inputPeerUser(123, hash=999))
+        let mut pkt = Vec::new();
+        pkt.extend_from_slice(&0xaca9fd2eu32.to_le_bytes()); // invokeWithTakeout
+        pkt.extend_from_slice(&42u64.to_le_bytes());
+        pkt.extend_from_slice(&0xfef48f62u32.to_le_bytes()); // sendMessage
+        pkt.extend_from_slice(&(1u32 << 21).to_le_bytes());
+        pkt.extend_from_slice(&0xdde8a54cu32.to_le_bytes()); // inputPeerUser
+        pkt.extend_from_slice(&123i64.to_le_bytes());
+        pkt.extend_from_slice(&999i64.to_le_bytes());
+
+        let (verdict, ctor, offset) = sensitive_policy::classify(&pkt);
+        assert_eq!(verdict, sensitive_policy::VERDICT_CONFIRM);
+        assert_eq!(ctor, 0xfef48f62);
+        assert_eq!(offset, 12);
+
+        let details = sensitive_policy::describe(&pkt[offset as usize..], ctor);
+        assert_eq!(details.len(), 1);
+        assert_eq!(details[0].0, sensitive_policy::DetailKind::Recipient);
+        assert_eq!(details[0].1, 123);
+
+        // Without confirmation flags -> Allow
+        let mut allow_pkt = pkt[12..].to_vec();
+        allow_pkt[4..8].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(sensitive_policy::classify(&allow_pkt).0, sensitive_policy::VERDICT_ALLOW);
+
+        // Rejected wrapper
+        let rejected = 0xcb9f372du32.to_le_bytes();
+        assert_eq!(sensitive_policy::classify(&rejected).0, sensitive_policy::VERDICT_REJECT);
+
+        // sendStarsForm produces Form + 64-char uppercase InvoiceHash
+        let mut stars_pkt = Vec::new();
+        stars_pkt.extend_from_slice(&0x7998c914u32.to_le_bytes());
+        stars_pkt.extend_from_slice(&777i64.to_le_bytes());
+        stars_pkt.extend_from_slice(&0u32.to_le_bytes());
+        let stars_details = sensitive_policy::describe(&stars_pkt, 0x7998c914);
+        assert_eq!(stars_details[0].0, sensitive_policy::DetailKind::Form);
+        assert_eq!(stars_details[0].1, 777);
+        assert_eq!(stars_details[1].0, sensitive_policy::DetailKind::InvoiceHash);
+        assert_eq!(stars_details[1].2.len(), 64);
+
+        assert!(!sensitive_policy::protected_constructors().is_empty());
+        assert_eq!(
+            sensitive_policy::method_name(0x7998c914),
+            Some(&b"payments.sendStarsForm\0"[..])
+        );
+    }
+
+    #[test]
+    fn test_lottie_normalize_prefix_and_fitz() {
+        assert_eq!(lottie_jni::normalize_prefix("Layer.**"), "Layer");
+        assert_eq!(lottie_jni::normalize_prefix("Layer**"), "Layer");
+        assert_eq!(lottie_jni::normalize_prefix("Layer"), "Layer");
+        assert_eq!(lottie_jni::to_tlottie_fitz(12), 1);
+        assert_eq!(lottie_jni::to_tlottie_fitz(6), 5);
+        assert_eq!(lottie_jni::to_tlottie_fitz(0), 0);
+    }
+
+    #[test]
+    fn test_ocr_canny_genann_and_nv12() {
+        let mut gray = vec![0u8; 32 * 32];
+        for y in 8..24 {
+            for x in 8..24 {
+                gray[y * 32 + x] = 255;
+            }
+        }
+        let edges = ocr_passport::canny_edge_detect(&gray, 32, 32);
+        assert!(edges.iter().any(|&p| p == 255));
+
+        let mut ann = ocr_passport::GenAnn::new(2, 1, 2, 1);
+        let out = ann.run(&[0.5, 0.5]);
+        assert_eq!(out.len(), 1);
+        assert!((out[0] - 0.5).abs() < 1e-3);
+
+        // NV12 white (Y=235, U=128, V=128) -> RGB near (255,255,255,255)
+        let nv12 = [235u8, 235, 235, 235, 128, 128];
+        let mut rgba = [0u8; 16];
+        ocr_passport::nv12_to_rgba(&nv12, 2, 2, &mut rgba, 8);
+        assert_eq!(&rgba[0..4], &[255, 255, 255, 255]);
     }
 }
