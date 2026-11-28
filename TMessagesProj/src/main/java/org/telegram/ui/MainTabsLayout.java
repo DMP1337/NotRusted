@@ -435,18 +435,26 @@ public class MainTabsLayout extends AnimatedLinearLayout {
     });
 
     {
-        selectedTabPositionOffsetX.setSpring(new SpringForce(1)
-            .setStiffness(SpringForce.STIFFNESS_MEDIUM)
-            .setDampingRatio(SpringForce.DAMPING_RATIO_LOW_BOUNCY));
-        scaleX.setSpring(new SpringForce(1f)
-            .setStiffness(250)
-            .setDampingRatio(0.25f));
-        scaleY.setSpring(new SpringForce(1f)
-            .setStiffness(250)
-            .setDampingRatio(0.25f));
-        selectedTabPositionX.setSpring(new SpringForce(1f)
-            .setStiffness(SpringForce.STIFFNESS_MEDIUM)
-            .setDampingRatio(SpringForce.DAMPING_RATIO_LOW_BOUNCY));
+        selectedTabPositionOffsetX
+            .setMinimumVisibleChange(0.25f)
+            .setSpring(new SpringForce(0f)
+                .setStiffness(520f)
+                .setDampingRatio(0.88f));
+        scaleX
+            .setMinimumVisibleChange(0.002f)
+            .setSpring(new SpringForce(1f)
+                .setStiffness(450f)
+                .setDampingRatio(0.85f));
+        scaleY
+            .setMinimumVisibleChange(0.002f)
+            .setSpring(new SpringForce(1f)
+                .setStiffness(450f)
+                .setDampingRatio(0.85f));
+        selectedTabPositionX
+            .setMinimumVisibleChange(0.25f)
+            .setSpring(new SpringForce(0f)
+                .setStiffness(520f)
+                .setDampingRatio(0.88f));
     }
 
     private float animatedLongSelectedViewCenterX;
@@ -628,7 +636,7 @@ public class MainTabsLayout extends AnimatedLinearLayout {
     }
 
     private void checkLayerType() {
-        final int layerType = Math.abs(getScaleX() - 1f) < 0.0001f && Math.abs(getScaleY() - 1f) < 0.0001f ?
+        final int layerType = Math.abs(getScaleX() - 1f) < 0.002f && Math.abs(getScaleY() - 1f) < 0.002f ?
             View.LAYER_TYPE_NONE : View.LAYER_TYPE_HARDWARE;
 
         if (getLayerType() != layerType) {

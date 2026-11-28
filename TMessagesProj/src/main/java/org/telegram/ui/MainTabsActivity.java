@@ -843,6 +843,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             selectTab(viewPager.getCurrentPosition(), true);
             setGestureSelectedOverride(0, false);
         }
+        blur3_updateFragmentsGlass();
         blur3_invalidateBlur();
 
         if (viewPager != null) {
@@ -850,9 +851,6 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             if (currentPosition != getPositionCallsOrSettings() && dropCallsFragmentAfterPageScroll) {
                 dropFragmentAtPosition(getPositionCallsOrSettings());
                 dropCallsFragmentAfterPageScroll = false;
-            }
-            if (currentPosition != getPositionProfile()) {
-                dropFragmentAtPosition(getPositionProfile());
             }
         }
 
@@ -875,7 +873,6 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         }
 
         checkUi_fadeView();
-        blur3_invalidateBlur();
         contentView.invalidate();
     }
 
@@ -1612,7 +1609,6 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         final int width = fragmentView.getMeasuredWidth();
         final int height = fragmentView.getMeasuredHeight();
 
-        blur3_updateFragmentsGlass();
         final GlassSourceRenderNode source = getActiveTabSource();
         if (source != null) {
             source.setSize(width, height);

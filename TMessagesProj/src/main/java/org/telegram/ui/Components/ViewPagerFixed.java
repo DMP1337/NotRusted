@@ -819,7 +819,7 @@ public class ViewPagerFixed extends FrameLayout {
                     float pageDelta = dx / getMeasuredWidth();
                     duration = (int) ((pageDelta + 1.0f) * 100.0f);
                 }
-                duration = Math.max(150, Math.min(duration, 600));
+                duration = Math.max(140, Math.min(duration, 360));
 
                 tabsAnimation.setDuration(duration);
                 tabsAnimation.addListener(new AnimatorListenerAdapter() {
@@ -1247,7 +1247,7 @@ public class ViewPagerFixed extends FrameLayout {
                 float pageDelta = dx / getMeasuredWidth();
                 duration = (int) ((pageDelta + 1.0f) * 100.0f);
             }
-            duration = Math.max(150, Math.min(duration, 600));
+            duration = Math.max(140, Math.min(duration, 360));
 
             tabsAnimation.setDuration(duration);
             tabsAnimation.addListener(new AnimatorListenerAdapter() {
