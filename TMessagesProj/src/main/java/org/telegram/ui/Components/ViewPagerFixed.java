@@ -255,12 +255,15 @@ public class ViewPagerFixed extends FrameLayout {
 
     private ValueAnimator manualScrolling;
     public boolean scrollToPosition(int page) {
-        if (page == currentPosition || (manualScrolling != null && nextPosition == page)) {
-            return false;
-        }
         if (manualScrolling != null) {
+            if (nextPosition == page) {
+                return false;
+            }
             manualScrolling.cancel();
             manualScrolling = null;
+        }
+        if (page == currentPosition) {
+            return false;
         }
 
         boolean forward = currentPosition < page;

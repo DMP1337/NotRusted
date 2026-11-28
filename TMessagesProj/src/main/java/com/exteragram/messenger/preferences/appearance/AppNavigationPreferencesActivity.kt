@@ -64,7 +64,8 @@ class AppNavigationPreferencesActivity : BasePreferencesActivity() {
         PREDICTIVE_BACK_ANIMATION,
         TRANSITION_ANIMATION,
         TABLET_MODE,
-        HIDE_NAVIGATION_BAR_LABELS;
+        HIDE_NAVIGATION_BAR_LABELS,
+        SHOW_CONTACTS_TAB;
 
         companion object {
             private const val BASE_ID = 150
@@ -202,6 +203,7 @@ class AppNavigationPreferencesActivity : BasePreferencesActivity() {
         items.add(uButton(AppNavigationItem.TABLET_MODE.id, getString(R.string.TabletMode), value = tabletModeOptions[tabletMode], linkAlias = "tabletMode"))
         items.add(uButton(AppNavigationItem.BOTTOM_NAVIGATION_BAR_MODE.id, getString(R.string.BottomNavigationBarMode), value = bottomNavigationModes[getMode()], linkAlias = "bottomNavigationBarMode"))
         items.addIf(visible(), uCheck(AppNavigationItem.HIDE_NAVIGATION_BAR_LABELS.id, getString(R.string.HideNavigationBarLabels), hideNavigationBarLabels, linkAlias = "hideNavigationBarLabels"))
+        items.addIf(visible(), uCheck(AppNavigationItem.SHOW_CONTACTS_TAB.id, getString(R.string.ShowContactsTab), userConfig.showContactsTab, linkAlias = "showContactsTab"))
         items.add(uButton(AppNavigationItem.TRANSITION_ANIMATION.id, getString(R.string.TransitionAnimation), value = transitionAnimations[transitionAnimation.ordinal], linkAlias = "transitionAnimation"))
         items.add(UItem.asShadow(getString(R.string.TransitionAnimationInfo)))
 
@@ -327,6 +329,9 @@ class AppNavigationPreferencesActivity : BasePreferencesActivity() {
                 AppNavigationItem.HIDE_NAVIGATION_BAR_LABELS -> {
                     toggleBooleanSettingAndRefresh(item) { hideNavigationBarLabels = it }
                     parentLayout.rebuildFragments(0)
+                }
+                AppNavigationItem.SHOW_CONTACTS_TAB -> {
+                    toggleBooleanSettingAndRefresh(item) { userConfig.setShowContactsTab(null, it) }
                 }
                 AppNavigationItem.TRANSITION_ANIMATION ->
                     showListDialog(item, transitionAnimations, getString(R.string.TransitionAnimation), transitionAnimation.ordinal) { i ->

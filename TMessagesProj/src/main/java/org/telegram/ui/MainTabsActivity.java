@@ -479,7 +479,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         for (int a = 0; a < tabs.length; a++) {
             final int index = a;
             tabs[index].setOnClickListener(v -> {
-                if (viewPager.isManualScrolling() || viewPager.isTouch()) {
+                if (viewPager.isTouch()) {
                     return;
                 }
 
@@ -489,7 +489,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
                 }
 
                 int position = indexToPosition(index);
-                if (viewPager.getCurrentPosition() == position) {
+                if (!viewPager.isManualScrolling() && viewPager.getCurrentPosition() == position) {
                     final BaseFragment fragment = getCurrentVisibleFragment();
                     if (fragment instanceof MainTabsActivity.TabFragmentDelegate) {
                         ((MainTabsActivity.TabFragmentDelegate) fragment).onParentScrollToTop();
