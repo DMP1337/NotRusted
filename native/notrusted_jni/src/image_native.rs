@@ -3,6 +3,7 @@ use jni::sys::{jboolean, jfloat, jint, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use std::cell::RefCell;
 use std::ffi::c_void;
+use std::sync::OnceLock;
 
 #[repr(C)]
 #[derive(Default)]
@@ -39,6 +40,17 @@ extern "C" {
         env: *mut jni::sys::JNIEnv,
         jbitmap: jni::sys::jobject,
     ) -> i32;
+    fn ARGBScale(
+        src_argb: *const u8,
+        src_stride_argb: i32,
+        src_width: i32,
+        src_height: i32,
+        dst_argb: *mut u8,
+        dst_stride_argb: i32,
+        dst_width: i32,
+        dst_height: i32,
+        filtering: i32,
+    ) -> i32;
 }
 
 #[cfg(not(target_os = "android"))]
@@ -63,6 +75,21 @@ unsafe fn AndroidBitmap_lockPixels(
 unsafe fn AndroidBitmap_unlockPixels(
     _env: *mut jni::sys::JNIEnv,
     _jbitmap: jni::sys::jobject,
+) -> i32 {
+    -1
+}
+
+#[cfg(not(target_os = "android"))]
+unsafe fn ARGBScale(
+    _src_argb: *const u8,
+    _src_stride_argb: i32,
+    _src_width: i32,
+    _src_height: i32,
+    _dst_argb: *mut u8,
+    _dst_stride_argb: i32,
+    _dst_width: i32,
+    _dst_height: i32,
+    _filtering: i32,
 ) -> i32 {
     -1
 }
@@ -1474,5 +1501,782 @@ pub unsafe extern "system" fn Java_org_telegram_messenger_Utilities_copyBitmaps<
 
     AndroidBitmap_unlockPixels(raw_env, dst.as_raw());
     AndroidBitmap_unlockPixels(raw_env, src.as_raw());
+    JNI_TRUE
+}
+
+// ============================================================================
+// SoftLight, AlphaInvert, ARGBScale, AverageColor, Alpha8<->RGBA, ReplyLine
+// ============================================================================
+
+struct SoftLightLuts {
+    sl: [[u8; 256]; 256],
+    lerp: [[u8; 256]; 256],
+}
+
+static SOFT_LIGHT_LUTS: OnceLock<Box<SoftLightLuts>> = OnceLock::new();
+
+fn soft_light_luts() -> &'static SoftLightLuts {
+    SOFT_LIGHT_LUTS.get_or_init(|| {
+        let mut luts = Box::new(SoftLightLuts {
+            sl: [[0u8; 256]; 256],
+            lerp: [[0u8; 256]; 256],
+        });
+        for a in 0..256 {
+            for v in 0..256 {
+                luts.lerp[a][v] = ((a * v) / 255) as u8;
+            }
+        }
+        for cs_i in 0..256 {
+            let cs = cs_i as f32 / 255.0;
+            for cb_i in 0..256 {
+                let cb = cb_i as f32 / 255.0;
+                let res = if cs <= 0.5 {
+                    cb * (1.0 + (2.0 * cs - 1.0) * (1.0 - cb))
+                } else {
+                    let g = if cb <= 0.25 {
+                        (16.0 * cb * cb + 4.0 * cb) * (cb - 1.0) + 7.0 * cb
+                    } else {
+                        cb.sqrt() - cb
+                    };
+                    cb + (2.0 * cs - 1.0) * g
+                };
+                luts.sl[cs_i][cb_i] = (res.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            }
+        }
+        luts
+    })
+}
+
+pub fn apply_soft_light_rgba(
+    in_px: &[u8],
+    out_px: &mut [u8],
+    width: u32,
+    height: u32,
+    in_stride: u32,
+    out_stride: u32,
+    color: u32,
+) {
+    let luts = soft_light_luts();
+    let color_a = ((color >> 24) & 0xff) as u8;
+    let color_r = ((color >> 16) & 0xff) as usize;
+    let color_g = ((color >> 8) & 0xff) as usize;
+    let color_b = (color & 0xff) as usize;
+    let wu = width as usize;
+    let hu = height as usize;
+    let si = in_stride as usize;
+    let so = out_stride as usize;
+
+    if color_a == 0xff {
+        let sl_r = &luts.sl[color_r];
+        let sl_g = &luts.sl[color_g];
+        let sl_b = &luts.sl[color_b];
+        for y in 0..hu {
+            let src = &in_px[y * si..y * si + wu * 4];
+            let dst = &mut out_px[y * so..y * so + wu * 4];
+            for x in 0..wu {
+                let o = x * 4;
+                dst[o] = sl_r[src[o] as usize];
+                dst[o + 1] = sl_g[src[o + 1] as usize];
+                dst[o + 2] = sl_b[src[o + 2] as usize];
+                dst[o + 3] = 0xff;
+            }
+        }
+    } else if color_a == 0x00 {
+        copy_bitmap_rows(in_px, si, out_px, so, wu * 4, hu);
+    } else {
+        let inv_a = 255 - color_a as usize;
+        let sl_r = &luts.sl[color_r];
+        let sl_g = &luts.sl[color_g];
+        let sl_b = &luts.sl[color_b];
+        let lerp_a = &luts.lerp[color_a as usize];
+        let lerp_inv_a = &luts.lerp[inv_a];
+        for y in 0..hu {
+            let src = &in_px[y * si..y * si + wu * 4];
+            let dst = &mut out_px[y * so..y * so + wu * 4];
+            for x in 0..wu {
+                let o = x * 4;
+                let cbr = src[o] as usize;
+                let cbg = src[o + 1] as usize;
+                let cbb = src[o + 2] as usize;
+                dst[o] = lerp_a[sl_r[cbr] as usize] + lerp_inv_a[cbr];
+                dst[o + 1] = lerp_a[sl_g[cbg] as usize] + lerp_inv_a[cbg];
+                dst[o + 2] = lerp_a[sl_b[cbb] as usize] + lerp_inv_a[cbb];
+                dst[o + 3] = 0xff;
+            }
+        }
+    }
+}
+
+pub fn apply_alpha_invert(
+    in_px: &[u8],
+    out_px: &mut [u8],
+    width: u32,
+    height: u32,
+    in_stride: u32,
+    out_stride: u32,
+    in_is_rgba: bool,
+    intensity: i32,
+) {
+    let mut lut = [0u32; 256];
+    for (a, slot) in lut.iter_mut().enumerate() {
+        let v = (255i64 - (a as i64 * intensity as i64) / 255).clamp(0, 255) as u32;
+        *slot = v << 24;
+    }
+    let wu = width as usize;
+    let hu = height as usize;
+    let si = in_stride as usize;
+    let so = out_stride as usize;
+    for y in 0..hu {
+        let src = &in_px[y * si..];
+        let dst = &mut out_px[y * so..y * so + wu * 4];
+        for x in 0..wu {
+            let alpha = if in_is_rgba { src[x * 4 + 3] } else { src[x] };
+            let px = lut[alpha as usize].to_le_bytes();
+            dst[x * 4..x * 4 + 4].copy_from_slice(&px);
+        }
+    }
+}
+
+pub fn average_bitmap_color_rgba(
+    pixels: &[u8],
+    stride: u32,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+) -> i32 {
+    let mut sum_r = 0u64;
+    let mut sum_g = 0u64;
+    let mut sum_b = 0u64;
+    let mut sum_a = 0u64;
+    let su = stride as usize;
+    for y in top..bottom {
+        let row_off = (y as usize) * su + (left as usize) * 4;
+        for x in 0..(right - left) as usize {
+            let o = row_off + x * 4;
+            sum_r += pixels[o] as u64;
+            sum_g += pixels[o + 1] as u64;
+            sum_b += pixels[o + 2] as u64;
+            sum_a += pixels[o + 3] as u64;
+        }
+    }
+    let count = ((right - left) as u64) * ((bottom - top) as u64);
+    if count == 0 {
+        return 0;
+    }
+    let avg_r = (sum_r / count) as u32;
+    let avg_g = (sum_g / count) as u32;
+    let avg_b = (sum_b / count) as u32;
+    let avg_a = (sum_a / count) as u32;
+    ((avg_a << 24) | (avg_r << 16) | (avg_g << 8) | avg_b) as i32
+}
+
+pub fn expand_alpha8_to_rgba8888(
+    src_px: &[u8],
+    dst_px: &mut [u8],
+    width: u32,
+    height: u32,
+    src_stride: u32,
+    dst_stride: u32,
+) {
+    let wu = width as usize;
+    let hu = height as usize;
+    let si = src_stride as usize;
+    let so = dst_stride as usize;
+    for y in 0..hu {
+        let src = &src_px[y * si..y * si + wu];
+        let dst = &mut dst_px[y * so..y * so + wu * 4];
+        for x in 0..wu {
+            let px = ((src[x] as u32) << 24).to_le_bytes();
+            dst[x * 4..x * 4 + 4].copy_from_slice(&px);
+        }
+    }
+}
+
+pub fn extract_alpha_rgba_to_a8(
+    src_px: &[u8],
+    dst_px: &mut [u8],
+    width: u32,
+    height: u32,
+    src_stride: u32,
+    dst_stride: u32,
+) {
+    let wu = width as usize;
+    let hu = height as usize;
+    let si = src_stride as usize;
+    let so = dst_stride as usize;
+    for y in 0..hu {
+        let src = &src_px[y * si..y * si + wu * 4];
+        let dst = &mut dst_px[y * so..y * so + wu];
+        for x in 0..wu {
+            dst[x] = src[x * 4 + 3];
+        }
+    }
+}
+
+#[inline]
+fn argb_to_native(argb: u32) -> u32 {
+    (argb & 0xFF00_FF00) | ((argb >> 16) & 0xFF) | ((argb & 0xFF) << 16)
+}
+
+#[inline]
+fn premultiply_rgba(rgba: u32) -> u32 {
+    let a = rgba >> 24;
+    if a == 0xFF {
+        return rgba;
+    }
+    if a == 0x00 {
+        return 0;
+    }
+    let r = (rgba & 0xFF) * a / 255;
+    let g = ((rgba >> 8) & 0xFF) * a / 255;
+    let b = ((rgba >> 16) & 0xFF) * a / 255;
+    r | (g << 8) | (b << 16) | (a << 24)
+}
+
+#[inline]
+fn avg_color_swar(p: u32, q: u32) -> u32 {
+    (p & q) + (((p ^ q) >> 1) & 0x7F7F_7F7F)
+}
+
+pub fn draw_reply_line_pattern_rgba(
+    pixels: &mut [u8],
+    width: u32,
+    height: u32,
+    stride: u32,
+    color1: i32,
+    color2: i32,
+    color3: i32,
+    bar_height: u32,
+    has_color3: bool,
+) {
+    let c1 = premultiply_rgba(argb_to_native(color1 as u32));
+    let c2 = premultiply_rgba(argb_to_native(color2 as u32));
+    let c3 = if has_color3 {
+        premultiply_rgba(argb_to_native(color3 as u32))
+    } else {
+        0
+    };
+    let period = height as usize;
+    let bars_total = if has_color3 {
+        2 * bar_height as usize
+    } else {
+        bar_height as usize
+    };
+    let gap_size = period.saturating_sub(bars_total);
+    let bar2_end = gap_size + bar_height as usize;
+
+    let mut ref_col = [0u32; 256];
+    for i in 0..period {
+        let ci = if i < gap_size {
+            c1
+        } else if i < bar2_end {
+            c2
+        } else {
+            c3
+        };
+        let ni = if i + 1 < period { i + 1 } else { 0 };
+        let cn = if ni < gap_size {
+            c1
+        } else if ni < bar2_end {
+            c2
+        } else {
+            c3
+        };
+        ref_col[i] = if ci != cn { avg_color_swar(ci, cn) } else { ci };
+    }
+
+    let wu = width as usize;
+    let su = stride as usize;
+    for y in 0..period {
+        let row = &mut pixels[y * su..y * su + wu * 4];
+        for x in 0..wu {
+            let idx = (y + x) % period;
+            row[x * 4..x * 4 + 4].copy_from_slice(&ref_col[idx].to_le_bytes());
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_org_telegram_messenger_Utilities_applySoftLight<'local>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    input_bitmap: JObject<'local>,
+    output_bitmap: JObject<'local>,
+    color: jint,
+) -> jboolean {
+    if input_bitmap.is_null()
+        || output_bitmap.is_null()
+        || env.is_same_object(&input_bitmap, &output_bitmap).unwrap_or(false)
+    {
+        return JNI_FALSE;
+    }
+    let raw_env = env.get_raw();
+    let mut in_info = AndroidBitmapInfo::default();
+    let mut out_info = AndroidBitmapInfo::default();
+    if AndroidBitmap_getInfo(raw_env, input_bitmap.as_raw(), &mut in_info)
+        != ANDROID_BITMAP_RESULT_SUCCESS
+        || AndroidBitmap_getInfo(raw_env, output_bitmap.as_raw(), &mut out_info)
+            != ANDROID_BITMAP_RESULT_SUCCESS
+    {
+        return JNI_FALSE;
+    }
+    if in_info.width != out_info.width
+        || in_info.height != out_info.height
+        || in_info.format != ANDROID_BITMAP_FORMAT_RGBA_8888
+        || out_info.format != ANDROID_BITMAP_FORMAT_RGBA_8888
+        || in_info.width == 0
+        || in_info.height == 0
+        || in_info.stride < in_info.width * 4
+        || out_info.stride < out_info.width * 4
+    {
+        return JNI_FALSE;
+    }
+
+    let mut in_ptr: *mut c_void = std::ptr::null_mut();
+    let mut out_ptr: *mut c_void = std::ptr::null_mut();
+    if AndroidBitmap_lockPixels(raw_env, input_bitmap.as_raw(), &mut in_ptr)
+        != ANDROID_BITMAP_RESULT_SUCCESS
+        || in_ptr.is_null()
+    {
+        return JNI_FALSE;
+    }
+    if AndroidBitmap_lockPixels(raw_env, output_bitmap.as_raw(), &mut out_ptr)
+        != ANDROID_BITMAP_RESULT_SUCCESS
+        || out_ptr.is_null()
+    {
+        AndroidBitmap_unlockPixels(raw_env, input_bitmap.as_raw());
+        return JNI_FALSE;
+    }
+
+    let in_slice = std::slice::from_raw_parts(
+        in_ptr as *const u8,
+        (in_info.height * in_info.stride) as usize,
+    );
+    let out_slice = std::slice::from_raw_parts_mut(
+        out_ptr as *mut u8,
+        (out_info.height * out_info.stride) as usize,
+    );
+    apply_soft_light_rgba(
+        in_slice,
+        out_slice,
+        in_info.width,
+        in_info.height,
+        in_info.stride,
+        out_info.stride,
+        color as u32,
+    );
+
+    AndroidBitmap_unlockPixels(raw_env, output_bitmap.as_raw());
+    AndroidBitmap_unlockPixels(raw_env, input_bitmap.as_raw());
+    JNI_TRUE
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_org_telegram_messenger_Utilities_applyAlphaInvert<'local>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    input_bitmap: JObject<'local>,
+    output_bitmap: JObject<'local>,
+    intensity: jint,
+) -> jboolean {
+    if input_bitmap.is_null()
+        || output_bitmap.is_null()
+        || env.is_same_object(&input_bitmap, &output_bitmap).unwrap_or(false)
+    {
+        return JNI_FALSE;
+    }
+    let raw_env = env.get_raw();
+    let mut in_info = AndroidBitmapInfo::default();
+    let mut out_info = AndroidBitmapInfo::default();
+    if AndroidBitmap_getInfo(raw_env, input_bitmap.as_raw(), &mut in_info)
+        != ANDROID_BITMAP_RESULT_SUCCESS
+        || AndroidBitmap_getInfo(raw_env, output_bitmap.as_raw(), &mut out_info)
+            != ANDROID_BITMAP_RESULT_SUCCESS
+    {
+        return JNI_FALSE;
+    }
+    let in_is_rgba = in_info.format == ANDROID_BITMAP_FORMAT_RGBA_8888;
+    let in_is_a8 = in_info.format == ANDROID_BITMAP_FORMAT_A_8;
+    let in_bpp = if in_is_rgba { 4 } else { 1 };
+    if (!in_is_rgba && !in_is_a8)
+        || out_info.format != ANDROID_BITMAP_FORMAT_RGBA_8888
+        || in_info.width != out_info.width
+        || in_info.height != out_info.height
+        || in_info.width == 0
+        || in_info.height == 0
+        || in_info.stride < in_info.width * in_bpp
+        || out_info.stride < out_info.width * 4
+    {
+        return JNI_FALSE;
+    }
+
+    let mut in_ptr: *mut c_void = std::ptr::null_mut();
+    let mut out_ptr: *mut c_void = std::ptr::null_mut();
+    if AndroidBitmap_lockPixels(raw_env, input_bitmap.as_raw(), &mut in_ptr)
+        != ANDROID_BITMAP_RESULT_SUCCESS
+        || in_ptr.is_null()
+    {
+        return JNI_FALSE;
+    }
+    if AndroidBitmap_lockPixels(raw_env, output_bitmap.as_raw(), &mut out_ptr)
+        != ANDROID_BITMAP_RESULT_SUCCESS
+        || out_ptr.is_null()
+    {
+        AndroidBitmap_unlockPixels(raw_env, input_bitmap.as_raw());
+        return JNI_FALSE;
+    }
+
+    let in_slice = std::slice::from_raw_parts(
+        in_ptr as *const u8,
+        (in_info.height * in_info.stride) as usize,
+    );
+    let out_slice = std::slice::from_raw_parts_mut(
+        out_ptr as *mut u8,
+        (out_info.height * out_info.stride) as usize,
+    );
+    apply_alpha_invert(
+        in_slice,
+        out_slice,
+        in_info.width,
+        in_info.height,
+        in_info.stride,
+        out_info.stride,
+        in_is_rgba,
+        intensity,
+    );
+
+    AndroidBitmap_unlockPixels(raw_env, output_bitmap.as_raw());
+    AndroidBitmap_unlockPixels(raw_env, input_bitmap.as_raw());
+    JNI_TRUE
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_org_telegram_messenger_Utilities_nLibyuvARGBSaleBitmap<
+    'local,
+>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    input_bitmap: JObject<'local>,
+    output_bitmap: JObject<'local>,
+    filter_mode: jint,
+) -> jboolean {
+    if input_bitmap.is_null() || output_bitmap.is_null() || !(0..=3).contains(&filter_mode) {
+        return JNI_FALSE;
+    }
+    let raw_env = env.get_raw();
+    let mut in_info = AndroidBitmapInfo::default();
+    let mut out_info = AndroidBitmapInfo::default();
+    if AndroidBitmap_getInfo(raw_env, input_bitmap.as_raw(), &mut in_info)
+        != ANDROID_BITMAP_RESULT_SUCCESS
+        || AndroidBitmap_getInfo(raw_env, output_bitmap.as_raw(), &mut out_info)
+            != ANDROID_BITMAP_RESULT_SUCCESS
+    {
+        return JNI_FALSE;
+    }
+    if in_info.width == 0
+        || in_info.height == 0
+        || out_info.width == 0
+        || out_info.height == 0
+        || in_info.format != ANDROID_BITMAP_FORMAT_RGBA_8888
+        || out_info.format != ANDROID_BITMAP_FORMAT_RGBA_8888
+        || in_info.width > (i32::MAX as u32) / 4
+        || out_info.width > (i32::MAX as u32) / 4
+        || in_info.height > (i32::MAX as u32)
+        || out_info.height > (i32::MAX as u32)
+        || in_info.stride > (i32::MAX as u32)
+        || out_info.stride > (i32::MAX as u32)
+        || in_info.stride < in_info.width * 4
+        || out_info.stride < out_info.width * 4
+    {
+        return JNI_FALSE;
+    }
+
+    let mut in_ptr: *mut c_void = std::ptr::null_mut();
+    let mut out_ptr: *mut c_void = std::ptr::null_mut();
+    if AndroidBitmap_lockPixels(raw_env, input_bitmap.as_raw(), &mut in_ptr)
+        != ANDROID_BITMAP_RESULT_SUCCESS
+        || in_ptr.is_null()
+    {
+        return JNI_FALSE;
+    }
+    if AndroidBitmap_lockPixels(raw_env, output_bitmap.as_raw(), &mut out_ptr)
+        != ANDROID_BITMAP_RESULT_SUCCESS
+        || out_ptr.is_null()
+    {
+        AndroidBitmap_unlockPixels(raw_env, input_bitmap.as_raw());
+        return JNI_FALSE;
+    }
+
+    let res = ARGBScale(
+        in_ptr as *const u8,
+        in_info.stride as i32,
+        in_info.width as i32,
+        in_info.height as i32,
+        out_ptr as *mut u8,
+        out_info.stride as i32,
+        out_info.width as i32,
+        out_info.height as i32,
+        filter_mode,
+    );
+
+    AndroidBitmap_unlockPixels(raw_env, output_bitmap.as_raw());
+    AndroidBitmap_unlockPixels(raw_env, input_bitmap.as_raw());
+    if res == 0 {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_org_telegram_messenger_Utilities_averageBitmapColor<'local>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    bitmap: JObject<'local>,
+    left: jint,
+    top: jint,
+    right: jint,
+    bottom: jint,
+) -> jint {
+    if bitmap.is_null() || left < 0 || top < 0 || right <= left || bottom <= top {
+        return 0;
+    }
+    let raw_env = env.get_raw();
+    let mut info = AndroidBitmapInfo::default();
+    if AndroidBitmap_getInfo(raw_env, bitmap.as_raw(), &mut info) != ANDROID_BITMAP_RESULT_SUCCESS
+    {
+        return 0;
+    }
+    if info.width == 0
+        || info.height == 0
+        || info.format != ANDROID_BITMAP_FORMAT_RGBA_8888
+        || info.width > (i32::MAX as u32) / 4
+        || info.height > (i32::MAX as u32)
+        || info.stride > (i32::MAX as u32)
+        || info.stride < info.width * 4
+        || right > info.width as i32
+        || bottom > info.height as i32
+    {
+        return 0;
+    }
+
+    let mut pixels_ptr: *mut c_void = std::ptr::null_mut();
+    if AndroidBitmap_lockPixels(raw_env, bitmap.as_raw(), &mut pixels_ptr)
+        != ANDROID_BITMAP_RESULT_SUCCESS
+        || pixels_ptr.is_null()
+    {
+        return 0;
+    }
+    let slice = std::slice::from_raw_parts(
+        pixels_ptr as *const u8,
+        (info.height * info.stride) as usize,
+    );
+    let avg = average_bitmap_color_rgba(slice, info.stride, left, top, right, bottom);
+    AndroidBitmap_unlockPixels(raw_env, bitmap.as_raw());
+    avg
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_org_telegram_messenger_Utilities_expandAlphaToBlack<'local>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    src_bitmap: JObject<'local>,
+    dst_bitmap: JObject<'local>,
+) -> jboolean {
+    if src_bitmap.is_null()
+        || dst_bitmap.is_null()
+        || env.is_same_object(&src_bitmap, &dst_bitmap).unwrap_or(false)
+    {
+        return JNI_FALSE;
+    }
+    let raw_env = env.get_raw();
+    let mut src_info = AndroidBitmapInfo::default();
+    let mut dst_info = AndroidBitmapInfo::default();
+    if AndroidBitmap_getInfo(raw_env, src_bitmap.as_raw(), &mut src_info)
+        != ANDROID_BITMAP_RESULT_SUCCESS
+        || AndroidBitmap_getInfo(raw_env, dst_bitmap.as_raw(), &mut dst_info)
+            != ANDROID_BITMAP_RESULT_SUCCESS
+    {
+        return JNI_FALSE;
+    }
+    if src_info.format != ANDROID_BITMAP_FORMAT_A_8
+        || dst_info.format != ANDROID_BITMAP_FORMAT_RGBA_8888
+        || src_info.width != dst_info.width
+        || src_info.height != dst_info.height
+        || src_info.width == 0
+        || src_info.height == 0
+        || src_info.stride < src_info.width
+        || dst_info.stride < dst_info.width * 4
+    {
+        return JNI_FALSE;
+    }
+
+    let mut src_ptr: *mut c_void = std::ptr::null_mut();
+    let mut dst_ptr: *mut c_void = std::ptr::null_mut();
+    if AndroidBitmap_lockPixels(raw_env, src_bitmap.as_raw(), &mut src_ptr)
+        != ANDROID_BITMAP_RESULT_SUCCESS
+        || src_ptr.is_null()
+    {
+        return JNI_FALSE;
+    }
+    if AndroidBitmap_lockPixels(raw_env, dst_bitmap.as_raw(), &mut dst_ptr)
+        != ANDROID_BITMAP_RESULT_SUCCESS
+        || dst_ptr.is_null()
+    {
+        AndroidBitmap_unlockPixels(raw_env, src_bitmap.as_raw());
+        return JNI_FALSE;
+    }
+
+    let src_slice = std::slice::from_raw_parts(
+        src_ptr as *const u8,
+        (src_info.height * src_info.stride) as usize,
+    );
+    let dst_slice = std::slice::from_raw_parts_mut(
+        dst_ptr as *mut u8,
+        (dst_info.height * dst_info.stride) as usize,
+    );
+    expand_alpha8_to_rgba8888(
+        src_slice,
+        dst_slice,
+        src_info.width,
+        src_info.height,
+        src_info.stride,
+        dst_info.stride,
+    );
+
+    AndroidBitmap_unlockPixels(raw_env, dst_bitmap.as_raw());
+    AndroidBitmap_unlockPixels(raw_env, src_bitmap.as_raw());
+    JNI_TRUE
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_org_telegram_messenger_Utilities_extractAlpha<'local>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    src_bitmap: JObject<'local>,
+    dst_bitmap: JObject<'local>,
+) -> jboolean {
+    if src_bitmap.is_null()
+        || dst_bitmap.is_null()
+        || env.is_same_object(&src_bitmap, &dst_bitmap).unwrap_or(false)
+    {
+        return JNI_FALSE;
+    }
+    let raw_env = env.get_raw();
+    let mut src_info = AndroidBitmapInfo::default();
+    let mut dst_info = AndroidBitmapInfo::default();
+    if AndroidBitmap_getInfo(raw_env, src_bitmap.as_raw(), &mut src_info)
+        != ANDROID_BITMAP_RESULT_SUCCESS
+        || AndroidBitmap_getInfo(raw_env, dst_bitmap.as_raw(), &mut dst_info)
+            != ANDROID_BITMAP_RESULT_SUCCESS
+    {
+        return JNI_FALSE;
+    }
+    if src_info.format != ANDROID_BITMAP_FORMAT_RGBA_8888
+        || dst_info.format != ANDROID_BITMAP_FORMAT_A_8
+        || src_info.width != dst_info.width
+        || src_info.height != dst_info.height
+        || src_info.width == 0
+        || src_info.height == 0
+        || src_info.stride < src_info.width * 4
+        || dst_info.stride < dst_info.width
+    {
+        return JNI_FALSE;
+    }
+
+    let mut src_ptr: *mut c_void = std::ptr::null_mut();
+    let mut dst_ptr: *mut c_void = std::ptr::null_mut();
+    if AndroidBitmap_lockPixels(raw_env, src_bitmap.as_raw(), &mut src_ptr)
+        != ANDROID_BITMAP_RESULT_SUCCESS
+        || src_ptr.is_null()
+    {
+        return JNI_FALSE;
+    }
+    if AndroidBitmap_lockPixels(raw_env, dst_bitmap.as_raw(), &mut dst_ptr)
+        != ANDROID_BITMAP_RESULT_SUCCESS
+        || dst_ptr.is_null()
+    {
+        AndroidBitmap_unlockPixels(raw_env, src_bitmap.as_raw());
+        return JNI_FALSE;
+    }
+
+    let src_slice = std::slice::from_raw_parts(
+        src_ptr as *const u8,
+        (src_info.height * src_info.stride) as usize,
+    );
+    let dst_slice = std::slice::from_raw_parts_mut(
+        dst_ptr as *mut u8,
+        (dst_info.height * dst_info.stride) as usize,
+    );
+    extract_alpha_rgba_to_a8(
+        src_slice,
+        dst_slice,
+        src_info.width,
+        src_info.height,
+        src_info.stride,
+        dst_info.stride,
+    );
+
+    AndroidBitmap_unlockPixels(raw_env, dst_bitmap.as_raw());
+    AndroidBitmap_unlockPixels(raw_env, src_bitmap.as_raw());
+    JNI_TRUE
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_org_telegram_messenger_Utilities_drawReplyLinePattern<'local>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    bitmap: JObject<'local>,
+    color1: jint,
+    color2: jint,
+    color3: jint,
+    bar_height: jint,
+    has_color3: jboolean,
+) -> jboolean {
+    if bitmap.is_null() {
+        return JNI_FALSE;
+    }
+    let raw_env = env.get_raw();
+    let mut info = AndroidBitmapInfo::default();
+    if AndroidBitmap_getInfo(raw_env, bitmap.as_raw(), &mut info) != ANDROID_BITMAP_RESULT_SUCCESS
+    {
+        return JNI_FALSE;
+    }
+    if info.format != ANDROID_BITMAP_FORMAT_RGBA_8888
+        || info.width == 0
+        || info.height == 0
+        || info.height > 256
+        || info.width > info.height
+        || info.stride < info.width * 4
+        || bar_height <= 0
+        || (bar_height as u32) > info.height
+    {
+        return JNI_FALSE;
+    }
+
+    let mut pixels_ptr: *mut c_void = std::ptr::null_mut();
+    if AndroidBitmap_lockPixels(raw_env, bitmap.as_raw(), &mut pixels_ptr)
+        != ANDROID_BITMAP_RESULT_SUCCESS
+        || pixels_ptr.is_null()
+    {
+        return JNI_FALSE;
+    }
+    let slice = std::slice::from_raw_parts_mut(
+        pixels_ptr as *mut u8,
+        (info.height * info.stride) as usize,
+    );
+    draw_reply_line_pattern_rgba(
+        slice,
+        info.width,
+        info.height,
+        info.stride,
+        color1,
+        color2,
+        color3,
+        bar_height as u32,
+        has_color3 != 0,
+    );
+    AndroidBitmap_unlockPixels(raw_env, bitmap.as_raw());
     JNI_TRUE
 }

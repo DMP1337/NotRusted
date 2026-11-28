@@ -485,4 +485,42 @@ mod tests {
         image_native::copy_bitmap_rows(&px, 16, &mut dst, 16, 16, 4);
         assert_eq!(px, dst);
     }
+
+    #[test]
+    fn test_image_softlight_alpha_avg_and_reply_pattern() {
+        let in_px = [100u8, 150, 200, 255].repeat(4);
+        let mut out_px = vec![0u8; 16];
+        image_native::apply_soft_light_rgba(&in_px, &mut out_px, 2, 2, 8, 8, 0xFF804020);
+        assert_eq!(out_px[3], 255);
+
+        let mut inv_out = vec![0u8; 16];
+        image_native::apply_alpha_invert(&in_px, &mut inv_out, 2, 2, 8, 8, true, 255);
+        assert_eq!(inv_out[3], 0);
+
+        let avg = image_native::average_bitmap_color_rgba(&in_px, 8, 0, 0, 2, 2);
+        assert_eq!(avg as u32, 0xFF6496C8);
+
+        let a8 = [42u8; 4];
+        let mut expanded = vec![0u8; 16];
+        image_native::expand_alpha8_to_rgba8888(&a8, &mut expanded, 2, 2, 2, 8);
+        assert_eq!(&expanded[0..4], &[0, 0, 0, 42]);
+
+        let mut extracted = vec![0u8; 4];
+        image_native::extract_alpha_rgba_to_a8(&expanded, &mut extracted, 2, 2, 8, 2);
+        assert_eq!(extracted, a8);
+
+        let mut reply = vec![0u8; 4 * 4 * 4];
+        image_native::draw_reply_line_pattern_rgba(
+            &mut reply,
+            4,
+            4,
+            16,
+            0xFF112233u32 as i32,
+            0xFF445566u32 as i32,
+            0xFF778899u32 as i32,
+            1,
+            true,
+        );
+        assert_eq!(reply[3], 255);
+    }
 }

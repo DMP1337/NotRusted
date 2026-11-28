@@ -238,7 +238,6 @@ add_library(${NATIVE_LIB} SHARED
         jni.c
         audio.c
         webm_encoder.c
-        image.cpp
         intro/IntroRenderer.c
         utilities.cpp
         gifvideo.cpp
@@ -372,7 +371,14 @@ target_link_options(${NATIVE_LIB} PRIVATE
     "-Wl,-u,Java_org_telegram_utils_recorder_audio_AudioNoiseSuppressor_nProcess"
     "-Wl,-u,Java_org_telegram_utils_recorder_audio_AudioNoiseSuppressor_nDestroy"
     "-Wl,-u,Java_org_telegram_messenger_Utilities_generateQrBackdrop"
-    "-Wl,-u,Java_org_telegram_messenger_Utilities_copyBitmaps")
+    "-Wl,-u,Java_org_telegram_messenger_Utilities_copyBitmaps"
+    "-Wl,-u,Java_org_telegram_messenger_Utilities_applySoftLight"
+    "-Wl,-u,Java_org_telegram_messenger_Utilities_applyAlphaInvert"
+    "-Wl,-u,Java_org_telegram_messenger_Utilities_nLibyuvARGBSaleBitmap"
+    "-Wl,-u,Java_org_telegram_messenger_Utilities_averageBitmapColor"
+    "-Wl,-u,Java_org_telegram_messenger_Utilities_expandAlphaToBlack"
+    "-Wl,-u,Java_org_telegram_messenger_Utilities_extractAlpha"
+    "-Wl,-u,Java_org_telegram_messenger_Utilities_drawReplyLinePattern")
 target_link_libraries(${NATIVE_LIB}
         -Wl,--whole-archive rnnoise openh264 voipandroid -Wl,--no-whole-archive
         webrtc_absl
