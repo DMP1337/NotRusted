@@ -1,7 +1,7 @@
 use jni::objects::{JByteBuffer, JClass, JShortArray, JString};
 use jni::sys::{jboolean, jbyteArray, jint, jlong, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
-use std::ffi::{c_char, c_int, c_void, CString};
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
 
 #[cfg(target_os = "android")]
 extern "C" {
@@ -369,4 +369,120 @@ pub unsafe extern "system" fn Java_org_telegram_utils_recorder_audio_AudioRecord
     path: JString<'local>,
 ) -> jbyteArray {
     Java_org_telegram_messenger_MediaController_getWaveform(env, class, path)
+}
+
+// ============================================================================
+// Ogg/Opus Header & Comment Packet Builders (audio.c)
+// ============================================================================
+
+pub fn opus_header_to_packet_rust(
+    channels: u8,
+    preskip: u16,
+    input_sample_rate: u32,
+    gain: u16,
+    channel_mapping: u8,
+    nb_streams: u8,
+    nb_coupled: u8,
+    stream_map: &[u8],
+) -> Vec<u8> {
+    let mut pkt = Vec::with_capacity(21 + channels as usize);
+    pkt.extend_from_slice(b"OpusHead");
+    pkt.push(1); // version
+    pkt.push(channels);
+    pkt.extend_from_slice(&preskip.to_le_bytes());
+    pkt.extend_from_slice(&input_sample_rate.to_le_bytes());
+    pkt.extend_from_slice(&gain.to_le_bytes());
+    pkt.push(channel_mapping);
+    if channel_mapping != 0 {
+        pkt.push(nb_streams);
+        pkt.push(nb_coupled);
+        for i in 0..(channels as usize) {
+            pkt.push(stream_map.get(i).copied().unwrap_or(0));
+        }
+    }
+    pkt
+}
+
+pub fn opus_comment_build_rust(vendor: &str, pad_amount: usize) -> Vec<u8> {
+    let vbytes = vendor.as_bytes();
+    let base_len = 8 + 4 + vbytes.len() + 4;
+    let total_len = if pad_amount > 0 {
+        ((base_len + pad_amount + 255) / 255) * 255 - 1
+    } else {
+        base_len
+    };
+    let mut buf = Vec::with_capacity(total_len);
+    buf.extend_from_slice(b"OpusTags");
+    buf.extend_from_slice(&(vbytes.len() as u32).to_le_bytes());
+    buf.extend_from_slice(vbytes);
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    buf.resize(total_len, 0);
+    buf
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_opus_header_to_packet(
+    channels: c_int,
+    preskip: c_int,
+    input_sample_rate: u32,
+    gain: c_int,
+    channel_mapping: c_int,
+    nb_streams: c_int,
+    nb_coupled: c_int,
+    stream_map: *const u8,
+    out_packet: *mut u8,
+    max_len: c_int,
+) -> c_int {
+    if out_packet.is_null() || max_len < 19 || channels < 0 || channels > 255 {
+        return 0;
+    }
+    let map_slice = if stream_map.is_null() {
+        &[]
+    } else {
+        std::slice::from_raw_parts(stream_map, channels as usize)
+    };
+    let pkt = opus_header_to_packet_rust(
+        channels as u8,
+        preskip as u16,
+        input_sample_rate,
+        gain as u16,
+        channel_mapping as u8,
+        nb_streams as u8,
+        nb_coupled as u8,
+        map_slice,
+    );
+    if pkt.len() > max_len as usize {
+        return 0;
+    }
+    std::ptr::copy_nonoverlapping(pkt.as_ptr(), out_packet, pkt.len());
+    pkt.len() as c_int
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_opus_comment_build(
+    vendor: *const c_char,
+    pad_amount: usize,
+    out_buf: *mut *mut u8,
+    out_len: *mut c_int,
+) -> c_int {
+    if vendor.is_null() || out_buf.is_null() || out_len.is_null() {
+        return 0;
+    }
+    let Ok(vendor_str) = CStr::from_ptr(vendor).to_str() else {
+        return 0;
+    };
+    let buf = opus_comment_build_rust(vendor_str, pad_amount);
+    let len = buf.len() as c_int;
+    let boxed = buf.into_boxed_slice();
+    *out_buf = Box::into_raw(boxed) as *mut u8;
+    *out_len = len;
+    1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_opus_comment_free(ptr: *mut u8, len: c_int) {
+    if !ptr.is_null() && len > 0 {
+        let slice_ptr = std::ptr::slice_from_raw_parts_mut(ptr, len as usize);
+        drop(Box::from_raw(slice_ptr));
+    }
 }

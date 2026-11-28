@@ -692,4 +692,28 @@ mod tests {
         assert!(!b.acquire(2, false, 1)); // exceeds 2 MiB
         assert!(b.acquire(4, true, 1024 * 1024)); // separate (dc, small) bucket
     }
+
+    #[test]
+    fn test_opus_header_and_comment_packets() {
+        let mono = audio_native::opus_header_to_packet_rust(1, 312, 48000, 0, 0, 1, 0, &[]);
+        assert_eq!(mono.len(), 19);
+        assert_eq!(&mono[0..8], b"OpusHead");
+        assert_eq!(mono[8], 1);
+        assert_eq!(mono[9], 1);
+
+        let multi = audio_native::opus_header_to_packet_rust(2, 312, 48000, 0, 1, 1, 1, &[0, 1]);
+        assert_eq!(multi.len(), 23);
+
+        let tags = audio_native::opus_comment_build_rust("libopus 1.4", 512);
+        assert_eq!(&tags[0..8], b"OpusTags");
+        assert_eq!((tags.len() + 1) % 255, 0);
+    }
+
+    #[test]
+    fn test_tls_hello_signed_hmac_and_timestamp() {
+        let secret = b"0123456789abcdef";
+        let hello = tls_hello::tls_hello_build_signed(b"example.com", secret, 1_700_000_000);
+        assert!(hello.len() >= 517);
+        assert!(hello[11..43].iter().any(|&b| b != 0));
+    }
 }

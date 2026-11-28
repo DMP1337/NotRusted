@@ -6,11 +6,14 @@
  * Copyright Nikolai Kudashov, 2015-2018.
  */
 
-#include <unistd.h>
-#include <sys/eventfd.h>
 #include "EventObject.h"
 #include "Connection.h"
 #include "Timer.h"
+
+extern "C" {
+void notrusted_drain_pipe(int32_t fd);
+void notrusted_drain_eventfd(int32_t fd);
+}
 
 EventObject::EventObject(void *object, EventObjectType type) {
     eventObject = object;
@@ -31,17 +34,12 @@ void EventObject::onEvent(uint32_t events) {
         }
         case EventObjectTypePipe: {
             int *pipe = (int *) eventObject;
-            char ch;
-            ssize_t size = 1;
-            while (size > 0) {
-                size = read(pipe[0], &ch, 1);
-            }
+            notrusted_drain_pipe(pipe[0]);
             break;
         }
         case EventObjectTypeEvent: {
             int *eventFd = (int *) eventObject;
-            uint64_t count;
-            eventfd_read(eventFd[0], &count);
+            notrusted_drain_eventfd(eventFd[0]);
             break;
         }
         default:

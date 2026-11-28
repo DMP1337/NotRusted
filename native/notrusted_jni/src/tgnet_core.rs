@@ -1249,3 +1249,29 @@ pub unsafe extern "C" fn notrusted_budget_acquire(
         (&mut *(ptr as *mut DownloadBudget)).acquire(dc, small, bytes)
     }
 }
+
+// ============================================================================
+// Pipe / EventFD Drain FFI (tgnet/EventObject.cpp)
+// ============================================================================
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_drain_pipe(fd: i32) {
+    #[cfg(unix)]
+    {
+        let mut ch: u8 = 0;
+        while libc::read(fd, &mut ch as *mut u8 as *mut c_void, 1) > 0 {}
+    }
+    #[cfg(not(unix))]
+    let _ = fd;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_drain_eventfd(fd: i32) {
+    #[cfg(unix)]
+    {
+        let mut count: u64 = 0;
+        let _ = libc::read(fd, &mut count as *mut u64 as *mut c_void, 8);
+    }
+    #[cfg(not(unix))]
+    let _ = fd;
+}

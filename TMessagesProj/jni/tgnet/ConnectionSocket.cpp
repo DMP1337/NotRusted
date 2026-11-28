@@ -30,7 +30,7 @@
 #include "NativeByteBuffer.h"
 #include "BuffersStorage.h"
 #include "Connection.h"
-extern "C" uint32_t notrusted_tls_hello_write(const uint8_t *domain, uint32_t domain_len, uint8_t *out_buf, uint32_t out_cap);
+extern "C" uint32_t notrusted_tls_hello_build_signed(const uint8_t *domain, uint32_t domain_len, const uint8_t *secret, uint32_t secret_len, int32_t current_time, uint8_t *out_buf, uint32_t out_cap);
 #include <random>
 
 #ifndef EPOLLRDHUP
@@ -513,15 +513,16 @@ void ConnectionSocket::onEvent(uint32_t events) {
                         lastEventTime = ConnectionsManager::getInstance(instanceNum).getCurrentTimeMonotonicMillis();
                         tlsHashMismatch = false;
                         proxyAuthState = 11;
-                        uint32_t size = notrusted_tls_hello_write((const uint8_t *) currentSecretDomain.data(), (uint32_t) currentSecretDomain.size(), tempBuffer->bytes, 64 * 1024);
-                        uint32_t outLength;
-                        HMAC(EVP_sha256(), currentSecret.data(), currentSecret.size(), tempBuffer->bytes, size, tempBuffer->bytes + 64 * 1024, &outLength);
-
                         int32_t currentTime = ConnectionsManager::getInstance(instanceNum).getCurrentTime();
-                        int32_t old = ((int32_t *) (tempBuffer->bytes + 64 * 1024 + 28))[0];
-                        ((int32_t *) (tempBuffer->bytes + 64 * 1024 + 28))[0] = old ^ currentTime;
-
-                        memcpy(tempBuffer->bytes + 11, tempBuffer->bytes + 64 * 1024, 32);
+                        uint32_t size = notrusted_tls_hello_build_signed(
+                                (const uint8_t *) currentSecretDomain.data(),
+                                (uint32_t) currentSecretDomain.size(),
+                                (const uint8_t *) currentSecret.data(),
+                                (uint32_t) currentSecret.size(),
+                                currentTime,
+                                tempBuffer->bytes,
+                                64 * 1024
+                        );
                         bytesRead = 0;
 
                         if (send(socketFd, tempBuffer->bytes, size, 0) < 0) {

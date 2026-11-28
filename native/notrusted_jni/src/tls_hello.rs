@@ -1,6 +1,8 @@
+use hmac::{Hmac, Mac};
 use jni::objects::{JClass, JString};
 use jni::sys::jbyteArray;
 use jni::JNIEnv;
+use sha2::Sha256;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(target_os = "android")]
@@ -476,6 +478,54 @@ pub unsafe extern "C" fn notrusted_tls_hello_write(
         std::slice::from_raw_parts(domain, domain_len as usize)
     };
     let hello = tls_hello_generate(dom);
+    if hello.len() > out_cap as usize {
+        return 0;
+    }
+    std::ptr::copy_nonoverlapping(hello.as_ptr(), out_buf, hello.len());
+    hello.len() as u32
+}
+
+pub fn tls_hello_build_signed(domain: &[u8], secret: &[u8], current_time: i32) -> Vec<u8> {
+    let mut hello = tls_hello_generate(domain);
+    if hello.len() >= 43 {
+        type HmacSha256 = Hmac<Sha256>;
+        if let Ok(mut mac) = HmacSha256::new_from_slice(secret) {
+            mac.update(&hello);
+            let mut digest = mac.finalize().into_bytes();
+            let t_bytes = current_time.to_le_bytes();
+            for i in 0..4 {
+                digest[28 + i] ^= t_bytes[i];
+            }
+            hello[11..43].copy_from_slice(&digest[0..32]);
+        }
+    }
+    hello
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_tls_hello_build_signed(
+    domain: *const u8,
+    domain_len: u32,
+    secret: *const u8,
+    secret_len: u32,
+    current_time: i32,
+    out_buf: *mut u8,
+    out_cap: u32,
+) -> u32 {
+    if out_buf.is_null() {
+        return 0;
+    }
+    let dom = if domain.is_null() || domain_len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(domain, domain_len as usize)
+    };
+    let sec = if secret.is_null() || secret_len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(secret, secret_len as usize)
+    };
+    let hello = tls_hello_build_signed(dom, sec, current_time);
     if hello.len() > out_cap as usize {
         return 0;
     }
