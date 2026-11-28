@@ -32,6 +32,8 @@ bool notrusted_is_good_prime(const uint8_t *p, uint32_t p_len, uint32_t g);
 bool notrusted_is_good_ga_gb(const uint8_t *ga, uint32_t ga_len, const uint8_t *p, uint32_t p_len);
 uint32_t notrusted_mod_exp(const uint8_t *base, uint32_t base_len, const uint8_t *exp, uint32_t exp_len, const uint8_t *modulus, uint32_t mod_len, uint8_t *out, uint32_t out_cap);
 bool notrusted_handshake_kdf(const uint8_t *new_nonce, uint32_t new_nonce_len, const uint8_t *server_nonce, uint32_t server_nonce_len, uint8_t *out64);
+bool notrusted_rsa_pad_encrypt(const uint8_t *inner_data, uint32_t inner_len, const uint8_t *pem_key, uint32_t pem_len, uint8_t *out_256);
+bool notrusted_handshake_verify_dh_gen(const uint8_t *new_nonce, uint32_t new_nonce_len, const uint8_t *auth_key, uint32_t auth_key_len, uint8_t tag, const uint8_t *expected_hash16, int64_t *out_auth_key_id);
 }
 
 thread_local static std::vector<std::string> serverPublicKeys;
@@ -353,87 +355,24 @@ void Handshake::processHandshakeResponse_resPQ(TLObject *message, int64_t messag
             beginHandshake(false);
             return;
         }
-        uint32_t keySize = 32;
-        uint32_t ivSize = 32;
-        uint32_t paddedDataSize = 192;
-        uint32_t encryptedDataSize = keySize + paddedDataSize + SHA256_DIGEST_LENGTH;
-        uint32_t additionalSize = innerDataSize < paddedDataSize ? paddedDataSize - innerDataSize : 0;
-        NativeByteBuffer *innerDataBuffer = BuffersStorage::getInstance().getFreeBuffer(encryptedDataSize + paddedDataSize + ivSize + SHA256_DIGEST_LENGTH + 256);
-
-        innerDataBuffer->position(encryptedDataSize);
+        NativeByteBuffer *innerDataBuffer = BuffersStorage::getInstance().getFreeBuffer(innerDataSize);
         innerData->serializeToStream(innerDataBuffer);
         delete innerData;
 
-        BIO *keyBio = BIO_new(BIO_s_mem());
-        BIO_write(keyBio, key.c_str(), (int) key.length());
-        RSA *rsaKey = PEM_read_bio_RSAPublicKey(keyBio, nullptr, nullptr, nullptr);
-        BIO_free(keyBio);
-
-        while (true) {
-            RAND_bytes(innerDataBuffer->bytes() + encryptedDataSize + innerDataSize, additionalSize);
-            for (uint32_t i = 0; i < paddedDataSize; i++) {
-                innerDataBuffer->bytes()[keySize + i] = innerDataBuffer->bytes()[encryptedDataSize + paddedDataSize - i - 1];
-            }
-
-            RAND_bytes(innerDataBuffer->bytes(), keySize);
-            SHA256_CTX sha256Ctx;
-            SHA256_Init(&sha256Ctx);
-            SHA256_Update(&sha256Ctx, innerDataBuffer->bytes(), keySize);
-            SHA256_Update(&sha256Ctx, innerDataBuffer->bytes() + encryptedDataSize, paddedDataSize);
-            SHA256_Final(innerDataBuffer->bytes() + keySize + paddedDataSize, &sha256Ctx);
-
-            memset(innerDataBuffer->bytes() + encryptedDataSize + paddedDataSize, 0, ivSize);
-            Datacenter::aesIgeEncryption(innerDataBuffer->bytes() + keySize, innerDataBuffer->bytes(), innerDataBuffer->bytes() + encryptedDataSize + paddedDataSize, true, true, paddedDataSize + SHA256_DIGEST_LENGTH);
-
-            SHA256_Init(&sha256Ctx);
-            SHA256_Update(&sha256Ctx, innerDataBuffer->bytes() + keySize, paddedDataSize + SHA256_DIGEST_LENGTH);
-            SHA256_Final(innerDataBuffer->bytes() + encryptedDataSize + paddedDataSize + ivSize, &sha256Ctx);
-
-            for (uint32_t i = 0; i < keySize; i++) {
-                innerDataBuffer->bytes()[i] ^= innerDataBuffer->bytes()[encryptedDataSize + paddedDataSize + ivSize + i];
-            }
-
-            bool ok = false;
-            uint32_t offset = encryptedDataSize + paddedDataSize + ivSize + SHA256_DIGEST_LENGTH;
-            const BIGNUM *n = NULL;
-            RSA_get0_key(rsaKey, &n, NULL, NULL);
-            size_t resLen = BN_bn2bin(n, innerDataBuffer->bytes() + offset);
-            const auto shift = (256 - resLen);
-
-            for (auto i = 0; i != 256; ++i) {
-                const auto a = innerDataBuffer->bytes()[i];
-                const auto b = (i < shift) ? 0 : innerDataBuffer->bytes()[offset + i - shift];
-                if (a > b) {
-                    break;
-                } else if (a < b) {
-                    ok = true;
-                    break;
-                }
-            }
-            if (ok) {
-                break;
-            }
-        }
-
-        if (bnContext == nullptr) {
-            bnContext = BN_CTX_new();
-        }
-        BIGNUM *a = BN_bin2bn(innerDataBuffer->bytes(), encryptedDataSize, nullptr);
-        BIGNUM *r = BN_new();
-        const BIGNUM *n = NULL;
-        const BIGNUM *e = NULL;
-        RSA_get0_key(rsaKey, &n, &e, NULL);
-        BN_mod_exp(r, a, e, n, bnContext);
-        uint32_t size = BN_num_bytes(r);
-        auto rsaEncryptedData = new ByteArray(size >= 256 ? size : 256);
-        BN_bn2bin(r, rsaEncryptedData->bytes + (size < 256 ? (256 - size) : 0));
-        if (256 - size > 0) {
-            memset(rsaEncryptedData->bytes, 0, 256 - size);
-        }
-        BN_free(a);
-        BN_free(r);
-        RSA_free(rsaKey);
+        auto rsaEncryptedData = new ByteArray(256);
+        bool rsaOk = notrusted_rsa_pad_encrypt(
+                innerDataBuffer->bytes(),
+                innerDataSize,
+                (const uint8_t *) key.data(),
+                (uint32_t) key.length(),
+                rsaEncryptedData->bytes);
         innerDataBuffer->reuse();
+        if (!rsaOk) {
+            delete rsaEncryptedData;
+            if (LOGS_ENABLED) DEBUG_E("account%u dc%u handshake: rsa_pad_encrypt failed, type = %d", currentDatacenter->instanceNum, currentDatacenter->datacenterId, handshakeType);
+            beginHandshake(false);
+            return;
+        }
 
         request->encrypted_data = std::unique_ptr<ByteArray>(rsaEncryptedData);
 
@@ -649,24 +588,19 @@ void Handshake::processHandshakeResponse_serverDHParamsAnswer(TLObject *message,
 
     sendAckRequest(messageId);
 
-    uint32_t authKeyAuxHashLength = authNewNonce->length + SHA_DIGEST_LENGTH + 1;
-    NativeByteBuffer *authKeyAuxHashBuffer = BuffersStorage::getInstance().getFreeBuffer(authKeyAuxHashLength + SHA_DIGEST_LENGTH);
-    authKeyAuxHashBuffer->writeBytes(authNewNonce);
-    SHA1(handshakeAuthKey->bytes, handshakeAuthKey->length, authKeyAuxHashBuffer->bytes() + authNewNonce->length + 1);
-
     if (typeInfo == typeid(TL_dh_gen_ok)) {
-        authKeyAuxHashBuffer->writeByte(1);
-        SHA1(authKeyAuxHashBuffer->bytes(), authKeyAuxHashLength - 12, authKeyAuxHashBuffer->bytes() + authKeyAuxHashLength);
-
-        if (memcmp(result->new_nonce_hash1->bytes, authKeyAuxHashBuffer->bytes() + authKeyAuxHashLength + SHA_DIGEST_LENGTH - 16, 16)) {
+        if (!notrusted_handshake_verify_dh_gen(
+                authNewNonce->bytes,
+                authNewNonce->length,
+                handshakeAuthKey->bytes,
+                handshakeAuthKey->length,
+                1,
+                result->new_nonce_hash1->bytes,
+                &authKeyTempPendingId)) {
             if (LOGS_ENABLED) DEBUG_E("account%u dc%u handshake: invalid DH answer nonce hash 1, type = %d", currentDatacenter->instanceNum, currentDatacenter->datacenterId, handshakeType);
-            authKeyAuxHashBuffer->reuse();
             beginHandshake(false);
         } else {
             if (LOGS_ENABLED) DEBUG_D("account%u dc%u handshake: completed, time difference = %d, type = %d", currentDatacenter->instanceNum, currentDatacenter->datacenterId, timeDifference, handshakeType);
-            authKeyAuxHashBuffer->position(authNewNonce->length + 1 + 12);
-            authKeyTempPendingId = authKeyAuxHashBuffer->readInt64(nullptr);
-            authKeyAuxHashBuffer->reuse();
 
             if (handshakeRequest != nullptr) {
                 delete handshakeRequest;
@@ -736,29 +670,35 @@ void Handshake::processHandshakeResponse_serverDHParamsAnswer(TLObject *message,
             }
         }
     } else if (typeInfo == typeid(TL_dh_gen_retry)) {
-        authKeyAuxHashBuffer->writeByte(2);
-        SHA1(authKeyAuxHashBuffer->bytes(), authKeyAuxHashLength - 12, authKeyAuxHashBuffer->bytes() + authKeyAuxHashLength);
-
-        if (memcmp(result->new_nonce_hash2->bytes, authKeyAuxHashBuffer->bytes() + authKeyAuxHashLength + SHA_DIGEST_LENGTH - 16, 16)) {
+        if (!notrusted_handshake_verify_dh_gen(
+                authNewNonce->bytes,
+                authNewNonce->length,
+                handshakeAuthKey->bytes,
+                handshakeAuthKey->length,
+                2,
+                result->new_nonce_hash2->bytes,
+                nullptr)) {
             if (LOGS_ENABLED) DEBUG_E("account%u dc%u handshake: invalid DH answer nonce hash 2, type = %d", currentDatacenter->instanceNum, currentDatacenter->datacenterId, handshakeType);
             beginHandshake(false);
         } else {
             if (LOGS_ENABLED) DEBUG_D("account%u dc%u handshake: retry DH, type = %d", currentDatacenter->instanceNum, currentDatacenter->datacenterId, handshakeType);
             beginHandshake(false);
         }
-        authKeyAuxHashBuffer->reuse();
     } else if (typeInfo == typeid(TL_dh_gen_fail)) {
-        authKeyAuxHashBuffer->writeByte(3);
-        SHA1(authKeyAuxHashBuffer->bytes(), authKeyAuxHashLength - 12, authKeyAuxHashBuffer->bytes() + authKeyAuxHashLength);
-
-        if (memcmp(result->new_nonce_hash3->bytes, authKeyAuxHashBuffer->bytes() + authKeyAuxHashLength + SHA_DIGEST_LENGTH - 16, 16)) {
+        if (!notrusted_handshake_verify_dh_gen(
+                authNewNonce->bytes,
+                authNewNonce->length,
+                handshakeAuthKey->bytes,
+                handshakeAuthKey->length,
+                3,
+                result->new_nonce_hash3->bytes,
+                nullptr)) {
             if (LOGS_ENABLED) DEBUG_E("account%u dc%u handshake: invalid DH answer nonce hash 3, type = %d", currentDatacenter->instanceNum, currentDatacenter->datacenterId, handshakeType);
             beginHandshake(false);
         } else {
             if (LOGS_ENABLED) DEBUG_E("account%u dc%u handshake: server declined DH params, type = %d", currentDatacenter->instanceNum, currentDatacenter->datacenterId, handshakeType);
             beginHandshake(false);
         }
-        authKeyAuxHashBuffer->reuse();
     }
 }
 

@@ -533,6 +533,68 @@ pub unsafe extern "C" fn notrusted_tls_hello_build_signed(
     hello.len() as u32
 }
 
+pub fn tls_verify_server_hello(buf: &[u8], client_random: &[u8; 32], secret: &[u8]) -> i32 {
+    if buf.len() < 16 {
+        return 0;
+    }
+    if &buf[0..3] != b"\x16\x03\x03" {
+        return -1;
+    }
+    let len1 = u16::from_be_bytes([buf[3], buf[4]]) as usize;
+    if len1 > 65536 - 5 {
+        return -1;
+    }
+    if buf.len() < 5 + len1 + 11 {
+        return 0;
+    }
+    if &buf[5 + len1..5 + len1 + 9] != b"\x14\x03\x03\x00\x01\x01\x17\x03\x03" {
+        return -1;
+    }
+    let len2 = u16::from_be_bytes([buf[5 + 9 + len1], buf[5 + 10 + len1]]) as usize;
+    if len2 > 65536 - len1 - 5 - 11 {
+        return -1;
+    }
+    if buf.len() < len2 + len1 + 5 + 11 {
+        return 0;
+    }
+    let server_random = &buf[11..43];
+    type HmacSha256 = Hmac<Sha256>;
+    let Ok(mut mac) = HmacSha256::new_from_slice(secret) else {
+        return -2;
+    };
+    mac.update(client_random);
+    mac.update(&buf[0..11]);
+    mac.update(&[0u8; 32]);
+    mac.update(&buf[43..]);
+    let expected = mac.finalize().into_bytes();
+    if expected.as_slice() == server_random {
+        1
+    } else {
+        -2
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_tls_verify_server_hello(
+    buf: *const u8,
+    buf_len: u32,
+    client_random_32: *const u8,
+    secret: *const u8,
+    secret_len: u32,
+) -> i32 {
+    if buf.is_null() || client_random_32.is_null() {
+        return -1;
+    }
+    let slice = std::slice::from_raw_parts(buf, buf_len as usize);
+    let cr: &[u8; 32] = &*(client_random_32 as *const [u8; 32]);
+    let sec = if secret.is_null() || secret_len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(secret, secret_len as usize)
+    };
+    tls_verify_server_hello(slice, cr, sec)
+}
+
 #[no_mangle]
 pub unsafe extern "system" fn Java_org_telegram_tgnet_ConnectionsManager_nativeTestGenerateClientHello<
     'local,

@@ -816,4 +816,87 @@ mod tests {
             tgnet_crypto::notrusted_ctr_free(dec_ptr);
         }
     }
+
+    #[test]
+    fn test_pkcs1_pem_parse_and_rsa_pad_encrypt() {
+        let pem = "-----BEGIN RSA PUBLIC KEY-----\n\
+MIIBCgKCAQEAyr+18Rex2ohtVy8sroGPBwXD3DOoKCSpjDqYoXgCqB7ioln4eDCF\n\
+fOBUlfXUEvM/fnKCpF46VkAftlb4VuPDeQSS/ZxZYEGqHaywlroVnXHIjgqoxiAd\n\
+192xRGreuXIaUKmkwlM9JID9WS2jUsTpzQ91L8MEPLJ/4zrBwZua8W5fECwCCh2c\n\
+9G5IzzBm+otMS/YKwmR1olzRCyEkyAEjXWqBI9Ftv5eG8m0VkBzOG655WIYdyV0H\n\
+fDK/NWcvGqa0w/nriMD6mDjKOryamw0OP9QuYgMN0C9xMW9y8SmP4h92OAWodTYg\n\
+Y1hZCxdv6cs5UnW9+PWvS+WIbkh+GaWYxwIDAQAB\n\
+-----END RSA PUBLIC KEY-----";
+        let (n, e) = tgnet_crypto::parse_pkcs1_rsa_pubkey_pem(pem).unwrap();
+        assert_eq!(n.len(), 256);
+        assert_eq!(e, vec![0x01, 0x00, 0x01]);
+
+        let inner = [0x5Au8; 64];
+        let enc = tgnet_crypto::rsa_pad_encrypt(&inner, pem).unwrap();
+        assert_eq!(enc.len(), 256);
+        assert!(enc.iter().any(|&b| b != 0));
+    }
+
+    #[test]
+    fn test_handshake_verify_dh_gen() {
+        let new_nonce = [0xABu8; 32];
+        let auth_key = [0xCDu8; 256];
+        let ak_sha1 = tgnet_crypto::sha1(&auth_key);
+        let expected_id = i64::from_le_bytes(ak_sha1[12..20].try_into().unwrap());
+        let mut check_in = Vec::new();
+        check_in.extend_from_slice(&new_nonce);
+        check_in.push(1);
+        check_in.extend_from_slice(&ak_sha1[0..8]);
+        let check = tgnet_crypto::sha1(&check_in);
+        let mut hash16 = [0u8; 16];
+        hash16.copy_from_slice(&check[4..20]);
+
+        assert_eq!(
+            tgnet_crypto::handshake_verify_dh_gen(&new_nonce, &auth_key, 1, &hash16),
+            Some(expected_id)
+        );
+        assert_eq!(
+            tgnet_crypto::handshake_verify_dh_gen(&new_nonce, &auth_key, 2, &hash16),
+            None
+        );
+    }
+
+    #[test]
+    fn test_tls_verify_server_hello_and_socks5_builders() {
+        use hmac::{Hmac, Mac};
+        use sha2::Sha256;
+        let secret = b"0123456789abcdef";
+        let client_random = [0x77u8; 32];
+        // Minimal valid TLS ServerHello + ChangeCipherSpec + ApplicationData
+        let mut pkt = Vec::new();
+        pkt.extend_from_slice(b"\x16\x03\x03\x00\x26"); // len1 = 38 (6 + 32)
+        pkt.extend_from_slice(&[0u8; 6]); // bytes 5..11
+        pkt.extend_from_slice(&[0u8; 32]); // bytes 11..43 (zeroed for HMAC)
+        pkt.extend_from_slice(b"\x14\x03\x03\x00\x01\x01\x17\x03\x03\x00\x04"); // len2 = 4
+        pkt.extend_from_slice(b"test");
+        let mut mac = <Hmac<Sha256>>::new_from_slice(secret).unwrap();
+        mac.update(&client_random);
+        mac.update(&pkt);
+        let digest = mac.finalize().into_bytes();
+        pkt[11..43].copy_from_slice(&digest[0..32]);
+
+        assert_eq!(tls_hello::tls_verify_server_hello(&pkt, &client_random, secret), 1);
+        assert_eq!(tls_hello::tls_verify_server_hello(&pkt[..10], &client_random, secret), 0);
+        assert_eq!(tls_hello::tls_verify_server_hello(&pkt, &client_random, b"wrong_secret_123"), -2);
+        let mut bad = pkt.clone();
+        bad[0] = 0x15;
+        assert_eq!(tls_hello::tls_verify_server_hello(&bad, &client_random, secret), -1);
+
+        let mut out = [0u8; 32];
+        unsafe {
+            let n1 = tgnet_core::notrusted_socks5_build_auth(b"usr".as_ptr(), 3, b"pw".as_ptr(), 2, out.as_mut_ptr());
+            assert_eq!(n1, 8);
+            assert_eq!(&out[..8], b"\x01\x03usr\x02pw");
+
+            let ip4 = [127u8, 0, 0, 1];
+            let n2 = tgnet_core::notrusted_socks5_build_connect(false, ip4.as_ptr(), 443, out.as_mut_ptr());
+            assert_eq!(n2, 10);
+            assert_eq!(&out[..10], &[0x05, 0x01, 0x00, 0x01, 127, 0, 0, 1, 0x01, 0xbb]);
+        }
+    }
 }

@@ -1280,7 +1280,7 @@ pub unsafe extern "C" fn notrusted_drain_eventfd(fd: i32) {
 // Obfuscated2 Init & CTR Stream Setup (tgnet/Connection.cpp)
 // ============================================================================
 
-fn fill_os_random(buf: &mut [u8]) -> bool {
+pub(crate) fn fill_os_random(buf: &mut [u8]) -> bool {
     #[cfg(unix)]
     {
         use std::io::Read;
@@ -1397,4 +1397,57 @@ pub unsafe extern "C" fn notrusted_obfuscated2_init(
     *out_enc_ctr = Box::into_raw(enc_ctr) as *mut c_void;
     *out_dec_ctr = Box::into_raw(dec_ctr) as *mut c_void;
     true
+}
+
+// ============================================================================
+// SOCKS5 Handshake Packet Builders (tgnet/ConnectionSocket.cpp)
+// ============================================================================
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_socks5_build_auth(
+    user: *const u8,
+    user_len: u8,
+    pass: *const u8,
+    pass_len: u8,
+    out: *mut u8,
+) -> u32 {
+    if out.is_null() {
+        return 0;
+    }
+    let ul = user_len as usize;
+    let pl = pass_len as usize;
+    let slice = std::slice::from_raw_parts_mut(out, 3 + ul + pl);
+    slice[0] = 0x01;
+    slice[1] = user_len;
+    if ul > 0 && !user.is_null() {
+        std::ptr::copy_nonoverlapping(user, slice[2..].as_mut_ptr(), ul);
+    }
+    slice[2 + ul] = pass_len;
+    if pl > 0 && !pass.is_null() {
+        std::ptr::copy_nonoverlapping(pass, slice[3 + ul..].as_mut_ptr(), pl);
+    }
+    (3 + ul + pl) as u32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_socks5_build_connect(
+    is_ipv6: bool,
+    ip_bytes: *const u8,
+    port_host: u16,
+    out: *mut u8,
+) -> u32 {
+    if ip_bytes.is_null() || out.is_null() {
+        return 0;
+    }
+    let ip_len = if is_ipv6 { 16usize } else { 4usize };
+    let slice = std::slice::from_raw_parts_mut(out, 4 + ip_len + 2);
+    slice[0] = 0x05;
+    slice[1] = 0x01;
+    slice[2] = 0x00;
+    slice[3] = if is_ipv6 { 0x04 } else { 0x01 };
+    std::ptr::copy_nonoverlapping(ip_bytes, slice[4..].as_mut_ptr(), ip_len);
+    let port_be = port_host.to_be_bytes();
+    slice[4 + ip_len] = port_be[0];
+    slice[4 + ip_len + 1] = port_be[1];
+    (4 + ip_len + 2) as u32
 }

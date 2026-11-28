@@ -10,10 +10,6 @@
 #include <algorithm>
 #include <openssl/rand.h>
 #include <openssl/sha.h>
-#include <openssl/bn.h>
-#include <openssl/pem.h>
-#include <openssl/aes.h>
-#include <openssl/aes_ige.h>
 #include <memory.h>
 #include <inttypes.h>
 #include "Datacenter.h"
@@ -28,7 +24,7 @@
 #include "Config.h"
 #include "Handshake.h"
 
-thread_local static SHA256_CTX sha256Ctx;
+extern "C" bool notrusted_decode_simple_config(uint8_t *bytes_256);
 
 Datacenter::Datacenter(int32_t instance, uint32_t id) {
     instanceNum = instance;
@@ -1443,88 +1439,19 @@ bool Datacenter::isRepeatCheckingAddresses() {
 }
 
 TL_help_configSimple *Datacenter::decodeSimpleConfig(NativeByteBuffer *buffer) {
-    TL_help_configSimple *result = nullptr;
-
     if (buffer->limit() < 256) {
-        return result;
+        return nullptr;
     }
-
-    static std::string public_key =
-            "-----BEGIN RSA PUBLIC KEY-----\n"
-                    "MIIBCgKCAQEAyr+18Rex2ohtVy8sroGPBwXD3DOoKCSpjDqYoXgCqB7ioln4eDCF\n"
-                    "fOBUlfXUEvM/fnKCpF46VkAftlb4VuPDeQSS/ZxZYEGqHaywlroVnXHIjgqoxiAd\n"
-                    "192xRGreuXIaUKmkwlM9JID9WS2jUsTpzQ91L8MEPLJ/4zrBwZua8W5fECwCCh2c\n"
-                    "9G5IzzBm+otMS/YKwmR1olzRCyEkyAEjXWqBI9Ftv5eG8m0VkBzOG655WIYdyV0H\n"
-                    "fDK/NWcvGqa0w/nriMD6mDjKOryamw0OP9QuYgMN0C9xMW9y8SmP4h92OAWodTYg\n"
-                    "Y1hZCxdv6cs5UnW9+PWvS+WIbkh+GaWYxwIDAQAB\n"
-                    "-----END RSA PUBLIC KEY-----";
-
-    BIO *keyBio = BIO_new(BIO_s_mem());
-    BIO_write(keyBio, public_key.c_str(), (int) public_key.length());
-
-    RSA *rsaKey = PEM_read_bio_RSAPublicKey(keyBio, nullptr, nullptr, nullptr);
-    if (rsaKey == nullptr) {
-        if (rsaKey == nullptr) {
-            if (LOGS_ENABLED) DEBUG_E("Invalid rsa public key");
-            return nullptr;
-        }
+    if (!notrusted_decode_simple_config(buffer->bytes())) {
+        if (LOGS_ENABLED) DEBUG_E("SimpleConfig decode/verify failed");
+        return nullptr;
     }
-
-    BIGNUM x, y;
-    uint8_t *bytes = buffer->bytes();
-    BN_CTX *bnContext = BN_CTX_new();
-    BN_init(&x);
-    BN_init(&y);
-    BN_bin2bn(bytes, 256, &x);
-
-    const BIGNUM *n = NULL;
-    const BIGNUM *e = NULL;
-    RSA_get0_key(rsaKey, &n, &e, nullptr);
-
-    if (BN_mod_exp(&y, &x, e, n, bnContext) == 1) {
-        unsigned l = 256 - BN_num_bytes(&y);
-        memset(bytes, 0, l);
-        if (BN_bn2bin(&y, bytes + l) == 256 - l) {
-            AES_KEY aeskey;
-            unsigned char iv[16];
-            memcpy(iv, bytes + 16, 16);
-            AES_set_decrypt_key(bytes, 256, &aeskey);
-            AES_cbc_encrypt(bytes + 32, bytes + 32, 256 - 32, &aeskey, iv, AES_DECRYPT);
-
-            EVP_MD_CTX ctx;
-            unsigned char sha256_out[32];
-            unsigned olen = 0;
-            EVP_MD_CTX_init(&ctx);
-            EVP_DigestInit_ex(&ctx, EVP_sha256(), NULL);
-            EVP_DigestUpdate(&ctx, bytes + 32, 256 - 32 - 16);
-            EVP_DigestFinal_ex(&ctx, sha256_out, &olen);
-            EVP_MD_CTX_cleanup(&ctx);
-            if (olen == 32) {
-                if (memcmp(bytes + 256 - 16, sha256_out, 16) == 0) {
-                    unsigned data_len = *(unsigned *) (bytes + 32);
-                    if (data_len && data_len <= 256 - 32 - 16 && !(data_len & 3)) {
-                        buffer->position(32 + 4);
-                        bool error = false;
-                        result = TL_help_configSimple::TLdeserialize(buffer, buffer->readUint32(&error), 0, error);
-                        if (error) {
-                            if (result != nullptr) {
-                                delete result;
-                                result = nullptr;
-                            }
-                        }
-                    } else {
-                        if (LOGS_ENABLED) DEBUG_E("TL data length field invalid - %d", data_len);
-                    }
-                } else {
-                    if (LOGS_ENABLED) DEBUG_E("RSA signature check FAILED (SHA256 mismatch)");
-                }
-            }
-        }
+    buffer->position(32 + 4);
+    bool error = false;
+    TL_help_configSimple *result = TL_help_configSimple::TLdeserialize(buffer, buffer->readUint32(&error), 0, error);
+    if (error && result != nullptr) {
+        delete result;
+        result = nullptr;
     }
-    BN_CTX_free(bnContext);
-    BN_free(&x);
-    BN_free(&y);
-    RSA_free(rsaKey);
-    BIO_free(keyBio);
     return result;
 }

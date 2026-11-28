@@ -15,11 +15,8 @@
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
 #include <netdb.h>
-#include <openssl/rand.h>
-#include <openssl/hmac.h>
 #include <algorithm>
 #include <utility>
-#include <openssl/bn.h>
 #include "ByteStream.h"
 #include "ConnectionSocket.h"
 #include "FileLog.h"
@@ -30,7 +27,12 @@
 #include "NativeByteBuffer.h"
 #include "BuffersStorage.h"
 #include "Connection.h"
-extern "C" uint32_t notrusted_tls_hello_build_signed(const uint8_t *domain, uint32_t domain_len, const uint8_t *secret, uint32_t secret_len, int32_t current_time, uint8_t *out_buf, uint32_t out_cap);
+extern "C" {
+uint32_t notrusted_tls_hello_build_signed(const uint8_t *domain, uint32_t domain_len, const uint8_t *secret, uint32_t secret_len, int32_t current_time, uint8_t *out_buf, uint32_t out_cap);
+int32_t notrusted_tls_verify_server_hello(const uint8_t *buf, uint32_t buf_len, const uint8_t *client_random_32, const uint8_t *secret, uint32_t secret_len);
+uint32_t notrusted_socks5_build_auth(const uint8_t *user, uint8_t user_len, const uint8_t *pass, uint8_t pass_len, uint8_t *out);
+uint32_t notrusted_socks5_build_connect(bool is_ipv6, const uint8_t *ip_bytes, uint16_t port_host, uint8_t *out);
+}
 #include <random>
 
 #ifndef EPOLLRDHUP
@@ -313,65 +315,31 @@ void ConnectionSocket::onEvent(uint32_t events) {
                             if (LOGS_ENABLED) DEBUG_E("connection(%p) TLS client hello too much data", this);
                             return;
                         }
-                        if (newBytesRead >= 16) {
-                            std::memcpy(tempBuffer->bytes + bytesRead, buffer->bytes(), (size_t) readCount);
-
-                            static std::string hello1 = std::string("\x16\x03\x03", 3);
-                            if (std::memcmp(hello1.data(), tempBuffer->bytes, hello1.size()) != 0) {
-                                closeSocket(1, -1);
-                                if (LOGS_ENABLED) DEBUG_E("connection(%p) TLS hello1 mismatch", this);
-                                return;
-                            }
-                            size_t len1 = (tempBuffer->bytes[3] << 8) + tempBuffer->bytes[4];
-                            if (len1 > 64 * 1024 - 5) {
-                                closeSocket(1, -1);
-                                if (LOGS_ENABLED) DEBUG_E("connection(%p) TLS len1 invalid", this);
-                                return;
-                            } else if (newBytesRead < len1 + 5) {
-                                if (LOGS_ENABLED) DEBUG_D("connection(%p) TLS client hello wait for more data", this);
-                                bytesRead = newBytesRead;
-                                return;
-                            }
-
-                            static std::string hello2 = std::string("\x14\x03\x03\x00\x01\x01\x17\x03\x03", 9);
-                            if (std::memcmp(hello2.data(), tempBuffer->bytes + 5 + len1, hello2.size()) != 0) {
-                                closeSocket(1, -1);
-                                if (LOGS_ENABLED) DEBUG_E("connection(%p) TLS hello2 mismatch", this);
-                                return;
-                            }
-                            size_t len2 = (tempBuffer->bytes[5 + 9 + len1] << 8) + tempBuffer->bytes[5 + 9 + len1 + 1];
-                            if (len2 > 64 * 1024 - len1 - 5 - 11) {
-                                closeSocket(1, -1);
-                                if (LOGS_ENABLED) DEBUG_E("connection(%p) TLS len2 invalid", this);
-                                return;
-                            } else if (newBytesRead < len2 + len1 + 5 + 11) {
-                                if (LOGS_ENABLED) DEBUG_D("connection(%p) TLS client hello wait for more data", this);
-                                bytesRead = newBytesRead;
-                                return;
-                            }
-                            std::memcpy(tempBuffer->bytes + 64 * 1024 + 32, tempBuffer->bytes + 11, 32);
-                            std::memset(tempBuffer->bytes + 11, 0, 32);
-
-                            uint8_t *temp = new uint8_t[32 + newBytesRead];
-                            memcpy(temp, tempBuffer->bytes + 64 * 1024, 32);
-                            memcpy(temp + 32, tempBuffer->bytes, newBytesRead);
-                            uint32_t outLength;
-                            HMAC(EVP_sha256(), currentSecret.data(), currentSecret.size(), temp, 32 + newBytesRead, tempBuffer->bytes + 64 * 1024, &outLength);
-                            delete[] temp;
-                            if (std::memcmp(tempBuffer->bytes + 64 * 1024, tempBuffer->bytes + 64 * 1024 + 32, 32) != 0) {
-                                tlsHashMismatch = true;
-                                closeSocket(1, -1);
-                                if (LOGS_ENABLED) DEBUG_E("connection(%p) TLS hash mismatch", this);
-                                return;
-                            }
+                        std::memcpy(tempBuffer->bytes + bytesRead, buffer->bytes(), (size_t) readCount);
+                        int32_t tlsStatus = notrusted_tls_verify_server_hello(
+                                tempBuffer->bytes,
+                                (uint32_t) newBytesRead,
+                                tempBuffer->bytes + 64 * 1024,
+                                (const uint8_t *) currentSecret.data(),
+                                (uint32_t) currentSecret.size());
+                        if (tlsStatus == 0) {
+                            bytesRead = newBytesRead;
+                            return;
+                        } else if (tlsStatus == -2) {
+                            tlsHashMismatch = true;
+                            closeSocket(1, -1);
+                            if (LOGS_ENABLED) DEBUG_E("connection(%p) TLS hash mismatch", this);
+                            return;
+                        } else if (tlsStatus < 0) {
+                            closeSocket(1, -1);
+                            if (LOGS_ENABLED) DEBUG_E("connection(%p) TLS hello verify failed", this);
+                            return;
+                        } else {
                             if (LOGS_ENABLED) DEBUG_D("connection(%p) TLS hello complete", this);
                             tlsState = 1;
                             proxyAuthState = 0;
                             bytesRead = 0;
                             adjustWriteOp();
-                        } else {
-                            std::memcpy(tempBuffer->bytes + bytesRead, buffer->bytes(), (size_t) readCount);
-                            bytesRead = newBytesRead;
                         }
                     } else if (proxyAuthState == 2) {
                         if (readCount == 2) {
@@ -523,6 +491,9 @@ void ConnectionSocket::onEvent(uint32_t events) {
                                 tempBuffer->bytes,
                                 64 * 1024
                         );
+                        if (size >= 43) {
+                            std::memcpy(tempBuffer->bytes + 64 * 1024, tempBuffer->bytes + 11, 32);
+                        }
                         bytesRead = 0;
 
                         if (send(socketFd, tempBuffer->bytes, size, 0) < 0) {
@@ -547,7 +518,6 @@ void ConnectionSocket::onEvent(uint32_t events) {
                         }
                         adjustWriteOp();
                     } else if (proxyAuthState == 3) {
-                        tempBuffer->bytes[0] = 0x01;
                         std::string *proxyUser;
                         std::string *proxyPassword;
                         if (!overrideProxyAddress.empty()) {
@@ -557,29 +527,25 @@ void ConnectionSocket::onEvent(uint32_t events) {
                             proxyUser = &ConnectionsManager::getInstance(instanceNum).proxyUser;
                             proxyPassword = &ConnectionsManager::getInstance(instanceNum).proxyPassword;
                         }
-                        uint8_t len1 = (uint8_t) proxyUser->length();
-                        uint8_t len2 = (uint8_t) proxyPassword->length();
-                        tempBuffer->bytes[1] = len1;
-                        memcpy(tempBuffer->bytes + 2, proxyUser->c_str(), len1);
-                        tempBuffer->bytes[2 + len1] = len2;
-                        memcpy(tempBuffer->bytes + 3 + len1, proxyPassword->c_str(), len2);
+                        uint32_t authLen = notrusted_socks5_build_auth(
+                                (const uint8_t *) proxyUser->c_str(),
+                                (uint8_t) proxyUser->length(),
+                                (const uint8_t *) proxyPassword->c_str(),
+                                (uint8_t) proxyPassword->length(),
+                                tempBuffer->bytes);
                         proxyAuthState = 4;
-                        if (send(socketFd, tempBuffer->bytes, 3 + len1 + len2, 0) < 0) {
+                        if (send(socketFd, tempBuffer->bytes, authLen, 0) < 0) {
                             if (LOGS_ENABLED) DEBUG_E("connection(%p) send failed", this);
                             closeSocket(1, -1);
                             return;
                         }
                         adjustWriteOp();
                     } else if (proxyAuthState == 5) {
-                        tempBuffer->bytes[0] = 0x05;
-                        tempBuffer->bytes[1] = 0x01;
-                        tempBuffer->bytes[2] = 0x00;
-                        tempBuffer->bytes[3] = (uint8_t) (isIpv6 ? 0x04 : 0x01);
-                        uint16_t networkPort = ntohs(currentPort);
-                        inet_pton(isIpv6 ? AF_INET6 : AF_INET, currentAddress.c_str(), tempBuffer->bytes + 4);
-                        memcpy(tempBuffer->bytes + 4 + (isIpv6 ? 16 : 4), &networkPort, sizeof(uint16_t));
+                        uint8_t ipBuf[16];
+                        inet_pton(isIpv6 ? AF_INET6 : AF_INET, currentAddress.c_str(), ipBuf);
+                        uint32_t connLen = notrusted_socks5_build_connect(isIpv6, ipBuf, currentPort, tempBuffer->bytes);
                         proxyAuthState = 6;
-                        if (send(socketFd, tempBuffer->bytes, 4 + (isIpv6 ? 16 : 4) + 2, 0) < 0) {
+                        if (send(socketFd, tempBuffer->bytes, connLen, 0) < 0) {
                             if (LOGS_ENABLED) DEBUG_E("connection(%p) send failed", this);
                             closeSocket(1, -1);
                             return;

@@ -1068,3 +1068,276 @@ pub unsafe extern "C" fn notrusted_handshake_kdf(
     std::ptr::copy_nonoverlapping(res.as_ptr(), out64, 64);
     true
 }
+
+// ============================================================================
+// Pure-Rust PEM/DER PKCS#1 RSA Parser, MTProto rsa_pad, SimpleConfig & DH-Gen
+// ============================================================================
+
+fn b64_decode_std(input: &str) -> Option<Vec<u8>> {
+    fn val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let clean: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if clean.len() % 4 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity((clean.len() / 4) * 3);
+    for chunk in clean.chunks_exact(4) {
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] != b'=' {
+            let c = val(chunk[2])?;
+            out.push((b << 4) | (c >> 2));
+            if chunk[3] != b'=' {
+                let d = val(chunk[3])?;
+                out.push((c << 6) | d);
+            }
+        } else if chunk[3] != b'=' {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+fn der_read_len(data: &[u8], pos: &mut usize) -> Option<usize> {
+    let first = *data.get(*pos)?;
+    *pos += 1;
+    if (first & 0x80) == 0 {
+        return Some(first as usize);
+    }
+    let num_bytes = (first & 0x7f) as usize;
+    if num_bytes == 0 || num_bytes > 4 || *pos + num_bytes > data.len() {
+        return None;
+    }
+    let mut len = 0usize;
+    for _ in 0..num_bytes {
+        len = (len << 8) | (data[*pos] as usize);
+        *pos += 1;
+    }
+    Some(len)
+}
+
+fn der_read_uint<'a>(data: &'a [u8], pos: &mut usize) -> Option<&'a [u8]> {
+    if *data.get(*pos)? != 0x02 {
+        return None;
+    }
+    *pos += 1;
+    let len = der_read_len(data, pos)?;
+    let slice = data.get(*pos..*pos + len)?;
+    *pos += len;
+    let trimmed = if slice.first() == Some(&0) && slice.len() > 1 {
+        &slice[1..]
+    } else {
+        slice
+    };
+    Some(trimmed)
+}
+
+pub fn parse_pkcs1_rsa_pubkey_pem(pem: &str) -> Option<(Vec<u8>, Vec<u8>)> {
+    const BEGIN: &str = "-----BEGIN RSA PUBLIC KEY-----";
+    const END: &str = "-----END RSA PUBLIC KEY-----";
+    let start = pem.find(BEGIN)? + BEGIN.len();
+    let end = pem[start..].find(END)? + start;
+    let der = b64_decode_std(&pem[start..end])?;
+    let mut pos = 0usize;
+    if *der.get(pos)? != 0x30 {
+        return None;
+    }
+    pos += 1;
+    let seq_len = der_read_len(&der, &mut pos)?;
+    if pos + seq_len > der.len() {
+        return None;
+    }
+    let seq = &der[pos..pos + seq_len];
+    let mut s_pos = 0usize;
+    let n = der_read_uint(seq, &mut s_pos)?.to_vec();
+    let e = der_read_uint(seq, &mut s_pos)?.to_vec();
+    Some((n, e))
+}
+
+pub fn rsa_pad_encrypt(inner_data: &[u8], pem: &str) -> Option<[u8; 256]> {
+    if inner_data.len() > 144 {
+        return None;
+    }
+    let (n_be, e_be) = parse_pkcs1_rsa_pubkey_pem(pem)?;
+    let n = BigUint::from_be_bytes(&n_be);
+    let e = BigUint::from_be_bytes(&e_be);
+    if n.is_zero() || n_be.len() > 256 {
+        return None;
+    }
+
+    let mut data_with_padding = [0u8; 192];
+    data_with_padding[..inner_data.len()].copy_from_slice(inner_data);
+
+    let mut key_aes_encrypted = [0u8; 256];
+    loop {
+        if inner_data.len() < 192 {
+            if !crate::tgnet_core::fill_os_random(&mut data_with_padding[inner_data.len()..]) {
+                return None;
+            }
+        }
+        let mut temp_key = [0u8; 32];
+        if !crate::tgnet_core::fill_os_random(&mut temp_key) {
+            return None;
+        }
+
+        let mut data_with_hash = [0u8; 224];
+        for i in 0..192 {
+            data_with_hash[i] = data_with_padding[191 - i];
+        }
+        let mut h1 = Sha256::new();
+        h1.update(&temp_key);
+        h1.update(&data_with_padding);
+        let d1 = h1.finalize();
+        data_with_hash[192..224].copy_from_slice(&d1);
+
+        let mut iv = [0u8; 32];
+        crate::aes_ige::aes256_ige_in_place(&mut data_with_hash, &temp_key, &mut iv, true);
+
+        let mut h2 = Sha256::new();
+        h2.update(&data_with_hash);
+        let d2 = h2.finalize();
+        for i in 0..32 {
+            key_aes_encrypted[i] = temp_key[i] ^ d2[i];
+        }
+        key_aes_encrypted[32..256].copy_from_slice(&data_with_hash);
+
+        let candidate = BigUint::from_be_bytes(&key_aes_encrypted);
+        if candidate < n {
+            let enc = candidate.mod_exp(&e, &n).to_be_bytes();
+            let mut out = [0u8; 256];
+            if enc.len() > 256 {
+                return None;
+            }
+            out[256 - enc.len()..].copy_from_slice(&enc);
+            return Some(out);
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_rsa_pad_encrypt(
+    inner_data: *const u8,
+    inner_len: u32,
+    pem_key: *const u8,
+    pem_len: u32,
+    out_256: *mut u8,
+) -> bool {
+    if inner_data.is_null() || pem_key.is_null() || out_256.is_null() || inner_len > 144 {
+        return false;
+    }
+    let data = std::slice::from_raw_parts(inner_data, inner_len as usize);
+    let Ok(pem) = std::str::from_utf8(std::slice::from_raw_parts(pem_key, pem_len as usize)) else {
+        return false;
+    };
+    let Some(enc) = rsa_pad_encrypt(data, pem) else {
+        return false;
+    };
+    std::ptr::copy_nonoverlapping(enc.as_ptr(), out_256, 256);
+    true
+}
+
+const SIMPLE_CONFIG_PUBKEY_PEM: &str = "-----BEGIN RSA PUBLIC KEY-----\n\
+MIIBCgKCAQEAyr+18Rex2ohtVy8sroGPBwXD3DOoKCSpjDqYoXgCqB7ioln4eDCF\n\
+fOBUlfXUEvM/fnKCpF46VkAftlb4VuPDeQSS/ZxZYEGqHaywlroVnXHIjgqoxiAd\n\
+192xRGreuXIaUKmkwlM9JID9WS2jUsTpzQ91L8MEPLJ/4zrBwZua8W5fECwCCh2c\n\
+9G5IzzBm+otMS/YKwmR1olzRCyEkyAEjXWqBI9Ftv5eG8m0VkBzOG655WIYdyV0H\n\
+fDK/NWcvGqa0w/nriMD6mDjKOryamw0OP9QuYgMN0C9xMW9y8SmP4h92OAWodTYg\n\
+Y1hZCxdv6cs5UnW9+PWvS+WIbkh+GaWYxwIDAQAB\n\
+-----END RSA PUBLIC KEY-----";
+
+pub fn decode_simple_config_bytes(bytes: &mut [u8; 256]) -> bool {
+    let Some((n_be, e_be)) = parse_pkcs1_rsa_pubkey_pem(SIMPLE_CONFIG_PUBKEY_PEM) else {
+        return false;
+    };
+    let n = BigUint::from_be_bytes(&n_be);
+    let e = BigUint::from_be_bytes(&e_be);
+    let x = BigUint::from_be_bytes(bytes);
+    let y = x.mod_exp(&e, &n).to_be_bytes();
+    if y.len() > 256 {
+        return false;
+    }
+    bytes.fill(0);
+    bytes[256 - y.len()..].copy_from_slice(&y);
+
+    let key: [u8; 32] = bytes[0..32].try_into().unwrap();
+    let mut iv: [u8; 16] = bytes[16..32].try_into().unwrap();
+    crate::crypto_utils::aes256_cbc_in_place(&mut bytes[32..256], &key, &mut iv, false);
+
+    let mut hasher = Sha256::new();
+    hasher.update(&bytes[32..240]);
+    let digest = hasher.finalize();
+    if digest[0..16] != bytes[240..256] {
+        return false;
+    }
+    let data_len = u32::from_le_bytes(bytes[32..36].try_into().unwrap());
+    data_len > 0 && data_len <= 208 && (data_len & 3) == 0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_decode_simple_config(bytes_256: *mut u8) -> bool {
+    if bytes_256.is_null() {
+        return false;
+    }
+    let arr: &mut [u8; 256] = &mut *(bytes_256 as *mut [u8; 256]);
+    decode_simple_config_bytes(arr)
+}
+
+pub fn handshake_verify_dh_gen(
+    new_nonce: &[u8],
+    auth_key: &[u8],
+    tag: u8,
+    expected_hash16: &[u8; 16],
+) -> Option<i64> {
+    let ak_sha1 = sha1(auth_key);
+    let auth_key_aux_hash = &ak_sha1[0..8];
+    let auth_key_id = i64::from_le_bytes(ak_sha1[12..20].try_into().unwrap());
+
+    let mut check_input = Vec::with_capacity(new_nonce.len() + 1 + 8);
+    check_input.extend_from_slice(new_nonce);
+    check_input.push(tag);
+    check_input.extend_from_slice(auth_key_aux_hash);
+    let check = sha1(&check_input);
+    if &check[4..20] == expected_hash16 {
+        Some(auth_key_id)
+    } else {
+        None
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_handshake_verify_dh_gen(
+    new_nonce: *const u8,
+    new_nonce_len: u32,
+    auth_key: *const u8,
+    auth_key_len: u32,
+    tag: u8,
+    expected_hash16: *const u8,
+    out_auth_key_id: *mut i64,
+) -> bool {
+    if new_nonce.is_null() || auth_key.is_null() || expected_hash16.is_null() {
+        return false;
+    }
+    let nn = std::slice::from_raw_parts(new_nonce, new_nonce_len as usize);
+    let ak = std::slice::from_raw_parts(auth_key, auth_key_len as usize);
+    let exp: &[u8; 16] = &*(expected_hash16 as *const [u8; 16]);
+    if let Some(id) = handshake_verify_dh_gen(nn, ak, tag, exp) {
+        if !out_auth_key_id.is_null() {
+            *out_auth_key_id = id;
+        }
+        true
+    } else {
+        false
+    }
+}
