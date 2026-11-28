@@ -7,9 +7,15 @@
  */
 
 #include <stdlib.h>
-#include <memory.h>
 #include "ByteArray.h"
 #include "FileLog.h"
+
+extern "C" {
+uint8_t *notrusted_bytearray_alloc(uint32_t len);
+uint8_t *notrusted_bytearray_copy(const uint8_t *src, uint32_t len);
+void notrusted_bytearray_free(uint8_t *ptr, uint32_t len);
+bool notrusted_bytearray_eq(const uint8_t *a, uint32_t a_len, const uint8_t *b, uint32_t b_len);
+}
 
 ByteArray::ByteArray() {
     bytes = nullptr;
@@ -17,49 +23,46 @@ ByteArray::ByteArray() {
 }
 
 ByteArray::ByteArray(uint32_t len) {
-    bytes = new uint8_t[len];
-    if (bytes == nullptr) {
+    bytes = len > 0 ? notrusted_bytearray_alloc(len) : nullptr;
+    if (len > 0 && bytes == nullptr) {
         if (LOGS_ENABLED) DEBUG_E("unable to allocate byte buffer %u", len);
         exit(1);
     }
     length = len;
 }
 
-
 ByteArray::ByteArray(ByteArray *byteArray) {
-    bytes = new uint8_t[byteArray->length];
-    if (bytes == nullptr) {
-        if (LOGS_ENABLED) DEBUG_E("unable to allocate byte buffer %u", byteArray->length);
+    length = byteArray->length;
+    bytes = length > 0 ? notrusted_bytearray_copy(byteArray->bytes, length) : nullptr;
+    if (length > 0 && bytes == nullptr) {
+        if (LOGS_ENABLED) DEBUG_E("unable to allocate byte buffer %u", length);
         exit(1);
     }
-    length = byteArray->length;
-    memcpy(bytes, byteArray->bytes, length);
 }
 
 ByteArray::ByteArray(uint8_t *buffer, uint32_t len) {
-    bytes = new uint8_t[len];
-    if (bytes == nullptr) {
+    length = len;
+    bytes = len > 0 ? notrusted_bytearray_copy(buffer, len) : nullptr;
+    if (len > 0 && bytes == nullptr) {
         if (LOGS_ENABLED) DEBUG_E("unable to allocate byte buffer %u", len);
         exit(1);
     }
-    length = len;
-    memcpy(bytes, buffer, length);
 }
 
 ByteArray::~ByteArray() {
     if (bytes != nullptr) {
-        delete[] bytes;
+        notrusted_bytearray_free(bytes, length);
         bytes = nullptr;
     }
 }
 
 void ByteArray::alloc(uint32_t len) {
     if (bytes != nullptr) {
-        delete[] bytes;
+        notrusted_bytearray_free(bytes, length);
         bytes = nullptr;
     }
-    bytes = new uint8_t[len];
-    if (bytes == nullptr) {
+    bytes = len > 0 ? notrusted_bytearray_alloc(len) : nullptr;
+    if (len > 0 && bytes == nullptr) {
         if (LOGS_ENABLED) DEBUG_E("unable to allocate byte buffer %u", len);
         exit(1);
     }
@@ -67,5 +70,5 @@ void ByteArray::alloc(uint32_t len) {
 }
 
 bool ByteArray::isEqualTo(ByteArray *byteArray) {
-    return byteArray->length == length && !memcmp(byteArray->bytes, bytes, length);
+    return notrusted_bytearray_eq(byteArray->bytes, byteArray->length, bytes, length);
 }

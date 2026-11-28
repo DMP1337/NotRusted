@@ -11,6 +11,7 @@ pub mod sensitive_policy;
 pub mod sensitive_switch;
 pub mod sqlite_jni;
 pub mod tgnet_core;
+pub mod tls_hello;
 
 #[cfg(test)]
 mod tests {
@@ -388,5 +389,100 @@ mod tests {
         let (req_id, payload) = tgnet_core::parse_rpc_result(&mut rr).unwrap();
         assert_eq!(req_id, 777);
         assert_eq!(payload, &0xDEAD_BEEFu32.to_le_bytes());
+    }
+
+    #[test]
+    fn test_tgnet_gzip_roundtrip_bytearray_and_pool() {
+        let payload = b"Telegram MTProto repeated payload ".repeat(16);
+        unsafe {
+            let mut gz_ptr: *mut u8 = std::ptr::null_mut();
+            let mut gz_len: u32 = 0;
+            assert_eq!(
+                tgnet_core::notrusted_tl_gzip(
+                    payload.as_ptr(),
+                    payload.len() as u32,
+                    &mut gz_ptr,
+                    &mut gz_len,
+                ),
+                1
+            );
+            assert!(!gz_ptr.is_null() && gz_len > 0 && (gz_len as usize) < payload.len());
+
+            let mut out_ptr: *mut u8 = std::ptr::null_mut();
+            let mut out_len: u32 = 0;
+            assert_eq!(
+                tgnet_core::notrusted_tl_gunzip(gz_ptr, gz_len, &mut out_ptr, &mut out_len),
+                1
+            );
+            assert_eq!(
+                std::slice::from_raw_parts(out_ptr, out_len as usize),
+                payload.as_slice()
+            );
+            tgnet_core::notrusted_config_free(gz_ptr, gz_len);
+            tgnet_core::notrusted_config_free(out_ptr, out_len);
+
+            let ba = tgnet_core::notrusted_bytearray_copy(b"abc".as_ptr(), 3);
+            assert!(tgnet_core::notrusted_bytearray_eq(ba, 3, b"abc".as_ptr(), 3));
+            assert!(!tgnet_core::notrusted_bytearray_eq(ba, 3, b"abd".as_ptr(), 3));
+            tgnet_core::notrusted_bytearray_free(ba, 3);
+        }
+
+        let pool = tgnet_core::BufferPool::new();
+        let dummy = 0x1234usize as *mut std::ffi::c_void;
+        assert!(pool.push(128, dummy));
+        let (cap, popped) = pool.pop(100);
+        assert_eq!(cap, 128);
+        assert_eq!(popped, dummy);
+    }
+
+    #[test]
+    fn test_tls_hello_client_hello_and_x25519() {
+        let key = tls_hello::generate_public_key_x25519();
+        assert!(key.iter().any(|&b| b != 0));
+
+        let hello = tls_hello::tls_hello_generate(b"web.telegram.org");
+        assert!(hello.len() >= 517);
+        assert_eq!(&hello[0..3], b"\x16\x03\x01");
+        let rec_len = u16::from_be_bytes([hello[3], hello[4]]) as usize;
+        assert_eq!(rec_len + 5, hello.len());
+        assert!(hello
+            .windows(b"web.telegram.org".len())
+            .any(|w| w == b"web.telegram.org"));
+    }
+
+    #[test]
+    fn test_qr_backdrop_and_copy_rows() {
+        let mut px = vec![0u8; 4 * 4 * 4];
+        let mut ring = vec![0u8; 4 * 4 * 4];
+        let geom = [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.1, 0.5, 1.0, 2.0, 2.0, 0.0, 0.0, 0.2, 0.5];
+        let colors = [
+            0xFF102030u32 as i32,
+            0xFF405060u32 as i32,
+            0xFF708090u32 as i32,
+            0xFFAA2233u32 as i32,
+            0xFFBB4455u32 as i32,
+            0xFFCC6677u32 as i32,
+            0xFFFFFFFFu32 as i32,
+        ];
+        let wave = [
+            2.0f32, 2.0, 2.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 0.0, 0.5, 1.0, 0.8, 0.2, 0.0,
+        ];
+        image_native::generate_qr_backdrop_rgba(
+            4,
+            4,
+            16,
+            &mut px,
+            Some((16, &mut ring)),
+            1.0,
+            2,
+            &geom,
+            &colors,
+            Some(&wave),
+        );
+        assert_eq!(px[3], 0xff);
+
+        let mut dst = vec![0u8; 4 * 4 * 4];
+        image_native::copy_bitmap_rows(&px, 16, &mut dst, 16, 16, 4);
+        assert_eq!(px, dst);
     }
 }

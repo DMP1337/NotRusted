@@ -119,7 +119,6 @@ add_library(tgnet STATIC
         tgnet/Connection.cpp
         tgnet/ConnectionSession.cpp
         tgnet/ConnectionsManager.cpp
-        tgnet/TLSHello.cpp
         tgnet/ConnectionSocket.cpp
         tgnet/Datacenter.cpp
         tgnet/EventObject.cpp
@@ -371,7 +370,9 @@ target_link_options(${NATIVE_LIB} PRIVATE
     "-Wl,-u,Java_org_telegram_messenger_MediaController_isOpusFile"
     "-Wl,-u,Java_org_telegram_utils_recorder_audio_AudioNoiseSuppressor_nCreate"
     "-Wl,-u,Java_org_telegram_utils_recorder_audio_AudioNoiseSuppressor_nProcess"
-    "-Wl,-u,Java_org_telegram_utils_recorder_audio_AudioNoiseSuppressor_nDestroy")
+    "-Wl,-u,Java_org_telegram_utils_recorder_audio_AudioNoiseSuppressor_nDestroy"
+    "-Wl,-u,Java_org_telegram_messenger_Utilities_generateQrBackdrop"
+    "-Wl,-u,Java_org_telegram_messenger_Utilities_copyBitmaps")
 target_link_libraries(${NATIVE_LIB}
         -Wl,--whole-archive rnnoise openh264 voipandroid -Wl,--no-whole-archive
         webrtc_absl

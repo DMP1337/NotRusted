@@ -1,7 +1,9 @@
 #include <jni.h>
+#include <cstdint>
 #include <vector>
 #include <string>
-#include "tgnet/TLSHello.h"
+
+extern "C" uint32_t notrusted_tls_hello_write(const uint8_t *domain, uint32_t domain_len, uint8_t *out_buf, uint32_t out_cap);
 
 static const size_t kHelloBufferSize = 8192;
 
@@ -13,12 +15,12 @@ Java_org_telegram_tgnet_ConnectionsManager_nativeTestGenerateClientHello(JNIEnv 
         env->ReleaseStringUTFChars(domain, chars);
     }
 
-    // getDefault() returns a const singleton, writeToBuffer() is non-const — take a copy.
-    TLSHello hello = TLSHello::getDefault();
-    hello.setDomain(domainStr);
-
     std::vector<uint8_t> buffer(kHelloBufferSize, 0);
-    uint32_t size = hello.writeToBuffer(buffer.data());
+    uint32_t size = notrusted_tls_hello_write(
+            reinterpret_cast<const uint8_t *>(domainStr.data()),
+            static_cast<uint32_t>(domainStr.size()),
+            buffer.data(),
+            static_cast<uint32_t>(buffer.size()));
 
     jbyteArray result = env->NewByteArray(static_cast<jsize>(size));
     if (result == nullptr) {

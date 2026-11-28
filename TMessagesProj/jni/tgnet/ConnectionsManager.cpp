@@ -15,7 +15,11 @@
 #include <fcntl.h>
 #include <memory.h>
 #include <openssl/rand.h>
-#include <zlib.h>
+extern "C" {
+int32_t notrusted_tl_gunzip(const uint8_t *src, uint32_t src_len, uint8_t **out_data, uint32_t *out_len);
+int32_t notrusted_tl_gzip(const uint8_t *src, uint32_t src_len, uint8_t **out_data, uint32_t *out_len);
+void notrusted_config_free(uint8_t *ptr, uint32_t len);
+}
 #include <memory>
 #include <string>
 #include <cinttypes>
@@ -527,40 +531,21 @@ void ConnectionsManager::saveConfig() {
 }
 
 inline NativeByteBuffer *decompressGZip(NativeByteBuffer *data) {
-    int retCode;
-    z_stream stream;
-
-    memset(&stream, 0, sizeof(z_stream));
-    stream.avail_in = data->limit();
-    stream.next_in = data->bytes();
-
-    retCode = inflateInit2(&stream, 15 + 32);
-    if (retCode != Z_OK) {
+    if (data == nullptr || data->limit() == 0) {
+        return nullptr;
+    }
+    uint8_t *out = nullptr;
+    uint32_t out_len = 0;
+    if (!notrusted_tl_gunzip(data->bytes(), data->limit(), &out, &out_len)) {
         if (LOGS_ENABLED) DEBUG_E("can't decompress data");
         exit(1);
     }
-    NativeByteBuffer *result = BuffersStorage::getInstance().getFreeBuffer(data->limit() * 4);
-    stream.avail_out = result->capacity();
-    stream.next_out = result->bytes();
-    while (1) {
-        retCode = inflate(&stream, Z_NO_FLUSH);
-        if (retCode == Z_STREAM_END) {
-            break;
-        }
-        if (retCode == Z_OK) {
-            NativeByteBuffer *newResult = BuffersStorage::getInstance().getFreeBuffer(result->capacity() * 2);
-            memcpy(newResult->bytes(), result->bytes(), result->capacity());
-            stream.avail_out = newResult->capacity() - result->capacity();
-            stream.next_out = newResult->bytes() + result->capacity();
-            result->reuse();
-            result = newResult;
-        } else {
-            if (LOGS_ENABLED) DEBUG_E("can't decompress data");
-            exit(1);
-        }
+    NativeByteBuffer *result = BuffersStorage::getInstance().getFreeBuffer(out_len);
+    if (out != nullptr && out_len > 0) {
+        memcpy(result->bytes(), out, out_len);
+        notrusted_config_free(out, out_len);
     }
-    result->limit((uint32_t) stream.total_out);
-    inflateEnd(&stream);
+    result->limit(out_len);
     return result;
 }
 
@@ -568,36 +553,15 @@ inline NativeByteBuffer *compressGZip(NativeByteBuffer *buffer) {
     if (buffer == nullptr || buffer->limit() == 0) {
         return nullptr;
     }
-    z_stream stream;
-    int retCode;
-
-    memset(&stream, 0, sizeof(z_stream));
-    stream.avail_in = buffer->limit();
-    stream.next_in = buffer->bytes();
-
-    retCode = deflateInit2(&stream, Z_BEST_COMPRESSION, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY);
-    if (retCode != Z_OK) {
-        if (LOGS_ENABLED) DEBUG_E("%s: deflateInit2() failed with error %i", __PRETTY_FUNCTION__, retCode);
+    uint8_t *out = nullptr;
+    uint32_t out_len = 0;
+    if (!notrusted_tl_gzip(buffer->bytes(), buffer->limit(), &out, &out_len) || out == nullptr || out_len == 0) {
         return nullptr;
     }
-
-    NativeByteBuffer *result = BuffersStorage::getInstance().getFreeBuffer(buffer->limit());
-    stream.avail_out = result->limit();
-    stream.next_out = result->bytes();
-    retCode = deflate(&stream, Z_FINISH);
-    if ((retCode != Z_OK) && (retCode != Z_STREAM_END)) {
-        if (LOGS_ENABLED) DEBUG_E("%s: deflate() failed with error %i", __PRETTY_FUNCTION__, retCode);
-        deflateEnd(&stream);
-        result->reuse();
-        return nullptr;
-    }
-    if (retCode != Z_STREAM_END || stream.total_out >= buffer->limit() - 4) {
-        deflateEnd(&stream);
-        result->reuse();
-        return nullptr;
-    }
-    result->limit((uint32_t) stream.total_out);
-    deflateEnd(&stream);
+    NativeByteBuffer *result = BuffersStorage::getInstance().getFreeBuffer(out_len);
+    memcpy(result->bytes(), out, out_len);
+    notrusted_config_free(out, out_len);
+    result->limit(out_len);
     return result;
 }
 

@@ -1,4 +1,4 @@
-use jni::objects::{JClass, JIntArray, JObject};
+use jni::objects::{JClass, JFloatArray, JIntArray, JObject};
 use jni::sys::{jboolean, jfloat, jint, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use std::cell::RefCell;
@@ -16,6 +16,12 @@ struct AndroidBitmapInfo {
 
 const ANDROID_BITMAP_RESULT_SUCCESS: i32 = 0;
 const ANDROID_BITMAP_FORMAT_RGBA_8888: i32 = 1;
+const ANDROID_BITMAP_FORMAT_RGB_565: i32 = 4;
+const ANDROID_BITMAP_FORMAT_RGBA_4444: i32 = 7;
+const ANDROID_BITMAP_FORMAT_A_8: i32 = 8;
+const ANDROID_BITMAP_FORMAT_RGBA_F16: i32 = 9;
+const ANDROID_BITMAP_FORMAT_RGBA_1010102: i32 = 10;
+const ANDROID_BITMAP_FLAGS_IS_HARDWARE: u32 = 1 << 31;
 
 #[cfg(target_os = "android")]
 extern "C" {
@@ -1086,4 +1092,387 @@ pub unsafe extern "system" fn Java_org_telegram_messenger_Utilities_generateGrad
     );
     drop(colors_elems);
     AndroidBitmap_unlockPixels(raw_env, raw_bmp);
+}
+
+#[derive(Default, Clone, Copy)]
+struct QrScene {
+    kind: i32,
+    px: f32,
+    py: f32,
+    dx: f32,
+    dy: f32,
+    scale: f32,
+    mid: f32,
+    c: [[f32; 3]; 3],
+}
+
+impl QrScene {
+    fn from_slices(g: &[f32], colors: &[i32]) -> Self {
+        let mut c = [[0.0f32; 3]; 3];
+        for i in 0..3 {
+            let col = colors[i] as u32;
+            c[i][0] = ((col >> 16) & 0xff) as f32;
+            c[i][1] = ((col >> 8) & 0xff) as f32;
+            c[i][2] = (col & 0xff) as f32;
+        }
+        Self {
+            kind: g[0] as i32,
+            px: g[1],
+            py: g[2],
+            dx: g[3],
+            dy: g[4],
+            scale: g[5],
+            mid: g[6],
+            c,
+        }
+    }
+
+    #[inline]
+    fn color_at(&self, x: f32, y: f32) -> [f32; 3] {
+        let mut t = if self.kind == 1 {
+            let ox = x - self.px;
+            let oy = y - self.py;
+            (ox * ox + oy * oy).sqrt() * self.scale
+        } else {
+            ((x - self.px) * self.dx + (y - self.py) * self.dy) * self.scale
+        };
+        t = t.clamp(0.0, 1.0);
+        let (a, b, k) = if t < self.mid {
+            (
+                self.c[0],
+                self.c[1],
+                if self.mid > 0.0 { t / self.mid } else { 1.0 },
+            )
+        } else {
+            (
+                self.c[1],
+                self.c[2],
+                if self.mid < 1.0 {
+                    (t - self.mid) / (1.0 - self.mid)
+                } else {
+                    1.0
+                },
+            )
+        };
+        [
+            a[0] + (b[0] - a[0]) * k,
+            a[1] + (b[1] - a[1]) * k,
+            a[2] + (b[2] - a[2]) * k,
+        ]
+    }
+}
+
+#[inline]
+fn qr_ring_alpha(pos: &[f32], alpha: &[f32], d: f32) -> f32 {
+    if d <= pos[0] || d >= pos[5] {
+        return 0.0;
+    }
+    for i in 1..6 {
+        if d <= pos[i] {
+            let span = pos[i] - pos[i - 1];
+            let k = if span > 0.0 {
+                (d - pos[i - 1]) / span
+            } else {
+                1.0
+            };
+            return alpha[i - 1] + (alpha[i] - alpha[i - 1]) * k;
+        }
+    }
+    0.0
+}
+
+#[inline]
+fn qr_byte(v: f32) -> u8 {
+    (v + 0.5).clamp(0.0, 255.0) as u8
+}
+
+pub fn generate_qr_backdrop_rgba(
+    width: u32,
+    height: u32,
+    stride: u32,
+    pixels: &mut [u8],
+    mut ring_pixels: Option<(u32, &mut [u8])>,
+    cell: f32,
+    count: i32,
+    geom: &[f32],
+    colors: &[i32],
+    wave: Option<&[f32]>,
+) {
+    let waving = count > 1 && wave.is_some();
+    let a = QrScene::from_slices(&geom[0..7], &colors[0..3]);
+    let b = if waving {
+        QrScene::from_slices(&geom[7..14], &colors[3..6])
+    } else {
+        QrScene::default()
+    };
+    let rc = if waving { colors[6] as u32 } else { 0 };
+    let rr = ((rc >> 16) & 0xff) as f32;
+    let rg = ((rc >> 8) & 0xff) as f32;
+    let rb = (rc & 0xff) as f32;
+    let h4 = cell * 0.25;
+
+    for j in 0..height {
+        let y = j as f32 * cell;
+        let row_off = (j * stride) as usize;
+        let ring_off = ring_pixels.as_ref().map(|(rs, _)| (j * *rs) as usize);
+        for i in 0..width {
+            let x = i as f32 * cell;
+            let mut c0 = a.color_at(x, y);
+            let mut ra = 0.0f32;
+            if let Some(wv) = wave.filter(|_| waving) {
+                let ox = x - wv[0];
+                let oy = y - wv[1];
+                let d = (ox * ox + oy * oy).sqrt();
+                let k = ((wv[2] - d) / cell + 0.5).clamp(0.0, 1.0);
+                if k > 0.0 {
+                    let c1 = b.color_at(x, y);
+                    c0[0] += (c1[0] - c0[0]) * k;
+                    c0[1] += (c1[1] - c0[1]) * k;
+                    c0[2] += (c1[2] - c0[2]) * k;
+                }
+                if ring_off.is_some() {
+                    let pos = &wv[3..9];
+                    let al = &wv[9..15];
+                    ra = 0.25
+                        * (qr_ring_alpha(pos, al, d - 1.5 * h4)
+                            + qr_ring_alpha(pos, al, d - 0.5 * h4)
+                            + qr_ring_alpha(pos, al, d + 0.5 * h4)
+                            + qr_ring_alpha(pos, al, d + 1.5 * h4));
+                }
+            }
+            let o = row_off + (i as usize) * 4;
+            pixels[o] = qr_byte(c0[0]);
+            pixels[o + 1] = qr_byte(c0[1]);
+            pixels[o + 2] = qr_byte(c0[2]);
+            pixels[o + 3] = 0xff;
+            if let (Some(roff), Some((_, rpx))) = (ring_off, ring_pixels.as_mut()) {
+                let q = roff + (i as usize) * 4;
+                rpx[q] = qr_byte(rr * ra);
+                rpx[q + 1] = qr_byte(rg * ra);
+                rpx[q + 2] = qr_byte(rb * ra);
+                rpx[q + 3] = qr_byte(255.0 * ra);
+            }
+        }
+    }
+}
+
+#[inline]
+fn bitmap_bytes_per_pixel(format: i32) -> usize {
+    match format {
+        ANDROID_BITMAP_FORMAT_A_8 => 1,
+        ANDROID_BITMAP_FORMAT_RGB_565 | ANDROID_BITMAP_FORMAT_RGBA_4444 => 2,
+        ANDROID_BITMAP_FORMAT_RGBA_8888 | ANDROID_BITMAP_FORMAT_RGBA_1010102 => 4,
+        ANDROID_BITMAP_FORMAT_RGBA_F16 => 8,
+        _ => 0,
+    }
+}
+
+pub fn copy_bitmap_rows(
+    src: &[u8],
+    src_stride: usize,
+    dst: &mut [u8],
+    dst_stride: usize,
+    row_bytes: usize,
+    height: usize,
+) {
+    if src_stride == row_bytes && dst_stride == row_bytes {
+        let total = row_bytes * height;
+        dst[..total].copy_from_slice(&src[..total]);
+    } else {
+        for y in 0..height {
+            let s_off = y * src_stride;
+            let d_off = y * dst_stride;
+            dst[d_off..d_off + row_bytes].copy_from_slice(&src[s_off..s_off + row_bytes]);
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_org_telegram_messenger_Utilities_generateQrBackdrop<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    bitmap: JObject<'local>,
+    ring_bitmap: JObject<'local>,
+    cell: jfloat,
+    count: jint,
+    geom: JFloatArray<'local>,
+    colors: JIntArray<'local>,
+    wave: JFloatArray<'local>,
+) {
+    if bitmap.is_null() || count < 1 || geom.is_null() || colors.is_null() {
+        return;
+    }
+    let raw_env = env.get_raw();
+    let raw_bmp = bitmap.as_raw();
+    let mut info = AndroidBitmapInfo::default();
+    if AndroidBitmap_getInfo(raw_env, raw_bmp, &mut info) != ANDROID_BITMAP_RESULT_SUCCESS
+        || info.format != ANDROID_BITMAP_FORMAT_RGBA_8888
+        || info.width == 0
+        || info.height == 0
+    {
+        return;
+    }
+
+    let waving = count > 1 && !wave.is_null();
+    let Ok(geom_len) = env.get_array_length(&geom) else { return };
+    let Ok(colors_len) = env.get_array_length(&colors) else { return };
+    if geom_len < (if count > 1 { 14 } else { 7 }) || colors_len < (if waving { 7 } else { 3 }) {
+        return;
+    }
+    if waving {
+        let Ok(wave_len) = env.get_array_length(&wave) else { return };
+        if wave_len < 15 {
+            return;
+        }
+    }
+
+    let mut ring_info = AndroidBitmapInfo::default();
+    let has_ring = waving
+        && !ring_bitmap.is_null()
+        && AndroidBitmap_getInfo(raw_env, ring_bitmap.as_raw(), &mut ring_info)
+            == ANDROID_BITMAP_RESULT_SUCCESS
+        && ring_info.format == ANDROID_BITMAP_FORMAT_RGBA_8888
+        && ring_info.width == info.width
+        && ring_info.height == info.height;
+
+    let Ok(g_elems) = env.get_array_elements(&geom, jni::objects::ReleaseMode::NoCopyBack) else {
+        return;
+    };
+    let Ok(c_elems) = env.get_array_elements(&colors, jni::objects::ReleaseMode::NoCopyBack) else {
+        return;
+    };
+    let w_elems = if waving {
+        env.get_array_elements(&wave, jni::objects::ReleaseMode::NoCopyBack).ok()
+    } else {
+        None
+    };
+
+    let mut px_ptr: *mut c_void = std::ptr::null_mut();
+    if AndroidBitmap_lockPixels(raw_env, raw_bmp, &mut px_ptr) >= 0 && !px_ptr.is_null() {
+        let mut rpx_ptr: *mut c_void = std::ptr::null_mut();
+        if has_ring
+            && AndroidBitmap_lockPixels(raw_env, ring_bitmap.as_raw(), &mut rpx_ptr) < 0
+        {
+            rpx_ptr = std::ptr::null_mut();
+        }
+
+        let px_slice =
+            std::slice::from_raw_parts_mut(px_ptr as *mut u8, (info.height * info.stride) as usize);
+        let ring_opt = if !rpx_ptr.is_null() {
+            Some((
+                ring_info.stride,
+                std::slice::from_raw_parts_mut(
+                    rpx_ptr as *mut u8,
+                    (ring_info.height * ring_info.stride) as usize,
+                ),
+            ))
+        } else {
+            None
+        };
+
+        let g_slice = std::slice::from_raw_parts(g_elems.as_ptr(), g_elems.len());
+        let c_slice = std::slice::from_raw_parts(c_elems.as_ptr(), c_elems.len());
+        let w_slice = w_elems
+            .as_ref()
+            .map(|we| std::slice::from_raw_parts(we.as_ptr(), we.len()));
+
+        generate_qr_backdrop_rgba(
+            info.width,
+            info.height,
+            info.stride,
+            px_slice,
+            ring_opt,
+            cell,
+            count,
+            g_slice,
+            c_slice,
+            w_slice,
+        );
+
+        if !rpx_ptr.is_null() {
+            AndroidBitmap_unlockPixels(raw_env, ring_bitmap.as_raw());
+        }
+        AndroidBitmap_unlockPixels(raw_env, raw_bmp);
+    }
+
+    drop(w_elems);
+    drop(c_elems);
+    drop(g_elems);
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_org_telegram_messenger_Utilities_copyBitmaps<'local>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    src: JObject<'local>,
+    dst: JObject<'local>,
+) -> jboolean {
+    if src.is_null() || dst.is_null() {
+        return JNI_FALSE;
+    }
+    if env.is_same_object(&src, &dst).unwrap_or(false) {
+        return JNI_TRUE;
+    }
+    let raw_env = env.get_raw();
+    let mut src_info = AndroidBitmapInfo::default();
+    let mut dst_info = AndroidBitmapInfo::default();
+    if AndroidBitmap_getInfo(raw_env, src.as_raw(), &mut src_info) != ANDROID_BITMAP_RESULT_SUCCESS
+        || AndroidBitmap_getInfo(raw_env, dst.as_raw(), &mut dst_info)
+            != ANDROID_BITMAP_RESULT_SUCCESS
+    {
+        return JNI_FALSE;
+    }
+    if (src_info.flags & ANDROID_BITMAP_FLAGS_IS_HARDWARE) != 0
+        || (dst_info.flags & ANDROID_BITMAP_FLAGS_IS_HARDWARE) != 0
+        || src_info.width != dst_info.width
+        || src_info.height != dst_info.height
+        || src_info.format != dst_info.format
+        || src_info.width == 0
+        || src_info.height == 0
+    {
+        return JNI_FALSE;
+    }
+    let bpp = bitmap_bytes_per_pixel(src_info.format);
+    if bpp == 0 {
+        return JNI_FALSE;
+    }
+    let row_bytes = (src_info.width as usize) * bpp;
+    if (src_info.stride as usize) < row_bytes || (dst_info.stride as usize) < row_bytes {
+        return JNI_FALSE;
+    }
+
+    let mut src_ptr: *mut c_void = std::ptr::null_mut();
+    let mut dst_ptr: *mut c_void = std::ptr::null_mut();
+    if AndroidBitmap_lockPixels(raw_env, src.as_raw(), &mut src_ptr) != ANDROID_BITMAP_RESULT_SUCCESS
+        || src_ptr.is_null()
+    {
+        return JNI_FALSE;
+    }
+    if AndroidBitmap_lockPixels(raw_env, dst.as_raw(), &mut dst_ptr) != ANDROID_BITMAP_RESULT_SUCCESS
+        || dst_ptr.is_null()
+    {
+        AndroidBitmap_unlockPixels(raw_env, src.as_raw());
+        return JNI_FALSE;
+    }
+
+    let src_slice = std::slice::from_raw_parts(
+        src_ptr as *const u8,
+        (src_info.height as usize) * (src_info.stride as usize),
+    );
+    let dst_slice = std::slice::from_raw_parts_mut(
+        dst_ptr as *mut u8,
+        (dst_info.height as usize) * (dst_info.stride as usize),
+    );
+    copy_bitmap_rows(
+        src_slice,
+        src_info.stride as usize,
+        dst_slice,
+        dst_info.stride as usize,
+        row_bytes,
+        src_info.height as usize,
+    );
+
+    AndroidBitmap_unlockPixels(raw_env, dst.as_raw());
+    AndroidBitmap_unlockPixels(raw_env, src.as_raw());
+    JNI_TRUE
 }

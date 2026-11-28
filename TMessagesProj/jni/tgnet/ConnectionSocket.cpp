@@ -30,7 +30,7 @@
 #include "NativeByteBuffer.h"
 #include "BuffersStorage.h"
 #include "Connection.h"
-#include "TLSHello.h"
+extern "C" uint32_t notrusted_tls_hello_write(const uint8_t *domain, uint32_t domain_len, uint8_t *out_buf, uint32_t out_cap);
 #include <random>
 
 #ifndef EPOLLRDHUP
@@ -513,9 +513,7 @@ void ConnectionSocket::onEvent(uint32_t events) {
                         lastEventTime = ConnectionsManager::getInstance(instanceNum).getCurrentTimeMonotonicMillis();
                         tlsHashMismatch = false;
                         proxyAuthState = 11;
-                        TLSHello hello = TLSHello::getDefault();
-                        hello.setDomain(currentSecretDomain);
-                        uint32_t size = hello.writeToBuffer(tempBuffer->bytes);
+                        uint32_t size = notrusted_tls_hello_write((const uint8_t *) currentSecretDomain.data(), (uint32_t) currentSecretDomain.size(), tempBuffer->bytes, 64 * 1024);
                         uint32_t outLength;
                         HMAC(EVP_sha256(), currentSecret.data(), currentSecret.size(), tempBuffer->bytes, size, tempBuffer->bytes + 64 * 1024, &outLength);
 

@@ -1,8 +1,11 @@
 use flate2::read::GzDecoder;
-use std::ffi::{c_char, CStr};
+use flate2::write::GzEncoder;
+use flate2::Compression;
+use std::ffi::{c_char, c_void, CStr};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::Mutex;
 
 // ============================================================================
 // UTF-8 validation FFI (TgNetWrapper.cpp)
@@ -537,4 +540,254 @@ pub unsafe extern "C" fn notrusted_tl_gunzip(
     *out_data = Box::into_raw(boxed) as *mut u8;
     *out_len = len;
     1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_tl_gzip(
+    src: *const u8,
+    src_len: u32,
+    out_data: *mut *mut u8,
+    out_len: *mut u32,
+) -> i32 {
+    if src.is_null() || src_len <= 4 || out_data.is_null() || out_len.is_null() {
+        return 0;
+    }
+    *out_data = std::ptr::null_mut();
+    *out_len = 0;
+    let slice = std::slice::from_raw_parts(src, src_len as usize);
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::best());
+    if encoder.write_all(slice).is_err() {
+        return 0;
+    }
+    let Ok(compressed) = encoder.finish() else {
+        return 0;
+    };
+    if compressed.len() >= (src_len as usize) - 4 || compressed.is_empty() {
+        return 0;
+    }
+    let len = compressed.len() as u32;
+    let boxed = compressed.into_boxed_slice();
+    *out_data = Box::into_raw(boxed) as *mut u8;
+    *out_len = len;
+    1
+}
+
+// ============================================================================
+// ByteArray FFI (tgnet/ByteArray.cpp)
+// ============================================================================
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_bytearray_alloc(len: u32) -> *mut u8 {
+    if len == 0 {
+        return std::ptr::null_mut();
+    }
+    let boxed = vec![0u8; len as usize].into_boxed_slice();
+    Box::into_raw(boxed) as *mut u8
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_bytearray_copy(src: *const u8, len: u32) -> *mut u8 {
+    if src.is_null() || len == 0 {
+        return std::ptr::null_mut();
+    }
+    let slice = std::slice::from_raw_parts(src, len as usize);
+    let boxed = slice.to_vec().into_boxed_slice();
+    Box::into_raw(boxed) as *mut u8
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_bytearray_free(ptr: *mut u8, len: u32) {
+    notrusted_config_free(ptr, len);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_bytearray_eq(
+    a: *const u8,
+    a_len: u32,
+    b: *const u8,
+    b_len: u32,
+) -> bool {
+    if a_len != b_len {
+        return false;
+    }
+    if a_len == 0 {
+        return true;
+    }
+    if a.is_null() || b.is_null() {
+        return false;
+    }
+    std::slice::from_raw_parts(a, a_len as usize) == std::slice::from_raw_parts(b, b_len as usize)
+}
+
+// ============================================================================
+// BuffersStorage Pool FFI (tgnet/BuffersStorage.cpp)
+// ============================================================================
+
+struct BufferPoolInner {
+    b8: Vec<usize>,
+    b128: Vec<usize>,
+    b1024: Vec<usize>,
+    b4096: Vec<usize>,
+    b16384: Vec<usize>,
+    b32768: Vec<usize>,
+    bbig: Vec<usize>,
+}
+
+impl BufferPoolInner {
+    fn new() -> Self {
+        Self {
+            b8: Vec::with_capacity(80),
+            b128: Vec::with_capacity(80),
+            b1024: Vec::with_capacity(80),
+            b4096: Vec::with_capacity(10),
+            b16384: Vec::with_capacity(10),
+            b32768: Vec::with_capacity(10),
+            bbig: Vec::with_capacity(10),
+        }
+    }
+
+    fn bucket_for_size(&mut self, size: u32) -> Option<(u32, usize, &mut Vec<usize>)> {
+        if size <= 8 {
+            Some((8, 80, &mut self.b8))
+        } else if size <= 128 {
+            Some((128, 80, &mut self.b128))
+        } else if size <= 1024 + 200 {
+            Some((1024 + 200, 80, &mut self.b1024))
+        } else if size <= 4096 + 200 {
+            Some((4096 + 200, 10, &mut self.b4096))
+        } else if size <= 16384 + 200 {
+            Some((16384 + 200, 10, &mut self.b16384))
+        } else if size <= 40000 {
+            Some((40000, 10, &mut self.b32768))
+        } else if size <= 160000 {
+            Some((160000, 10, &mut self.bbig))
+        } else {
+            None
+        }
+    }
+
+    fn bucket_for_cap(&mut self, cap: u32) -> Option<(usize, &mut Vec<usize>)> {
+        match cap {
+            8 => Some((80, &mut self.b8)),
+            128 => Some((80, &mut self.b128)),
+            1224 => Some((80, &mut self.b1024)),
+            4296 => Some((10, &mut self.b4096)),
+            16584 => Some((10, &mut self.b16384)),
+            40000 => Some((10, &mut self.b32768)),
+            160000 => Some((10, &mut self.bbig)),
+            _ => None,
+        }
+    }
+}
+
+pub struct BufferPool {
+    inner: Mutex<BufferPoolInner>,
+}
+
+impl BufferPool {
+    pub fn new() -> Self {
+        Self {
+            inner: Mutex::new(BufferPoolInner::new()),
+        }
+    }
+
+    pub fn bucket_size(size: u32) -> u32 {
+        if size <= 8 {
+            8
+        } else if size <= 128 {
+            128
+        } else if size <= 1024 + 200 {
+            1024 + 200
+        } else if size <= 4096 + 200 {
+            4096 + 200
+        } else if size <= 16384 + 200 {
+            16384 + 200
+        } else if size <= 40000 {
+            40000
+        } else if size <= 160000 {
+            160000
+        } else {
+            0
+        }
+    }
+
+    pub fn pop(&self, size: u32) -> (u32, *mut c_void) {
+        let Ok(mut guard) = self.inner.lock() else {
+            return (0, std::ptr::null_mut());
+        };
+        let Some((cap, _max, vec)) = guard.bucket_for_size(size) else {
+            return (0, std::ptr::null_mut());
+        };
+        let ptr = if vec.is_empty() {
+            std::ptr::null_mut()
+        } else {
+            vec.remove(0) as *mut c_void
+        };
+        (cap, ptr)
+    }
+
+    pub fn push(&self, capacity: u32, buf: *mut c_void) -> bool {
+        if buf.is_null() {
+            return true;
+        }
+        let Ok(mut guard) = self.inner.lock() else {
+            return false;
+        };
+        let Some((max_count, vec)) = guard.bucket_for_cap(capacity) else {
+            return false;
+        };
+        if vec.len() < max_count {
+            vec.push(buf as usize);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn notrusted_pool_create() -> *mut c_void {
+    Box::into_raw(Box::new(BufferPool::new())) as *mut c_void
+}
+
+#[no_mangle]
+pub extern "C" fn notrusted_pool_bucket_size(size: u32) -> u32 {
+    BufferPool::bucket_size(size)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_pool_pop(
+    pool: *mut c_void,
+    size: u32,
+    out_bucket_cap: *mut u32,
+) -> *mut c_void {
+    if pool.is_null() {
+        if !out_bucket_cap.is_null() {
+            *out_bucket_cap = BufferPool::bucket_size(size);
+        }
+        return std::ptr::null_mut();
+    }
+    let pool_ref = &*(pool as *const BufferPool);
+    let (cap, ptr) = pool_ref.pop(size);
+    if !out_bucket_cap.is_null() {
+        *out_bucket_cap = cap;
+    }
+    ptr
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_pool_push(
+    pool: *mut c_void,
+    capacity: u32,
+    buf: *mut c_void,
+) -> i32 {
+    if pool.is_null() {
+        return 0;
+    }
+    let pool_ref = &*(pool as *const BufferPool);
+    if pool_ref.push(capacity, buf) {
+        1
+    } else {
+        0
+    }
 }
