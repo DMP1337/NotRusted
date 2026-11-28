@@ -562,7 +562,7 @@ mod jni_impl {
         fn AndroidBitmap_getInfo(
             env: *mut c_void,
             jbitmap: *mut c_void,
-            info: *mut AndroidBitmapInfo,
+            info: *mut c_void,
         ) -> c_int;
         fn AndroidBitmap_lockPixels(
             env: *mut c_void,
@@ -593,7 +593,7 @@ mod jni_impl {
         let raw_env = env.get_raw() as *mut c_void;
         let raw_bmp = bitmap.as_raw() as *mut c_void;
         let mut info = AndroidBitmapInfo::default();
-        if AndroidBitmap_getInfo(raw_env, raw_bmp, &mut info) != ANDROID_BITMAP_RESULT_SUCCESS
+        if AndroidBitmap_getInfo(raw_env, raw_bmp, &mut info as *mut _ as *mut c_void) != ANDROID_BITMAP_RESULT_SUCCESS
             || info.format != ANDROID_BITMAP_FORMAT_RGBA_8888
         {
             return core::ptr::null_mut();
@@ -644,8 +644,8 @@ mod jni_impl {
         let raw_out = out_bmp.as_raw() as *mut c_void;
         let mut in_info = AndroidBitmapInfo::default();
         let mut out_info = AndroidBitmapInfo::default();
-        if AndroidBitmap_getInfo(raw_env, raw_in, &mut in_info) != ANDROID_BITMAP_RESULT_SUCCESS
-            || AndroidBitmap_getInfo(raw_env, raw_out, &mut out_info) != ANDROID_BITMAP_RESULT_SUCCESS
+        if AndroidBitmap_getInfo(raw_env, raw_in, &mut in_info as *mut _ as *mut c_void) != ANDROID_BITMAP_RESULT_SUCCESS
+            || AndroidBitmap_getInfo(raw_env, raw_out, &mut out_info as *mut _ as *mut c_void) != ANDROID_BITMAP_RESULT_SUCCESS
         {
             return core::ptr::null_mut();
         }
@@ -896,7 +896,7 @@ mod jni_impl {
 
         let raw_bmp = bitmap.as_raw() as *mut c_void;
         let mut info = AndroidBitmapInfo::default();
-        if AndroidBitmap_getInfo(raw_env, raw_bmp, &mut info) != ANDROID_BITMAP_RESULT_SUCCESS {
+        if AndroidBitmap_getInfo(raw_env, raw_bmp, &mut info as *mut _ as *mut c_void) != ANDROID_BITMAP_RESULT_SUCCESS {
             return core::ptr::null_mut();
         }
         let mut pixels_ptr: *mut c_void = core::ptr::null_mut();
@@ -957,7 +957,7 @@ mod jni_impl {
         let raw_env = env.get_raw() as *mut c_void;
         let raw_bmp = bitmap.as_raw() as *mut c_void;
         let mut info = AndroidBitmapInfo::default();
-        if AndroidBitmap_getInfo(raw_env, raw_bmp, &mut info) != ANDROID_BITMAP_RESULT_SUCCESS
+        if AndroidBitmap_getInfo(raw_env, raw_bmp, &mut info as *mut _ as *mut c_void) != ANDROID_BITMAP_RESULT_SUCCESS
             || info.format != ANDROID_BITMAP_FORMAT_RGBA_8888
         {
             return;

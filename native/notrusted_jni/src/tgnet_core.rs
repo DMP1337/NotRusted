@@ -1101,12 +1101,14 @@ pub unsafe extern "C" fn notrusted_base64url_decode(
 // ============================================================================
 
 pub struct ByteStreamQueue {
-    items: Vec<usize>,
+    items: std::collections::VecDeque<usize>,
 }
 
 #[no_mangle]
 pub extern "C" fn notrusted_bytestream_create() -> *mut c_void {
-    Box::into_raw(Box::new(ByteStreamQueue { items: Vec::new() })) as *mut c_void
+    Box::into_raw(Box::new(ByteStreamQueue {
+        items: std::collections::VecDeque::new(),
+    })) as *mut c_void
 }
 
 #[no_mangle]
@@ -1119,7 +1121,7 @@ pub unsafe extern "C" fn notrusted_bytestream_free(ptr: *mut c_void) {
 #[no_mangle]
 pub unsafe extern "C" fn notrusted_bytestream_append(ptr: *mut c_void, buf: *mut c_void) {
     if !ptr.is_null() && !buf.is_null() {
-        (&mut *(ptr as *mut ByteStreamQueue)).items.push(buf as usize);
+        (&mut *(ptr as *mut ByteStreamQueue)).items.push_back(buf as usize);
     }
 }
 
@@ -1150,12 +1152,11 @@ pub unsafe extern "C" fn notrusted_bytestream_pop_front(ptr: *mut c_void) -> *mu
     if ptr.is_null() {
         return std::ptr::null_mut();
     }
-    let q = &mut *(ptr as *mut ByteStreamQueue);
-    if q.items.is_empty() {
-        std::ptr::null_mut()
-    } else {
-        q.items.remove(0) as *mut c_void
-    }
+    (&mut *(ptr as *mut ByteStreamQueue))
+        .items
+        .pop_front()
+        .map(|v| v as *mut c_void)
+        .unwrap_or(std::ptr::null_mut())
 }
 
 #[no_mangle]
@@ -1283,11 +1284,34 @@ pub unsafe extern "C" fn notrusted_drain_eventfd(fd: i32) {
 pub(crate) fn fill_os_random(buf: &mut [u8]) -> bool {
     #[cfg(unix)]
     {
-        use std::io::Read;
-        if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-            return f.read_exact(buf).is_ok();
+        static URANDOM_FD: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+        let fd = *URANDOM_FD.get_or_init(|| unsafe {
+            libc::open(
+                b"/dev/urandom\0".as_ptr() as *const libc::c_char,
+                libc::O_RDONLY | libc::O_CLOEXEC,
+            )
+        });
+        if fd < 0 {
+            return false;
         }
-        false
+        let mut offset = 0usize;
+        while offset < buf.len() {
+            let n = unsafe {
+                libc::read(
+                    fd,
+                    buf[offset..].as_mut_ptr() as *mut c_void,
+                    buf.len() - offset,
+                )
+            };
+            if n > 0 {
+                offset += n as usize;
+            } else if n < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                continue;
+            } else {
+                return false;
+            }
+        }
+        true
     }
     #[cfg(not(unix))]
     {

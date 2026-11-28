@@ -132,17 +132,13 @@ add_library(tgnet STATIC
         tgnet/Handshake.cpp
         tgnet/Config.cpp)
 target_compile_options(tgnet PUBLIC
-        -Wall -frtti -finline-functions -ffast-math -Oz)
+        -Wall -frtti -finline-functions -ffast-math -O2)
 set_target_properties(tgnet PROPERTIES
         ANDROID_ARM_MODE arm)
 target_compile_definitions(tgnet PUBLIC
         HAVE_PTHREAD)
-target_include_directories(tgnet PUBLIC
-        third_party/boringssl/include
-        openssl/include)
 target_link_libraries(tgnet
-        notrusted_jni
-        crypto)
+        notrusted_jni)
 
 # tlottie (prebuilt Rust static library)
 add_library(tlottie STATIC IMPORTED)
@@ -273,7 +269,7 @@ set_property(SOURCE ${PRISMA_BRIDGE_SOURCES} APPEND PROPERTY
         COMPILE_DEFINITIONS BOOST_REGEX_STANDALONE)
 
 target_compile_options(${NATIVE_LIB} PUBLIC
-        -ffast-math -Oz -funroll-loops -ffast-math -fno-strict-aliasing -fno-math-errno)
+        -ffast-math -Oz -funroll-loops -fno-strict-aliasing -fno-math-errno)
 
 target_compile_definitions(${NATIVE_LIB} PUBLIC
         BSD=1 NULL=0 SOCKLEN_T=socklen_t ANDROID_NDK DISABLE_IMPORTGL AVOID_TABLES ANDROID_TILE_BASED_DECODE __STDC_CONSTANT_MACROS ANDROID_ARMV6_IDCT OPUS_BUILD FIXED_POINT USE_ALLOCA restrict= __EMX__ LOCALE_NOT_USED HAVE_LRINT HAVE_LRINTF)
@@ -384,7 +380,9 @@ target_link_options(${NATIVE_LIB} PRIVATE
     "-Wl,-u,__wrap_vpx_memalign"
     "-Wl,-u,__wrap_vpx_calloc"
     "-Wl,-u,__wrap_vpx_free"
-    "-Wl,-u,Java_com_exteragram_messenger_export_output_json_JsonContext_nativeSerializeString")
+    "-Wl,-u,Java_com_exteragram_messenger_export_output_json_JsonContext_nativeSerializeString"
+    "-Wl,--gc-sections"
+    "-Wl,--icf=safe")
 target_link_libraries(${NATIVE_LIB}
         -Wl,--whole-archive rnnoise openh264 voipandroid -Wl,--no-whole-archive
         webrtc_absl

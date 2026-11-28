@@ -105,7 +105,7 @@ mod unix_impl {
 
         unsafe {
             let mut sa: libc::sigaction = std::mem::zeroed();
-            sa.sa_sigaction = signal_handler as usize;
+            sa.sa_sigaction = signal_handler as *const () as usize;
             libc::sigemptyset(&mut sa.sa_mask);
             sa.sa_flags = libc::SA_SIGINFO | libc::SA_ONSTACK;
 

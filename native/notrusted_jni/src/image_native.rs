@@ -25,35 +25,95 @@ const ANDROID_BITMAP_FORMAT_RGBA_1010102: i32 = 10;
 const ANDROID_BITMAP_FLAGS_IS_HARDWARE: u32 = 1 << 31;
 
 #[cfg(target_os = "android")]
-extern "C" {
-    fn AndroidBitmap_getInfo(
-        env: *mut jni::sys::JNIEnv,
-        jbitmap: jni::sys::jobject,
-        info: *mut AndroidBitmapInfo,
-    ) -> i32;
-    fn AndroidBitmap_lockPixels(
-        env: *mut jni::sys::JNIEnv,
-        jbitmap: jni::sys::jobject,
-        addr_ptr: *mut *mut c_void,
-    ) -> i32;
-    fn AndroidBitmap_unlockPixels(
-        env: *mut jni::sys::JNIEnv,
-        jbitmap: jni::sys::jobject,
-    ) -> i32;
-    fn ARGBScale(
-        src_argb: *const u8,
-        src_stride_argb: i32,
-        src_width: i32,
-        src_height: i32,
-        dst_argb: *mut u8,
-        dst_stride_argb: i32,
-        dst_width: i32,
-        dst_height: i32,
-        filtering: i32,
-    ) -> i32;
+mod android_bitmap_ffi {
+    use std::ffi::c_void;
+    extern "C" {
+        pub fn AndroidBitmap_getInfo(
+            env: *mut c_void,
+            jbitmap: *mut c_void,
+            info: *mut c_void,
+        ) -> i32;
+        pub fn AndroidBitmap_lockPixels(
+            env: *mut c_void,
+            jbitmap: *mut c_void,
+            addr_ptr: *mut *mut c_void,
+        ) -> i32;
+        pub fn AndroidBitmap_unlockPixels(env: *mut c_void, jbitmap: *mut c_void) -> i32;
+        pub fn ARGBScale(
+            src_argb: *const u8,
+            src_stride_argb: i32,
+            src_width: i32,
+            src_height: i32,
+            dst_argb: *mut u8,
+            dst_stride_argb: i32,
+            dst_width: i32,
+            dst_height: i32,
+            filtering: i32,
+        ) -> i32;
+    }
+}
+
+#[cfg(target_os = "android")]
+#[allow(non_snake_case)]
+unsafe fn AndroidBitmap_getInfo(
+    env: *mut jni::sys::JNIEnv,
+    jbitmap: jni::sys::jobject,
+    info: *mut AndroidBitmapInfo,
+) -> i32 {
+    android_bitmap_ffi::AndroidBitmap_getInfo(
+        env as *mut c_void,
+        jbitmap as *mut c_void,
+        info as *mut c_void,
+    )
+}
+
+#[cfg(target_os = "android")]
+#[allow(non_snake_case)]
+unsafe fn AndroidBitmap_lockPixels(
+    env: *mut jni::sys::JNIEnv,
+    jbitmap: jni::sys::jobject,
+    addr_ptr: *mut *mut c_void,
+) -> i32 {
+    android_bitmap_ffi::AndroidBitmap_lockPixels(env as *mut c_void, jbitmap as *mut c_void, addr_ptr)
+}
+
+#[cfg(target_os = "android")]
+#[allow(non_snake_case)]
+unsafe fn AndroidBitmap_unlockPixels(
+    env: *mut jni::sys::JNIEnv,
+    jbitmap: jni::sys::jobject,
+) -> i32 {
+    android_bitmap_ffi::AndroidBitmap_unlockPixels(env as *mut c_void, jbitmap as *mut c_void)
+}
+
+#[cfg(target_os = "android")]
+#[allow(non_snake_case)]
+unsafe fn ARGBScale(
+    src_argb: *const u8,
+    src_stride_argb: i32,
+    src_width: i32,
+    src_height: i32,
+    dst_argb: *mut u8,
+    dst_stride_argb: i32,
+    dst_width: i32,
+    dst_height: i32,
+    filtering: i32,
+) -> i32 {
+    android_bitmap_ffi::ARGBScale(
+        src_argb,
+        src_stride_argb,
+        src_width,
+        src_height,
+        dst_argb,
+        dst_stride_argb,
+        dst_width,
+        dst_height,
+        filtering,
+    )
 }
 
 #[cfg(not(target_os = "android"))]
+#[allow(non_snake_case)]
 unsafe fn AndroidBitmap_getInfo(
     _env: *mut jni::sys::JNIEnv,
     _jbitmap: jni::sys::jobject,
@@ -63,6 +123,7 @@ unsafe fn AndroidBitmap_getInfo(
 }
 
 #[cfg(not(target_os = "android"))]
+#[allow(non_snake_case)]
 unsafe fn AndroidBitmap_lockPixels(
     _env: *mut jni::sys::JNIEnv,
     _jbitmap: jni::sys::jobject,
@@ -72,6 +133,7 @@ unsafe fn AndroidBitmap_lockPixels(
 }
 
 #[cfg(not(target_os = "android"))]
+#[allow(non_snake_case)]
 unsafe fn AndroidBitmap_unlockPixels(
     _env: *mut jni::sys::JNIEnv,
     _jbitmap: jni::sys::jobject,
@@ -80,6 +142,7 @@ unsafe fn AndroidBitmap_unlockPixels(
 }
 
 #[cfg(not(target_os = "android"))]
+#[allow(non_snake_case)]
 unsafe fn ARGBScale(
     _src_argb: *const u8,
     _src_stride_argb: i32,
@@ -676,7 +739,7 @@ pub fn draw_dithered_gradient_rgba(
     let v_squared_mag = (vx * vx + vy * vy) as f32;
 
     let hu = height as usize;
-    let wu = width as usize;
+    let _wu = width as usize;
     let su = stride as usize;
     let mut pixels_f = vec![0.0f32; hu * su * 4];
 
