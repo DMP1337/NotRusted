@@ -9,11 +9,6 @@
 #include "tgnet/Handshake.h"
 #include "SensitiveRequestPolicy.h"
 #include "SensitiveRequestSwitch.h"
-#include <openssl/rand.h>
-#include <openssl/sha.h>
-#include <openssl/bn.h>
-#include <openssl/pem.h>
-#include <openssl/aes.h>
 #include <atomic>
 #include <cstring>
 #include <link.h>
@@ -54,6 +49,7 @@ jmethodID jclass_SensitiveRequestConfirmation_request;
 
 extern "C" bool notrusted_check_utf8(const char *data, size_t len);
 extern "C" bool notrusted_is_good_prime(const uint8_t *p, uint32_t p_len, uint32_t g);
+extern "C" bool notrusted_random_bytes(uint8_t *buf, uint32_t len);
 
 jlong getFreeBuffer(JNIEnv *env, jclass c, jint length) {
     return (jlong) (intptr_t) BuffersStorage::getInstance().getFreeBuffer((uint32_t) length);
@@ -207,7 +203,7 @@ bool isPluginRuntimeLoaded() {
 uint64_t generateConfirmationNonce() {
     uint64_t nonce = 0;
     while (nonce == 0) {
-        if (RAND_bytes((uint8_t *) &nonce, sizeof(nonce)) != 1) {
+        if (!notrusted_random_bytes((uint8_t *) &nonce, sizeof(nonce))) {
             return 0;
         }
     }

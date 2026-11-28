@@ -6,13 +6,13 @@
  * Copyright Nikolai Kudashov, 2015-2018.
  */
 
-#include <openssl/rand.h>
 #include "ConnectionSession.h"
 #include "MTProtoScheme.h"
 #include "ConnectionsManager.h"
 #include "NativeByteBuffer.h"
 
 extern "C" {
+bool notrusted_random_bytes(uint8_t *buf, uint32_t len);
 void *notrusted_session_create();
 void notrusted_session_free(void *ptr);
 void notrusted_session_recreate(void *ptr, int64_t new_session_id);
@@ -41,7 +41,7 @@ ConnectionSession::~ConnectionSession() {
 
 void ConnectionSession::recreateSession() {
     int64_t newSessionId;
-    RAND_bytes((uint8_t *) &newSessionId, 8);
+    notrusted_random_bytes((uint8_t *) &newSessionId, 8);
 #if USE_DEBUG_SESSION
     newSessionId = (0xabcd000000000000L | (newSessionId & 0x0000ffffffffffffL));
 #endif
@@ -50,7 +50,7 @@ void ConnectionSession::recreateSession() {
 
 void ConnectionSession::genereateNewSessionId() {
     int64_t newSessionId;
-    RAND_bytes((uint8_t *) &newSessionId, 8);
+    notrusted_random_bytes((uint8_t *) &newSessionId, 8);
 #if USE_DEBUG_SESSION
     newSessionId = (0xabcd000000000000L | (newSessionId & 0x0000ffffffffffffL));
 #endif

@@ -14,11 +14,11 @@
 #include <algorithm>
 #include <fcntl.h>
 #include <memory.h>
-#include <openssl/rand.h>
 extern "C" {
 int32_t notrusted_tl_gunzip(const uint8_t *src, uint32_t src_len, uint8_t **out_data, uint32_t *out_len);
 int32_t notrusted_tl_gzip(const uint8_t *src, uint32_t src_len, uint8_t **out_data, uint32_t *out_len);
 void notrusted_config_free(uint8_t *ptr, uint32_t len);
+bool notrusted_random_bytes(uint8_t *buf, uint32_t len);
 }
 #include <memory>
 #include <string>
@@ -276,7 +276,7 @@ void ConnectionsManager::select() {
             if (LOGS_ENABLED) DEBUG_D("time for push ping");
             lastPushPingTime = now;
             uint8_t offset;
-            RAND_bytes(&offset, 1);
+            notrusted_random_bytes(&offset, 1);
             nextPingTimeOffset = 60000 * 3 + (offset % 40) - 20;
             if (datacenter != nullptr) {
                 sendPing(datacenter, true);
@@ -477,7 +477,7 @@ void ConnectionsManager::loadConfig() {
 
     if ((!datacenters.empty() && currentDatacenterId == 0) || pushSessionId == 0) {
         if (pushSessionId == 0) {
-            RAND_bytes((uint8_t *) &pushSessionId, 8);
+            notrusted_random_bytes((uint8_t *) &pushSessionId, 8);
         }
         if (currentDatacenterId == 0) {
             currentDatacenterId = 2;
@@ -2838,7 +2838,7 @@ void ConnectionsManager::processRequestQueue(uint32_t connectionTypes, uint32_t 
                     allDc.push_back(datacenter.first);
                 }
                 uint8_t index;
-                RAND_bytes(&index, 1);
+                notrusted_random_bytes(&index, 1);
                 datacenterId = allDc[index % allDc.size()];
                 if (dynamic_cast<TL_help_getConfig *>(request->rawRequest)) {
                     updatingDcStartTime = currentTime;

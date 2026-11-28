@@ -9,11 +9,6 @@
 #include <stdlib.h>
 #include <algorithm>
 #include <memory>
-#include <openssl/rand.h>
-#include <openssl/sha.h>
-#include <openssl/bn.h>
-#include <openssl/pem.h>
-#include <openssl/aes.h>
 #include <memory.h>
 #include "Handshake.h"
 #include "FileLog.h"
@@ -26,6 +21,13 @@
 #include "Config.h"
 #include "Connection.h"
 
+#ifndef SHA_DIGEST_LENGTH
+#define SHA_DIGEST_LENGTH 20
+#endif
+#ifndef AES_BLOCK_SIZE
+#define AES_BLOCK_SIZE 16
+#endif
+
 extern "C" {
 void notrusted_sha1(const uint8_t *data, uint32_t len, uint8_t *out20);
 bool notrusted_is_good_prime(const uint8_t *p, uint32_t p_len, uint32_t g);
@@ -34,6 +36,8 @@ uint32_t notrusted_mod_exp(const uint8_t *base, uint32_t base_len, const uint8_t
 bool notrusted_handshake_kdf(const uint8_t *new_nonce, uint32_t new_nonce_len, const uint8_t *server_nonce, uint32_t server_nonce_len, uint8_t *out64);
 bool notrusted_rsa_pad_encrypt(const uint8_t *inner_data, uint32_t inner_len, const uint8_t *pem_key, uint32_t pem_len, uint8_t *out_256);
 bool notrusted_handshake_verify_dh_gen(const uint8_t *new_nonce, uint32_t new_nonce_len, const uint8_t *auth_key, uint32_t auth_key_len, uint8_t tag, const uint8_t *expected_hash16, int64_t *out_auth_key_id);
+bool notrusted_random_bytes(uint8_t *buf, uint32_t len);
+bool notrusted_rsa_pubkey_fingerprint(const uint8_t *pem, uint32_t pem_len, uint64_t *out_fp);
 }
 
 thread_local static std::vector<std::string> serverPublicKeys;
@@ -42,7 +46,6 @@ thread_local static std::map<int32_t, std::string> cdnPublicKeys;
 thread_local static std::map<int32_t, uint64_t> cdnPublicKeysFingerprints;
 thread_local static std::vector<Datacenter *> cdnWaitingDatacenters;
 thread_local static bool loadingCdnKeys = false;
-thread_local static BN_CTX *bnContext = nullptr;
 thread_local static Config *cdnConfig = nullptr;
 
 Handshake::Handshake(Datacenter *datacenter, HandshakeType type, HandshakeDelegate *handshakeDelegate) {
@@ -68,7 +71,7 @@ void Handshake::beginHandshake(bool reconnect) {
 
     auto request = new TL_req_pq_multi();
     request->nonce = std::make_unique<ByteArray>(16);
-    RAND_bytes(request->nonce->bytes, 16);
+    notrusted_random_bytes(request->nonce->bytes, 16);
     authNonce = new ByteArray(request->nonce.get());
     sendRequestData(request, true);
 }
@@ -143,35 +146,6 @@ inline bool factorizeValue(uint64_t what, uint32_t &p, uint32_t &q) {
     }
     if (LOGS_ENABLED) DEBUG_FATAL("factorization failed for %" PRIu64, what);
     return false;
-}
-
-bool Handshake::isGoodPrime(BIGNUM *p, uint32_t g) {
-    if (p == nullptr) {
-        return false;
-    }
-    int len = BN_num_bytes(p);
-    if (len <= 0 || len > 512) {
-        return false;
-    }
-    uint8_t buf[512];
-    BN_bn2bin(p, buf);
-    return notrusted_is_good_prime(buf, (uint32_t) len, g);
-}
-
-inline bool isGoodGaAndGb(BIGNUM *g_a, BIGNUM *p) {
-    if (g_a == nullptr || p == nullptr) {
-        return false;
-    }
-    int gaLen = BN_num_bytes(g_a);
-    int pLen = BN_num_bytes(p);
-    if (gaLen <= 0 || gaLen > 512 || pLen <= 0 || pLen > 512) {
-        return false;
-    }
-    uint8_t gaBuf[512];
-    uint8_t pBuf[512];
-    BN_bn2bin(g_a, gaBuf);
-    BN_bn2bin(p, pBuf);
-    return notrusted_is_good_ga_gb(gaBuf, (uint32_t) gaLen, pBuf, (uint32_t) pLen);
 }
 
 void Handshake::cleanupServerKeys() {
@@ -318,7 +292,7 @@ void Handshake::processHandshakeResponse_resPQ(TLObject *message, int64_t messag
             } else {
                 tl_p_q_inner_data->dc = currentDatacenter->datacenterId;
             }
-            RAND_bytes(tl_p_q_inner_data->new_nonce->bytes, 32);
+            notrusted_random_bytes(tl_p_q_inner_data->new_nonce->bytes, 32);
             authNewNonce = new ByteArray(tl_p_q_inner_data->new_nonce.get());
             innerData = tl_p_q_inner_data;
         } else {
@@ -343,7 +317,7 @@ void Handshake::processHandshakeResponse_resPQ(TLObject *message, int64_t messag
                 }
             }
             tl_p_q_inner_data_temp->expires_in = TEMP_AUTH_KEY_EXPIRE_TIME;
-            RAND_bytes(tl_p_q_inner_data_temp->new_nonce->bytes, 32);
+            notrusted_random_bytes(tl_p_q_inner_data_temp->new_nonce->bytes, 32);
             authNewNonce = new ByteArray(tl_p_q_inner_data_temp->new_nonce.get());
             innerData = tl_p_q_inner_data_temp;
         }
@@ -459,34 +433,20 @@ void Handshake::processHandshakeResponse_serverDHParams(TLObject *message, int64
             return;
         }
 
-        BIGNUM *p = BN_bin2bn(dhInnerData->dh_prime->bytes, dhInnerData->dh_prime->length, NULL);
-        if (p == nullptr) {
-            if (LOGS_ENABLED) DEBUG_E("can't allocate BIGNUM p");
-            exit(1);
-        }
-        if (!Handshake::isGoodPrime(p, dhInnerData->g)) {
+        if (!notrusted_is_good_prime(dhInnerData->dh_prime->bytes, dhInnerData->dh_prime->length, dhInnerData->g)) {
             if (LOGS_ENABLED) DEBUG_E("account%u dc%u handshake: bad prime, type = %d", currentDatacenter->instanceNum, currentDatacenter->datacenterId, handshakeType);
             beginHandshake(false);
-            BN_free(p);
             return;
         }
 
-        BIGNUM *g_a = BN_new();
-        if (g_a == nullptr) {
-            if (LOGS_ENABLED) DEBUG_E("can't allocate BIGNUM g_a");
-            exit(1);
-        }
-        BN_bin2bn(dhInnerData->g_a->bytes, dhInnerData->g_a->length, g_a);
-        if (!isGoodGaAndGb(g_a, p)) {
+        if (!notrusted_is_good_ga_gb(dhInnerData->g_a->bytes, dhInnerData->g_a->length, dhInnerData->dh_prime->bytes, dhInnerData->dh_prime->length)) {
             if (LOGS_ENABLED) DEBUG_E("account%u dc%u handshake: bad prime and g_a, type = %d", currentDatacenter->instanceNum, currentDatacenter->datacenterId, handshakeType);
             beginHandshake(false);
-            BN_free(p);
-            BN_free(g_a);
             return;
         }
 
         thread_local static uint8_t bytes[256];
-        RAND_bytes(bytes, 256);
+        notrusted_random_bytes(bytes, 256);
 
         uint32_t gVal = (uint32_t) dhInnerData->g;
         uint8_t gBe[4] = {
@@ -500,8 +460,6 @@ void Handshake::processHandshakeResponse_serverDHParams(TLObject *message, int64
         if (gbLen == 0) {
             if (LOGS_ENABLED) DEBUG_E("Rust error at notrusted_mod_exp(g_b)");
             beginHandshake(false);
-            BN_free(g_a);
-            BN_free(p);
             return;
         }
 
@@ -518,9 +476,6 @@ void Handshake::processHandshakeResponse_serverDHParams(TLObject *message, int64
             memset(handshakeAuthKey->bytes, 0, 256 - akLen);
         }
 
-        BN_free(g_a);
-        BN_free(p);
-
         uint32_t clientInnerDataSize = clientInnerData->getObjectSize();
         uint32_t additionalSize = (clientInnerDataSize + SHA_DIGEST_LENGTH) % 16;
         if (additionalSize != 0) {
@@ -534,7 +489,7 @@ void Handshake::processHandshakeResponse_serverDHParams(TLObject *message, int64
         notrusted_sha1(clientInnerDataBuffer->bytes() + SHA_DIGEST_LENGTH, clientInnerDataSize, clientInnerDataBuffer->bytes());
 
         if (additionalSize != 0) {
-            RAND_bytes(clientInnerDataBuffer->bytes() + SHA_DIGEST_LENGTH + clientInnerDataSize, additionalSize);
+            notrusted_random_bytes(clientInnerDataBuffer->bytes() + SHA_DIGEST_LENGTH + clientInnerDataSize, additionalSize);
         }
 
         TL_set_client_DH_params *setClientDhParams = new TL_set_client_DH_params();
@@ -632,7 +587,7 @@ void Handshake::processHandshakeResponse_serverDHParamsAnswer(TLObject *message,
                     inner->expires_at = ConnectionsManager::getInstance(currentDatacenter->instanceNum).getCurrentTime() + timeDifference + TEMP_AUTH_KEY_EXPIRE_TIME;
                     inner->perm_auth_key_id = currentDatacenter->authKeyPermId;
                     inner->temp_auth_key_id = authKeyTempPendingId;
-                    RAND_bytes((uint8_t *) &inner->nonce, 8);
+                    notrusted_random_bytes((uint8_t *) &inner->nonce, 8);
                     inner->temp_session_id = connection->getSessionId();
 
                     NetworkMessage *networkMessage = new NetworkMessage();
@@ -777,43 +732,15 @@ void Handshake::loadCdnConfig(Datacenter *datacenter) {
         if (response != nullptr) {
             auto config = (TL_cdnConfig *) response;
             size_t count = config->public_keys.size();
-            BIO *keyBio = BIO_new(BIO_s_mem());
-            NativeByteBuffer *buffer = BuffersStorage::getInstance().getFreeBuffer(1024);
-            thread_local static uint8_t sha1Buffer[20];
             for (uint32_t a = 0; a < count; a++) {
                 TL_cdnPublicKey *publicKey = config->public_keys[a].get();
                 cdnPublicKeys[publicKey->dc_id] = publicKey->public_key;
 
-                BIO_write(keyBio, publicKey->public_key.c_str(), (int) publicKey->public_key.length());
-                RSA *rsaKey = PEM_read_bio_RSAPublicKey(keyBio, nullptr, nullptr, nullptr);
-
-                const BIGNUM *n = NULL;
-                const BIGNUM *e = NULL;
-                RSA_get0_key(rsaKey, &n, &e, NULL);
-                int nBytes = BN_num_bytes(n);
-                int eBytes = BN_num_bytes(e);
-                std::string nStr(nBytes, 0), eStr(eBytes, 0);
-                BN_bn2bin(n, (uint8_t *)&nStr[0]);
-                BN_bn2bin(e, (uint8_t *)&eStr[0]);
-                buffer->writeString(nStr);
-                buffer->writeString(eStr);
-                SHA1(buffer->bytes(), buffer->position(), sha1Buffer);
-                cdnPublicKeysFingerprints[publicKey->dc_id] = ((uint64_t) sha1Buffer[19]) << 56 |
-                                                              ((uint64_t) sha1Buffer[18]) << 48 |
-                                                              ((uint64_t) sha1Buffer[17]) << 40 |
-                                                              ((uint64_t) sha1Buffer[16]) << 32 |
-                                                              ((uint64_t) sha1Buffer[15]) << 24 |
-                                                              ((uint64_t) sha1Buffer[14]) << 16 |
-                                                              ((uint64_t) sha1Buffer[13]) << 8 |
-                                                              ((uint64_t) sha1Buffer[12]);
-                RSA_free(rsaKey);
-                if (a != count - 1) {
-                    buffer->position(0);
-                    BIO_reset(keyBio);
+                uint64_t fp = 0;
+                if (notrusted_rsa_pubkey_fingerprint((const uint8_t *) publicKey->public_key.data(), (uint32_t) publicKey->public_key.length(), &fp)) {
+                    cdnPublicKeysFingerprints[publicKey->dc_id] = fp;
                 }
             }
-            buffer->reuse();
-            BIO_free(keyBio);
             count = cdnWaitingDatacenters.size();
             if (LOGS_ENABLED) DEBUG_D("account%u dc%u cdnConfig loaded begin handshake", datacenter->instanceNum, datacenter->datacenterId);
             for (uint32_t a = 0; a < count; a++) {

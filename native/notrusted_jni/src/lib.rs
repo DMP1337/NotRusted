@@ -899,4 +899,37 @@ Y1hZCxdv6cs5UnW9+PWvS+WIbkh+GaWYxwIDAQAB\n\
             assert_eq!(&out[..10], &[0x05, 0x01, 0x00, 0x01, 127, 0, 0, 1, 0x01, 0xbb]);
         }
     }
+
+    #[test]
+    fn test_rsa_pubkey_fingerprint_random_bytes_and_filelog() {
+        let pem = "-----BEGIN RSA PUBLIC KEY-----\n\
+MIIBCgKCAQEAyr+18Rex2ohtVy8sroGPBwXD3DOoKCSpjDqYoXgCqB7ioln4eDCF\n\
+fOBUlfXUEvM/fnKCpF46VkAftlb4VuPDeQSS/ZxZYEGqHaywlroVnXHIjgqoxiAd\n\
+192xRGreuXIaUKmkwlM9JID9WS2jUsTpzQ91L8MEPLJ/4zrBwZua8W5fECwCCh2c\n\
+9G5IzzBm+otMS/YKwmR1olzRCyEkyAEjXWqBI9Ftv5eG8m0VkBzOG655WIYdyV0H\n\
+fDK/NWcvGqa0w/nriMD6mDjKOryamw0OP9QuYgMN0C9xMW9y8SmP4h92OAWodTYg\n\
+Y1hZCxdv6cs5UnW9+PWvS+WIbkh+GaWYxwIDAQAB\n\
+-----END RSA PUBLIC KEY-----";
+        let fp1 = tgnet_crypto::rsa_pubkey_fingerprint(pem).unwrap();
+        let fp2 = tgnet_crypto::rsa_pubkey_fingerprint(pem).unwrap();
+        assert_ne!(fp1, 0);
+        assert_eq!(fp1, fp2);
+
+        let mut rnd = [0u8; 32];
+        unsafe {
+            assert!(tgnet_core::notrusted_random_bytes(rnd.as_mut_ptr(), 32));
+        }
+        assert!(rnd.iter().any(|&b| b != 0));
+
+        let uniq = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let log_path = std::env::temp_dir().join(format!("notrusted_filelog_{uniq}.log"));
+        tgnet_core::filelog_init_path(&log_path.to_string_lossy());
+        tgnet_core::filelog_write_msg(0, "pass_g3_test_line");
+        let content = fs::read_to_string(&log_path).unwrap();
+        assert!(content.contains("pass_g3_test_line"));
+        let _ = fs::remove_file(&log_path);
+    }
 }

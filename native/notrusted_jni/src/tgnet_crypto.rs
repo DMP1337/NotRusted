@@ -1341,3 +1341,32 @@ pub unsafe extern "C" fn notrusted_handshake_verify_dh_gen(
         false
     }
 }
+
+pub fn rsa_pubkey_fingerprint(pem: &str) -> Option<u64> {
+    let (n, e) = parse_pkcs1_rsa_pubkey_pem(pem)?;
+    let mut w = crate::tgnet_core::TlWriter::new();
+    w.write_bytes(&n);
+    w.write_bytes(&e);
+    let digest = sha1(&w.into_vec());
+    Some(u64::from_le_bytes(digest[12..20].try_into().unwrap()))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_rsa_pubkey_fingerprint(
+    pem: *const u8,
+    pem_len: u32,
+    out_fp: *mut u64,
+) -> bool {
+    if pem.is_null() || out_fp.is_null() || pem_len == 0 {
+        return false;
+    }
+    let Ok(pem_str) = std::str::from_utf8(std::slice::from_raw_parts(pem, pem_len as usize)) else {
+        return false;
+    };
+    if let Some(fp) = rsa_pubkey_fingerprint(pem_str) {
+        *out_fp = fp;
+        true
+    } else {
+        false
+    }
+}

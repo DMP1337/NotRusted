@@ -6,10 +6,8 @@
  * Copyright Nikolai Kudashov, 2015-2018.
  */
 
-#include <openssl/rand.h>
 #include <stdlib.h>
 #include <cstring>
-#include <openssl/sha.h>
 #include <algorithm>
 #include "Connection.h"
 #include "ConnectionsManager.h"
@@ -26,6 +24,7 @@ void notrusted_ctr_process(void *ctx, const uint8_t *input, uint8_t *output, uin
 void notrusted_ctr_free(void *ctx);
 void notrusted_obfuscated_key_with_secret(uint8_t *key_32, const uint8_t *secret, uint32_t secret_len);
 bool notrusted_obfuscated2_init(uint8_t *out_64, uint8_t proto_tag, bool is_tls, bool use_secret, int16_t dc_id, const uint8_t *secret, uint32_t secret_len, void **out_enc_ctr, void **out_dec_ctr);
+bool notrusted_random_bytes(uint8_t *buf, uint32_t len);
 }
 
 thread_local static uint32_t lastConnectionToken = 1;
@@ -308,7 +307,7 @@ void Connection::connect() {
             ipv6 = ConnectionsManager::getInstance(currentDatacenter->instanceNum).lastProtocolIsIpv6 ? TcpAddressFlagIpv6 : 0;
         } else {
             uint8_t value;
-            RAND_bytes(&value, 1);
+            notrusted_random_bytes(&value, 1);
             ipv6 = value % 3 == 0 ? TcpAddressFlagIpv6 : 0;
             ConnectionsManager::getInstance(currentDatacenter->instanceNum).lastProtocolIsIpv6 = ipv6 != 0;
         }
@@ -495,7 +494,7 @@ void Connection::sendData(NativeByteBuffer *buff, bool reportAck, bool encrypted
     } else {
         packetLength = buff->limit();
         if (currentProtocolType == ProtocolTypeDD || currentProtocolType == ProtocolTypeTLS) {
-            RAND_bytes((uint8_t *) &additinalPacketSize, 4);
+            notrusted_random_bytes((uint8_t *) &additinalPacketSize, 4);
             if (!encrypted) {
                 additinalPacketSize = additinalPacketSize % 257;
             } else {
@@ -503,7 +502,7 @@ void Connection::sendData(NativeByteBuffer *buff, bool reportAck, bool encrypted
             }
             packetLength += additinalPacketSize;
         } else {
-            RAND_bytes((uint8_t *) &additinalPacketSize, 4);
+            notrusted_random_bytes((uint8_t *) &additinalPacketSize, 4);
             if (!encrypted) {
                 additinalPacketSize = additinalPacketSize % 257;
                 uint32_t additionalSize = additinalPacketSize % 4;
@@ -524,7 +523,7 @@ void Connection::sendData(NativeByteBuffer *buff, bool reportAck, bool encrypted
     NativeByteBuffer *buffer2;
     if (additinalPacketSize > 0) {
         buffer2 = BuffersStorage::getInstance().getFreeBuffer(additinalPacketSize);
-        RAND_bytes(buffer2->bytes(), additinalPacketSize);
+        notrusted_random_bytes(buffer2->bytes(), additinalPacketSize);
     } else {
         buffer2 = nullptr;
     }

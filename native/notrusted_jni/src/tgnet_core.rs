@@ -1451,3 +1451,96 @@ pub unsafe extern "C" fn notrusted_socks5_build_connect(
     slice[4 + ip_len + 1] = port_be[1];
     (4 + ip_len + 2) as u32
 }
+
+// ============================================================================
+// OS CSPRNG & FileLog Backend (tgnet/*)
+// ============================================================================
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_random_bytes(buf: *mut u8, len: u32) -> bool {
+    if len == 0 {
+        return true;
+    }
+    if buf.is_null() {
+        return false;
+    }
+    fill_os_random(std::slice::from_raw_parts_mut(buf, len as usize))
+}
+
+static FILELOG_FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+
+pub fn filelog_init_path(path: &str) {
+    if path.is_empty() {
+        return;
+    }
+    if let Ok(mut guard) = FILELOG_FILE.lock() {
+        if guard.is_none() {
+            if let Ok(f) = std::fs::File::create(path) {
+                *guard = Some(f);
+            }
+        }
+    }
+}
+
+pub fn filelog_write_msg(level: i32, msg: &str) {
+    #[cfg(target_os = "android")]
+    {
+        extern "C" {
+            fn __android_log_write(
+                prio: i32,
+                tag: *const std::os::raw::c_char,
+                text: *const std::os::raw::c_char,
+            ) -> i32;
+        }
+        let prio = match level {
+            3 => 7, // ANDROID_LOG_FATAL
+            2 => 6, // ANDROID_LOG_ERROR
+            1 => 5, // ANDROID_LOG_WARN
+            _ => 3, // ANDROID_LOG_DEBUG
+        };
+        if let Ok(c_msg) = std::ffi::CString::new(msg) {
+            unsafe {
+                __android_log_write(prio, b"tgnet\0".as_ptr() as *const _, c_msg.as_ptr());
+            }
+        }
+    }
+    if let Ok(mut guard) = FILELOG_FILE.lock() {
+        if let Some(ref mut f) = *guard {
+            use std::io::Write;
+            let label = match level {
+                3 => "FATAL ERROR",
+                2 => "error",
+                1 => "warning",
+                _ => "debug",
+            };
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            let _ = writeln!(f, "{ts} {label}: {msg}");
+            let _ = f.flush();
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_filelog_init(path: *const std::os::raw::c_char) {
+    if path.is_null() {
+        return;
+    }
+    if let Ok(s) = std::ffi::CStr::from_ptr(path).to_str() {
+        filelog_init_path(s);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_filelog_write(
+    level: i32,
+    msg: *const std::os::raw::c_char,
+) {
+    if msg.is_null() {
+        return;
+    }
+    let s = std::ffi::CStr::from_ptr(msg).to_string_lossy();
+    filelog_write_msg(level, &s);
+}

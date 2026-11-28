@@ -8,8 +8,6 @@
 
 #include <stdlib.h>
 #include <algorithm>
-#include <openssl/rand.h>
-#include <openssl/sha.h>
 #include <memory.h>
 #include <inttypes.h>
 #include "Datacenter.h"
@@ -978,6 +976,8 @@ void notrusted_mtproto_aes_ige(uint8_t *buffer, const uint8_t *key, uint8_t *iv,
 void notrusted_mtproto2_kdf(const uint8_t *auth_key, const uint8_t *message_key, uint8_t *result_64, bool incoming);
 bool notrusted_mtproto2_decrypt_verify(const uint8_t *auth_key, const uint8_t *msg_key_16, uint8_t *data, uint32_t length);
 void notrusted_mtproto2_encrypt_packet(const uint8_t *auth_key, uint8_t *data, uint32_t length, uint8_t *out_msg_key_16, int32_t *out_quick_ack_id);
+void notrusted_sha1(const uint8_t *data, uint32_t len, uint8_t *out20);
+bool notrusted_random_bytes(uint8_t *buf, uint32_t len);
 }
 
 void Datacenter::aesIgeEncryption(uint8_t *buffer, uint8_t *key, uint8_t *iv, bool encrypt, bool changeIv, uint32_t length) {
@@ -1019,26 +1019,26 @@ inline void generateMessageKey(int32_t instanceNum, uint8_t *authKey, uint8_t *m
         default:
             memcpy(sha + 20, messageKey, 16);
             memcpy(sha + 20 + 16, authKey + x, 32);
-            SHA1(sha + 20, 48, sha);
+            notrusted_sha1(sha + 20, 48, sha);
             memcpy(result, sha, 8);
             memcpy(result + 32, sha + 8, 12);
 
             memcpy(sha + 20, authKey + 32 + x, 16);
             memcpy(sha + 20 + 16, messageKey, 16);
             memcpy(sha + 20 + 16 + 16, authKey + 48 + x, 16);
-            SHA1(sha + 20, 48, sha);
+            notrusted_sha1(sha + 20, 48, sha);
             memcpy(result + 8, sha + 8, 12);
             memcpy(result + 32 + 12, sha, 8);
 
             memcpy(sha + 20, authKey + 64 + x, 32);
             memcpy(sha + 20 + 32, messageKey, 16);
-            SHA1(sha + 20, 48, sha);
+            notrusted_sha1(sha + 20, 48, sha);
             memcpy(result + 8 + 12, sha + 4, 12);
             memcpy(result + 32 + 12 + 8, sha + 16, 4);
 
             memcpy(sha + 20, messageKey, 16);
             memcpy(sha + 20 + 16, authKey + 96 + x, 32);
-            SHA1(sha + 20, 48, sha);
+            notrusted_sha1(sha + 20, 48, sha);
             memcpy(result + 32 + 12 + 8 + 4, sha, 8);
             break;
     }
@@ -1153,7 +1153,7 @@ NativeByteBuffer *Datacenter::createRequestsData(std::vector<std::unique_ptr<Net
     }
     if (mtProtoVersion == 2) {
         uint8_t index;
-        RAND_bytes(&index, 1);
+        notrusted_random_bytes(&index, 1);
         additionalSize += (2 + (index % 14)) * 16;
     }
     NativeByteBuffer *buffer = BuffersStorage::getInstance().getFreeBuffer(24 + 32 + messageSize + additionalSize);
@@ -1162,9 +1162,9 @@ NativeByteBuffer *Datacenter::createRequestsData(std::vector<std::unique_ptr<Net
 
     if (pfsInit) {
         int64_t value;
-        RAND_bytes((uint8_t *) &value, 8);
+        notrusted_random_bytes((uint8_t *) &value, 8);
         buffer->writeInt64(value);
-        RAND_bytes((uint8_t *) &value, 8);
+        notrusted_random_bytes((uint8_t *) &value, 8);
         buffer->writeInt64(value);
     } else {
         buffer->writeInt64(getServerSalt(Connection::isMediaConnectionType(connection->getConnectionType())));
@@ -1179,7 +1179,7 @@ NativeByteBuffer *Datacenter::createRequestsData(std::vector<std::unique_ptr<Net
     }
 
     if (additionalSize != 0) {
-        RAND_bytes(buffer->bytes() + 24 + 32 + messageSize, additionalSize);
+        notrusted_random_bytes(buffer->bytes() + 24 + 32 + messageSize, additionalSize);
     }
     if (mtProtoVersion == 2) {
         notrusted_mtproto2_encrypt_packet(
@@ -1191,7 +1191,7 @@ NativeByteBuffer *Datacenter::createRequestsData(std::vector<std::unique_ptr<Net
         );
     } else {
         thread_local static uint8_t messageKey[96];
-        SHA1(buffer->bytes() + 24, 32 + messageSize, messageKey + 4);
+        notrusted_sha1(buffer->bytes() + 24, 32 + messageSize, messageKey + 4);
         if (quickAckId != nullptr) {
             *quickAckId = (((messageKey[4] & 0xff)) |
                            ((messageKey[5] & 0xff) << 8) |
