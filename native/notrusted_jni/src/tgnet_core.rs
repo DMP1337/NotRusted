@@ -791,3 +791,214 @@ pub unsafe extern "C" fn notrusted_pool_push(
         0
     }
 }
+
+// ============================================================================
+// ConnectionSession State (tgnet/ConnectionSession.cpp)
+// ============================================================================
+
+pub struct SessionState {
+    pub session_id: i64,
+    pub next_seq_no: u32,
+    pub min_processed_msg_id: i64,
+    pub processed_msg_ids: Vec<i64>,
+    pub msgs_to_confirm: Vec<i64>,
+    pub processed_sessions: Vec<i64>,
+}
+
+impl SessionState {
+    pub fn new() -> Self {
+        Self {
+            session_id: 0,
+            next_seq_no: 0,
+            min_processed_msg_id: 0,
+            processed_msg_ids: Vec::new(),
+            msgs_to_confirm: Vec::new(),
+            processed_sessions: Vec::new(),
+        }
+    }
+
+    pub fn recreate(&mut self, new_session_id: i64) {
+        self.processed_msg_ids.clear();
+        self.msgs_to_confirm.clear();
+        self.processed_sessions.clear();
+        self.next_seq_no = 0;
+        self.session_id = new_session_id;
+    }
+
+    pub fn generate_seqno(&mut self, increment: bool) -> u32 {
+        let value = self.next_seq_no;
+        if increment {
+            self.next_seq_no = self.next_seq_no.wrapping_add(1);
+        }
+        value * 2 + if increment { 1 } else { 0 }
+    }
+
+    pub fn is_msg_processed(&self, msg_id: i64) -> i32 {
+        if (msg_id & 1) == 0 {
+            return 1;
+        }
+        if self.min_processed_msg_id != 0 && msg_id < self.min_processed_msg_id {
+            return 2;
+        }
+        if self.processed_msg_ids.contains(&msg_id) {
+            return 1;
+        }
+        0
+    }
+
+    pub fn add_processed_msg(&mut self, msg_id: i64) {
+        if self.processed_msg_ids.len() > 300 {
+            self.processed_msg_ids.sort_unstable();
+            self.processed_msg_ids.drain(0..100);
+            if let Some(&min_id) = self.processed_msg_ids.first() {
+                self.min_processed_msg_id = min_id;
+            }
+        }
+        self.processed_msg_ids.push(msg_id);
+    }
+
+    pub fn add_to_confirm(&mut self, msg_id: i64) {
+        if !self.msgs_to_confirm.contains(&msg_id) {
+            self.msgs_to_confirm.push(msg_id);
+        }
+    }
+
+    pub fn drain_to_confirm(&mut self) -> Vec<i64> {
+        std::mem::take(&mut self.msgs_to_confirm)
+    }
+
+    pub fn is_session_processed(&self, sid: i64) -> bool {
+        self.processed_sessions.contains(&sid)
+    }
+
+    pub fn add_processed_session(&mut self, sid: i64) {
+        self.processed_sessions.push(sid);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn notrusted_session_create() -> *mut c_void {
+    Box::into_raw(Box::new(SessionState::new())) as *mut c_void
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_session_free(ptr: *mut c_void) {
+    if !ptr.is_null() {
+        drop(Box::from_raw(ptr as *mut SessionState));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_session_recreate(ptr: *mut c_void, new_session_id: i64) {
+    if !ptr.is_null() {
+        (&mut *(ptr as *mut SessionState)).recreate(new_session_id);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_session_set_id(ptr: *mut c_void, id: i64) {
+    if !ptr.is_null() {
+        (&mut *(ptr as *mut SessionState)).session_id = id;
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_session_get_id(ptr: *mut c_void) -> i64 {
+    if ptr.is_null() {
+        0
+    } else {
+        (&*(ptr as *const SessionState)).session_id
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_session_next_seqno(ptr: *mut c_void, increment: bool) -> u32 {
+    if ptr.is_null() {
+        0
+    } else {
+        (&mut *(ptr as *mut SessionState)).generate_seqno(increment)
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_session_is_msg_processed(
+    ptr: *mut c_void,
+    msg_id: i64,
+) -> i32 {
+    if ptr.is_null() {
+        0
+    } else {
+        (&*(ptr as *const SessionState)).is_msg_processed(msg_id)
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_session_add_processed_msg(ptr: *mut c_void, msg_id: i64) {
+    if !ptr.is_null() {
+        (&mut *(ptr as *mut SessionState)).add_processed_msg(msg_id);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_session_has_to_confirm(ptr: *mut c_void) -> bool {
+    if ptr.is_null() {
+        false
+    } else {
+        !(&*(ptr as *const SessionState)).msgs_to_confirm.is_empty()
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_session_add_to_confirm(ptr: *mut c_void, msg_id: i64) {
+    if !ptr.is_null() {
+        (&mut *(ptr as *mut SessionState)).add_to_confirm(msg_id);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_session_drain_to_confirm(
+    ptr: *mut c_void,
+    out_ptr: *mut *mut i64,
+    out_len: *mut u32,
+) {
+    if ptr.is_null() || out_ptr.is_null() || out_len.is_null() {
+        return;
+    }
+    let items = (&mut *(ptr as *mut SessionState)).drain_to_confirm();
+    let len = items.len() as u32;
+    if len == 0 {
+        *out_ptr = std::ptr::null_mut();
+        *out_len = 0;
+        return;
+    }
+    let boxed = items.into_boxed_slice();
+    *out_ptr = Box::into_raw(boxed) as *mut i64;
+    *out_len = len;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_session_free_i64_slice(ptr: *mut i64, len: u32) {
+    if !ptr.is_null() && len > 0 {
+        let slice_ptr = std::ptr::slice_from_raw_parts_mut(ptr, len as usize);
+        drop(Box::from_raw(slice_ptr));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_session_is_session_processed(
+    ptr: *mut c_void,
+    sid: i64,
+) -> bool {
+    if ptr.is_null() {
+        false
+    } else {
+        (&*(ptr as *const SessionState)).is_session_processed(sid)
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_session_add_processed_session(ptr: *mut c_void, sid: i64) {
+    if !ptr.is_null() {
+        (&mut *(ptr as *mut SessionState)).add_processed_session(sid);
+    }
+}

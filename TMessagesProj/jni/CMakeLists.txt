@@ -383,7 +383,8 @@ target_link_options(${NATIVE_LIB} PRIVATE
     "-Wl,-u,__wrap_vpx_malloc"
     "-Wl,-u,__wrap_vpx_memalign"
     "-Wl,-u,__wrap_vpx_calloc"
-    "-Wl,-u,__wrap_vpx_free")
+    "-Wl,-u,__wrap_vpx_free"
+    "-Wl,-u,Java_com_exteragram_messenger_export_output_json_JsonContext_nativeSerializeString")
 target_link_libraries(${NATIVE_LIB}
         -Wl,--whole-archive rnnoise openh264 voipandroid -Wl,--no-whole-archive
         webrtc_absl

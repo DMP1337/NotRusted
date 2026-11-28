@@ -12,7 +12,6 @@
 #include <pthread.h>
 #include <vector>
 #include <string>
-#include <openssl/aes.h>
 #include "ConnectionSession.h"
 #include "ConnectionSocket.h"
 #include "Defines.h"
@@ -105,15 +104,8 @@ private:
 
     uint8_t temp[64];
 
-    AES_KEY encryptKey;
-    uint8_t encryptIv[16];
-    uint32_t encryptNum;
-    uint8_t encryptCount[16];
-    
-    AES_KEY decryptKey;
-    uint8_t decryptIv[16];
-    uint32_t decryptNum;
-    uint8_t decryptCount[16];
+    void *encryptCtr = nullptr;
+    void *decryptCtr = nullptr;
 
     friend class ConnectionsManager;
 };

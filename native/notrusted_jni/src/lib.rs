@@ -2,6 +2,7 @@ pub mod aes_ige;
 pub mod audio_native;
 pub mod crash_handler;
 pub mod crypto_utils;
+pub mod export_native;
 pub mod fs_utils;
 pub mod image_native;
 pub mod jni_exports;
@@ -589,5 +590,64 @@ mod tests {
             ));
         }
         assert_eq!((p, q), (0x494C_553B, 0x5391_1073));
+    }
+
+    #[test]
+    fn test_aes256_ctr_stream_roundtrip_and_chunking() {
+        let key = [0x5Au8; 32];
+        let iv = [0xA5u8; 16];
+        let plain = b"Obfuscated2 MTProto stream cipher test payload across 64+ bytes!!".repeat(2);
+
+        let mut single = plain.clone();
+        let mut enc_single = tgnet_crypto::Aes256CtrStream::new(&key, &iv);
+        enc_single.process_in_place(&mut single);
+        assert_ne!(single, plain);
+
+        // Chunked encryption (1, 4, 15, rest) must produce identical ciphertext
+        let mut chunked = plain.clone();
+        let mut enc_chunked = tgnet_crypto::Aes256CtrStream::new(&key, &iv);
+        enc_chunked.process_in_place(&mut chunked[0..1]);
+        enc_chunked.process_in_place(&mut chunked[1..5]);
+        enc_chunked.process_in_place(&mut chunked[5..20]);
+        enc_chunked.process_in_place(&mut chunked[20..]);
+        assert_eq!(chunked, single);
+
+        let mut dec = tgnet_crypto::Aes256CtrStream::new(&key, &iv);
+        dec.process_in_place(&mut chunked);
+        assert_eq!(chunked, plain);
+    }
+
+    #[test]
+    fn test_connection_session_state_lifecycle() {
+        let mut s = tgnet_core::SessionState::new();
+        s.recreate(777);
+        assert_eq!(s.session_id, 777);
+        assert_eq!(s.generate_seqno(false), 0);
+        assert_eq!(s.generate_seqno(true), 1);
+        assert_eq!(s.generate_seqno(true), 3);
+
+        // Even msg_id -> always treated as processed
+        assert_eq!(s.is_msg_processed(100), 1);
+        assert_eq!(s.is_msg_processed(101), 0);
+        s.add_processed_msg(101);
+        assert_eq!(s.is_msg_processed(101), 1);
+
+        s.add_to_confirm(11);
+        s.add_to_confirm(11);
+        s.add_to_confirm(13);
+        assert_eq!(s.drain_to_confirm(), vec![11, 13]);
+        assert!(s.msgs_to_confirm.is_empty());
+
+        assert!(!s.is_session_processed(999));
+        s.add_processed_session(999);
+        assert!(s.is_session_processed(999));
+    }
+
+    #[test]
+    fn test_export_json_serialize_string() {
+        assert_eq!(
+            export_native::serialize_json_string("hi\n\"a\"\\b\u{2028}\x07"),
+            "\"hi\\n\\\"a\\\"\\\\b\\u2028\\u0007\""
+        );
     }
 }

@@ -1,6 +1,6 @@
+use aes::cipher::{BlockEncrypt, KeyInit};
+use aes::Aes256;
 use sha2::{Digest, Sha256};
-
-#[cfg(target_os = "android")]
 use std::ffi::c_void;
 
 // ============================================================================
@@ -245,4 +245,102 @@ pub unsafe extern "C" fn __wrap_vpx_calloc(num: usize, size: usize) -> *mut c_vo
 #[no_mangle]
 pub unsafe extern "C" fn __wrap_vpx_free(ptr: *mut c_void) {
     __real_vpx_free(ptr);
+}
+
+// ============================================================================
+// MTProto Obfuscated2 AES-256-CTR Stream Cipher (tgnet/Connection.cpp)
+// ============================================================================
+
+pub struct Aes256CtrStream {
+    cipher: Aes256,
+    iv: [u8; 16],
+    ecount: [u8; 16],
+    num: usize,
+}
+
+impl Aes256CtrStream {
+    pub fn new(key: &[u8; 32], iv: &[u8; 16]) -> Self {
+        Self {
+            cipher: Aes256::new_from_slice(key).expect("32-byte AES-256 key"),
+            iv: *iv,
+            ecount: [0u8; 16],
+            num: 0,
+        }
+    }
+
+    pub fn process_in_place(&mut self, data: &mut [u8]) {
+        for byte in data.iter_mut() {
+            if self.num == 0 {
+                let mut block = aes::Block::clone_from_slice(&self.iv);
+                self.cipher.encrypt_block(&mut block);
+                self.ecount.copy_from_slice(&block);
+                for b in self.iv.iter_mut().rev() {
+                    *b = b.wrapping_add(1);
+                    if *b != 0 {
+                        break;
+                    }
+                }
+            }
+            *byte ^= self.ecount[self.num];
+            self.num = (self.num + 1) & 15;
+        }
+    }
+
+    pub fn process(&mut self, input: &[u8], output: &mut [u8]) {
+        let len = input.len().min(output.len());
+        for i in 0..len {
+            if self.num == 0 {
+                let mut block = aes::Block::clone_from_slice(&self.iv);
+                self.cipher.encrypt_block(&mut block);
+                self.ecount.copy_from_slice(&block);
+                for b in self.iv.iter_mut().rev() {
+                    *b = b.wrapping_add(1);
+                    if *b != 0 {
+                        break;
+                    }
+                }
+            }
+            output[i] = input[i] ^ self.ecount[self.num];
+            self.num = (self.num + 1) & 15;
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_ctr_new(key_32: *const u8, iv_16: *const u8) -> *mut c_void {
+    if key_32.is_null() || iv_16.is_null() {
+        return std::ptr::null_mut();
+    }
+    let key = &*(key_32 as *const [u8; 32]);
+    let iv = &*(iv_16 as *const [u8; 16]);
+    Box::into_raw(Box::new(Aes256CtrStream::new(key, iv))) as *mut c_void
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_ctr_process(
+    ctx: *mut c_void,
+    input: *const u8,
+    output: *mut u8,
+    len: u32,
+) {
+    if ctx.is_null() || input.is_null() || output.is_null() || len == 0 {
+        return;
+    }
+    let stream = &mut *(ctx as *mut Aes256CtrStream);
+    let n = len as usize;
+    if std::ptr::eq(input, output) {
+        let slice = std::slice::from_raw_parts_mut(output, n);
+        stream.process_in_place(slice);
+    } else {
+        let in_slice = std::slice::from_raw_parts(input, n);
+        let out_slice = std::slice::from_raw_parts_mut(output, n);
+        stream.process(in_slice, out_slice);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_ctr_free(ctx: *mut c_void) {
+    if !ctx.is_null() {
+        drop(Box::from_raw(ctx as *mut Aes256CtrStream));
+    }
 }

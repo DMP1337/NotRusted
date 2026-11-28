@@ -39,9 +39,15 @@ public class JsonContext {
         nesting.remove(nesting.size() - 1);
     }
 
+    private static native String nativeSerializeString(String value);
+
     public static String serializeString(String value) {
         if (value == null) {
             value = "";
+        }
+        try {
+            return nativeSerializeString(value);
+        } catch (UnsatisfiedLinkError ignored) {
         }
         StringBuilder result = new StringBuilder(value.length() + 2);
         result.append('"');

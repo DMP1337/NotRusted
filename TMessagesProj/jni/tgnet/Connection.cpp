@@ -20,6 +20,12 @@
 #include "NativeByteBuffer.h"
 #include "ByteArray.h"
 
+extern "C" {
+void *notrusted_ctr_new(const uint8_t *key_32, const uint8_t *iv_16);
+void notrusted_ctr_process(void *ctx, const uint8_t *input, uint8_t *output, uint32_t len);
+void notrusted_ctr_free(void *ctx);
+}
+
 thread_local static uint32_t lastConnectionToken = 1;
 
 Connection::Connection(Datacenter *datacenter, ConnectionType type, int8_t num) : ConnectionSession(datacenter->instanceNum), ConnectionSocket(datacenter->instanceNum) {
@@ -41,6 +47,10 @@ Connection::~Connection() {
         delete reconnectTimer;
         reconnectTimer = nullptr;
     }
+    notrusted_ctr_free(encryptCtr);
+    encryptCtr = nullptr;
+    notrusted_ctr_free(decryptCtr);
+    decryptCtr = nullptr;
 }
 
 void Connection::suspendConnection() {
@@ -69,7 +79,7 @@ void Connection::suspendConnection(bool idle) {
 }
 
 void Connection::onReceivedData(NativeByteBuffer *buffer) {
-    AES_ctr128_encrypt(buffer->bytes(), buffer->bytes(), buffer->limit(), &decryptKey, decryptIv, decryptCount, &decryptNum);
+    notrusted_ctr_process(decryptCtr, buffer->bytes(), buffer->bytes(), buffer->limit());
     
     failedConnectionCount = 0;
 
@@ -555,31 +565,32 @@ void Connection::sendData(NativeByteBuffer *buff, bool reportAck, bool encrypted
             }
         }
 
-        encryptNum = decryptNum = 0;
-        memset(encryptCount, 0, 16);
-        memset(decryptCount, 0, 16);
+        notrusted_ctr_free(encryptCtr);
+        notrusted_ctr_free(decryptCtr);
+        encryptCtr = nullptr;
+        decryptCtr = nullptr;
 
         for (int32_t a = 0; a < 48; a++) {
             temp[a] = bytes[a + 8];
         }
         encryptKeyWithSecret(temp, useSecret);
-        if (AES_set_encrypt_key(temp, 256, &encryptKey) < 0) {
+        encryptCtr = notrusted_ctr_new(temp, temp + 32);
+        if (encryptCtr == nullptr) {
             if (LOGS_ENABLED) DEBUG_E("unable to set encryptKey");
             exit(1);
         }
-        memcpy(encryptIv, temp + 32, 16);
 
         for (int32_t a = 0; a < 48; a++) {
             temp[a] = bytes[55 - a];
         }
         encryptKeyWithSecret(temp, useSecret);
-        if (AES_set_encrypt_key(temp, 256, &decryptKey) < 0) {
+        decryptCtr = notrusted_ctr_new(temp, temp + 32);
+        if (decryptCtr == nullptr) {
             if (LOGS_ENABLED) DEBUG_E("unable to set decryptKey");
             exit(1);
         }
-        memcpy(decryptIv, temp + 32, 16);
-        
-        AES_ctr128_encrypt(bytes, temp, 64, &encryptKey, encryptIv, encryptCount, &encryptNum);
+
+        notrusted_ctr_process(encryptCtr, bytes, temp, 64);
         memcpy(bytes + 56, temp + 56, 8);
         
         firstPacketSent = true;
@@ -591,7 +602,7 @@ void Connection::sendData(NativeByteBuffer *buff, bool reportAck, bool encrypted
             }
             buffer->writeByte((uint8_t) packetLength);
             bytes += (buffer->limit() - 1);
-            AES_ctr128_encrypt(bytes, bytes, 1, &encryptKey, encryptIv, encryptCount, &encryptNum);
+            notrusted_ctr_process(encryptCtr, bytes, bytes, 1);
         } else {
             packetLength = (packetLength << 8) + 0x7f;
             if (reportAck) {
@@ -599,7 +610,7 @@ void Connection::sendData(NativeByteBuffer *buff, bool reportAck, bool encrypted
             }
             buffer->writeInt32(packetLength);
             bytes += (buffer->limit() - 4);
-            AES_ctr128_encrypt(bytes, bytes, 4, &encryptKey, encryptIv, encryptCount, &encryptNum);
+            notrusted_ctr_process(encryptCtr, bytes, bytes, 4);
         }
     } else {
         if (reportAck) {
@@ -607,16 +618,16 @@ void Connection::sendData(NativeByteBuffer *buff, bool reportAck, bool encrypted
         }
         buffer->writeInt32(packetLength);
         bytes += (buffer->limit() - 4);
-        AES_ctr128_encrypt(bytes, bytes, 4, &encryptKey, encryptIv, encryptCount, &encryptNum);
+        notrusted_ctr_process(encryptCtr, bytes, bytes, 4);
     }
 
     buffer->rewind();
     writeBuffer(buffer);
     buff->rewind();
-    AES_ctr128_encrypt(buff->bytes(), buff->bytes(), buff->limit(), &encryptKey, encryptIv, encryptCount, &encryptNum);
+    notrusted_ctr_process(encryptCtr, buff->bytes(), buff->bytes(), buff->limit());
     writeBuffer(buff);
     if (buffer2 != nullptr) {
-        AES_ctr128_encrypt(buffer2->bytes(), buffer2->bytes(), buffer2->limit(), &encryptKey, encryptIv, encryptCount, &encryptNum);
+        notrusted_ctr_process(encryptCtr, buffer2->bytes(), buffer2->bytes(), buffer2->limit());
         writeBuffer(buffer2);
     }
 }

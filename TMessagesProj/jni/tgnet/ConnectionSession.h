@@ -10,13 +10,13 @@
 #define CONNECTIONSESSION_H
 
 #include <stdint.h>
-#include <vector>
 #include "Defines.h"
 
 class ConnectionSession {
 
 public:
     ConnectionSession(int32_t instance);
+    ~ConnectionSession();
     void recreateSession();
     void genereateNewSessionId();
     void setSessionId(int64_t id);
@@ -32,13 +32,7 @@ public:
 
 private:
     int32_t instanceNum;
-    int64_t sessionId;
-    uint32_t nextSeqNo = 0;
-    int64_t minProcessedMessageId = 0;
-
-    std::vector<int64_t> processedMessageIds;
-    std::vector<int64_t> messagesIdsForConfirmation;
-    std::vector<int64_t> processedSessionChanges;
+    void *rustSession = nullptr;
 };
 
 
