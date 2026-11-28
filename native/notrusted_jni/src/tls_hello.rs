@@ -1,3 +1,6 @@
+use jni::objects::{JClass, JString};
+use jni::sys::jbyteArray;
+use jni::JNIEnv;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(target_os = "android")]
@@ -478,4 +481,27 @@ pub unsafe extern "C" fn notrusted_tls_hello_write(
     }
     std::ptr::copy_nonoverlapping(hello.as_ptr(), out_buf, hello.len());
     hello.len() as u32
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_org_telegram_tgnet_ConnectionsManager_nativeTestGenerateClientHello<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    domain: JString<'local>,
+) -> jbyteArray {
+    let domain_str = if domain.is_null() {
+        String::new()
+    } else {
+        match env.get_string(&domain) {
+            Ok(s) => s.to_string_lossy().into_owned(),
+            Err(_) => String::new(),
+        }
+    };
+    let hello = tls_hello_generate(domain_str.as_bytes());
+    match env.byte_array_from_slice(&hello) {
+        Ok(arr) => arr.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
 }

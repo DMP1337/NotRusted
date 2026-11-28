@@ -1,0 +1,248 @@
+use sha2::{Digest, Sha256};
+
+#[cfg(target_os = "android")]
+use std::ffi::c_void;
+
+// ============================================================================
+// MTProto AES-IGE FFI (tgnet/Datacenter.cpp)
+// ============================================================================
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_mtproto_aes_ige(
+    buffer: *mut u8,
+    key: *const u8,
+    iv: *mut u8,
+    encrypt: bool,
+    change_iv: bool,
+    length: u32,
+) {
+    if buffer.is_null() || key.is_null() || iv.is_null() || length == 0 || (length % 16) != 0 {
+        return;
+    }
+    let buf_slice = std::slice::from_raw_parts_mut(buffer, length as usize);
+    let key_slice: &[u8; 32] = &*(key as *const [u8; 32]);
+    if change_iv {
+        let iv_slice: &mut [u8; 32] = &mut *(iv as *mut [u8; 32]);
+        crate::aes_ige::aes256_ige_in_place(buf_slice, key_slice, iv_slice, encrypt);
+    } else {
+        let mut iv_copy = *(iv as *const [u8; 32]);
+        crate::aes_ige::aes256_ige_in_place(buf_slice, key_slice, &mut iv_copy, encrypt);
+    }
+}
+
+// ============================================================================
+// MTProto 2.0 KDF (tgnet/Datacenter.cpp::generateMessageKey)
+// ============================================================================
+
+pub fn mtproto2_derive_key_iv(
+    auth_key: &[u8],
+    message_key: &[u8; 16],
+    incoming: bool,
+) -> [u8; 64] {
+    let x = if incoming { 8usize } else { 0usize };
+    let mut result = [0u8; 64];
+    if auth_key.len() < x + 76 {
+        return result;
+    }
+
+    let mut hasher_a = Sha256::new();
+    hasher_a.update(message_key);
+    hasher_a.update(&auth_key[x..x + 36]);
+    let sha_a = hasher_a.finalize();
+
+    let mut hasher_b = Sha256::new();
+    hasher_b.update(&auth_key[40 + x..76 + x]);
+    hasher_b.update(message_key);
+    let sha_b = hasher_b.finalize();
+
+    // aes_key = sha256_a[0..8] + sha256_b[8..24] + sha256_a[24..32]
+    result[0..8].copy_from_slice(&sha_a[0..8]);
+    result[8..24].copy_from_slice(&sha_b[8..24]);
+    result[24..32].copy_from_slice(&sha_a[24..32]);
+
+    // aes_iv = sha256_b[0..8] + sha256_a[8..24] + sha256_b[24..32]
+    result[32..40].copy_from_slice(&sha_b[0..8]);
+    result[40..56].copy_from_slice(&sha_a[8..24]);
+    result[56..64].copy_from_slice(&sha_b[24..32]);
+
+    result
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_mtproto2_kdf(
+    auth_key: *const u8,
+    message_key: *const u8,
+    result_64: *mut u8,
+    incoming: bool,
+) {
+    if auth_key.is_null() || message_key.is_null() || result_64.is_null() {
+        return;
+    }
+    let auth_slice = std::slice::from_raw_parts(auth_key, 256);
+    let msg_key: &[u8; 16] = &*(message_key as *const [u8; 16]);
+    let out = mtproto2_derive_key_iv(auth_slice, msg_key, incoming);
+    std::ptr::copy_nonoverlapping(out.as_ptr(), result_64, 64);
+}
+
+// ============================================================================
+// PQ Factorization (tgnet/Handshake.cpp::factorizeValue)
+// ============================================================================
+
+#[inline]
+fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
+    while a != 0 && b != 0 {
+        a >>= a.trailing_zeros();
+        b >>= b.trailing_zeros();
+        if a > b {
+            a -= b;
+        } else {
+            b -= a;
+        }
+    }
+    if b == 0 {
+        a
+    } else {
+        b
+    }
+}
+
+pub fn factorize_pq(what: u64) -> Option<(u32, u32)> {
+    if what < 4 {
+        return None;
+    }
+    if what % 2 == 0 {
+        let p = 2u64;
+        let q = what / 2;
+        if p <= u32::MAX as u64 && q <= u32::MAX as u64 {
+            return Some((p as u32, q as u32));
+        }
+    }
+    for small in [3u64, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37] {
+        if what > small && what % small == 0 {
+            let q = what / small;
+            if q <= u32::MAX as u64 {
+                let (p, q) = if small <= q { (small, q) } else { (q, small) };
+                return Some((p as u32, q as u32));
+            }
+        }
+    }
+
+    let mut g = 0u64;
+    let mut seed: u64 = 0x9E37_79B9_7F4A_7C15 ^ what;
+    let mut next_rand = || -> u64 {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+
+    let mut it = 0i32;
+    let mut i = 0i32;
+    while i < 3 || it < 1000 {
+        let t = ((next_rand() & 15) + 17) % what;
+        let mut x = next_rand() % (what - 1) + 1;
+        let mut y = x;
+        let lim = 1i32 << (i + 18);
+        for j in 1..lim {
+            it += 1;
+            let x128 = x as u128;
+            x = ((x128 * x128 + t as u128) % (what as u128)) as u64;
+            let z = if x < y { what + x - y } else { x - y };
+            g = gcd_u64(z, what);
+            if g != 1 {
+                break;
+            }
+            if (j & (j - 1)) == 0 {
+                y = x;
+            }
+        }
+        if g > 1 && g < what {
+            break;
+        }
+        i += 1;
+    }
+
+    if g > 1 && g < what {
+        let a = g;
+        let b = what / g;
+        let (p, q) = if a <= b { (a, b) } else { (b, a) };
+        if p <= u32::MAX as u64 && q <= u32::MAX as u64 {
+            return Some((p as u32, q as u32));
+        }
+    }
+    None
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_factorize_pq(
+    what: u64,
+    out_p: *mut u32,
+    out_q: *mut u32,
+) -> bool {
+    if out_p.is_null() || out_q.is_null() {
+        return false;
+    }
+    match factorize_pq(what) {
+        Some((p, q)) => {
+            *out_p = p;
+            *out_q = q;
+            true
+        }
+        None => {
+            *out_p = 0;
+            *out_q = 0;
+            false
+        }
+    }
+}
+
+// ============================================================================
+// VPX 60MB Memory Guard (replaces vpx_mem_wrapper.c)
+// ============================================================================
+
+#[cfg(target_os = "android")]
+const VPX_MALLOC_LIMIT: usize = 60 * 1024 * 1024;
+
+#[cfg(target_os = "android")]
+extern "C" {
+    fn __real_vpx_malloc(size: usize) -> *mut c_void;
+    fn __real_vpx_memalign(align: usize, size: usize) -> *mut c_void;
+    fn __real_vpx_calloc(num: usize, size: usize) -> *mut c_void;
+    fn __real_vpx_free(ptr: *mut c_void);
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub unsafe extern "C" fn __wrap_vpx_malloc(size: usize) -> *mut c_void {
+    if size > VPX_MALLOC_LIMIT {
+        return std::ptr::null_mut();
+    }
+    __real_vpx_malloc(size)
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub unsafe extern "C" fn __wrap_vpx_memalign(align: usize, size: usize) -> *mut c_void {
+    let total = size
+        .checked_add(align.saturating_sub(1))
+        .and_then(|v| v.checked_add(std::mem::size_of::<usize>()));
+    match total {
+        Some(t) if t <= VPX_MALLOC_LIMIT => __real_vpx_memalign(align, size),
+        _ => std::ptr::null_mut(),
+    }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub unsafe extern "C" fn __wrap_vpx_calloc(num: usize, size: usize) -> *mut c_void {
+    match num.checked_mul(size) {
+        Some(t) if t <= VPX_MALLOC_LIMIT => __real_vpx_calloc(num, size),
+        _ => std::ptr::null_mut(),
+    }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub unsafe extern "C" fn __wrap_vpx_free(ptr: *mut c_void) {
+    __real_vpx_free(ptr);
+}

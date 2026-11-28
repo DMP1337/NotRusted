@@ -977,23 +977,13 @@ void Datacenter::onHandshakeConnectionConnected(Connection *connection) {
     }
 }
 
+extern "C" {
+void notrusted_mtproto_aes_ige(uint8_t *buffer, const uint8_t *key, uint8_t *iv, bool encrypt, bool change_iv, uint32_t length);
+void notrusted_mtproto2_kdf(const uint8_t *auth_key, const uint8_t *message_key, uint8_t *result_64, bool incoming);
+}
+
 void Datacenter::aesIgeEncryption(uint8_t *buffer, uint8_t *key, uint8_t *iv, bool encrypt, bool changeIv, uint32_t length) {
-    uint8_t *ivBytes = iv;
-    if (!changeIv) {
-        ivBytes = new uint8_t[32];
-        memcpy(ivBytes, iv, 32);
-    }
-    AES_KEY akey;
-    if (!encrypt) {
-        AES_set_decrypt_key(key, 32 * 8, &akey);
-        AES_ige_encrypt(buffer, buffer, length, &akey, ivBytes, AES_DECRYPT);
-    } else {
-        AES_set_encrypt_key(key, 32 * 8, &akey);
-        AES_ige_encrypt(buffer, buffer, length, &akey, ivBytes, AES_ENCRYPT);
-    }
-    if (!changeIv) {
-        delete [] ivBytes;
-    }
+    notrusted_mtproto_aes_ige(buffer, key, iv, encrypt, changeIv, length);
 }
 
 void Datacenter::processHandshakeResponse(bool media, TLObject *message, int64_t messageId) {
@@ -1026,23 +1016,7 @@ inline void generateMessageKey(int32_t instanceNum, uint8_t *authKey, uint8_t *m
     thread_local static uint8_t sha[68];
     switch (mtProtoVersion) {
         case 2:
-            SHA256_Init(&sha256Ctx);
-            SHA256_Update(&sha256Ctx, messageKey, 16);
-            SHA256_Update(&sha256Ctx, authKey + x, 36);
-            SHA256_Final(sha, &sha256Ctx);
-
-            SHA256_Init(&sha256Ctx);
-            SHA256_Update(&sha256Ctx, authKey + 40 + x, 36);
-            SHA256_Update(&sha256Ctx, messageKey, 16);
-            SHA256_Final(sha + 32, &sha256Ctx);
-
-            memcpy(result, sha, 8);
-            memcpy(result + 8, sha + 32 + 8, 16);
-            memcpy(result + 8 + 16, sha + 24, 8);
-
-            memcpy(result + 32, sha + 32, 8);
-            memcpy(result + 32 + 8, sha + 8, 16);
-            memcpy(result + 32 + 8 + 16, sha + 32 + 24, 8);
+            notrusted_mtproto2_kdf(authKey, messageKey, result, incoming);
             break;
         default:
             memcpy(sha + 20, messageKey, 16);

@@ -243,9 +243,7 @@ add_library(${NATIVE_LIB} SHARED
         gifvideo.cpp
         TgNetWrapper.cpp
         ffmpeg_jni.cc
-        vpx_mem_wrapper.c
         tde2e/bridge.cpp
-        tests.cpp
 )
 
 if (EXTERA_HOOK_EMBEDDED)
@@ -378,7 +376,14 @@ target_link_options(${NATIVE_LIB} PRIVATE
     "-Wl,-u,Java_org_telegram_messenger_Utilities_averageBitmapColor"
     "-Wl,-u,Java_org_telegram_messenger_Utilities_expandAlphaToBlack"
     "-Wl,-u,Java_org_telegram_messenger_Utilities_extractAlpha"
-    "-Wl,-u,Java_org_telegram_messenger_Utilities_drawReplyLinePattern")
+    "-Wl,-u,Java_org_telegram_messenger_Utilities_drawReplyLinePattern"
+    "-Wl,-u,Java_org_telegram_tgnet_ConnectionsManager_nativeTestGenerateClientHello"
+    "-Wl,-u,Java_org_telegram_messenger_MediaController_getWaveform"
+    "-Wl,-u,Java_org_telegram_utils_recorder_audio_AudioRecorderNative_nGetWaveform"
+    "-Wl,-u,__wrap_vpx_malloc"
+    "-Wl,-u,__wrap_vpx_memalign"
+    "-Wl,-u,__wrap_vpx_calloc"
+    "-Wl,-u,__wrap_vpx_free")
 target_link_libraries(${NATIVE_LIB}
         -Wl,--whole-archive rnnoise openh264 voipandroid -Wl,--no-whole-archive
         webrtc_absl

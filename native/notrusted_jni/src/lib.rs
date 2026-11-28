@@ -11,6 +11,7 @@ pub mod sensitive_policy;
 pub mod sensitive_switch;
 pub mod sqlite_jni;
 pub mod tgnet_core;
+pub mod tgnet_crypto;
 pub mod tls_hello;
 
 #[cfg(test)]
@@ -522,5 +523,71 @@ mod tests {
             true,
         );
         assert_eq!(reply[3], 255);
+    }
+
+    #[test]
+    fn test_mtproto2_kdf_and_aes_ige_ffi() {
+        let auth_key: Vec<u8> = (0..256).map(|i| i as u8).collect();
+        let msg_key = [0x11u8; 16];
+        let out_out = tgnet_crypto::mtproto2_derive_key_iv(&auth_key, &msg_key, false);
+        let out_in = tgnet_crypto::mtproto2_derive_key_iv(&auth_key, &msg_key, true);
+        assert_ne!(out_out, [0u8; 64]);
+        assert_ne!(out_out, out_in);
+
+        let mut ffi_out = [0u8; 64];
+        unsafe {
+            tgnet_crypto::notrusted_mtproto2_kdf(
+                auth_key.as_ptr(),
+                msg_key.as_ptr(),
+                ffi_out.as_mut_ptr(),
+                false,
+            );
+        }
+        assert_eq!(ffi_out, out_out);
+
+        let key = &out_out[0..32];
+        let mut iv = [0u8; 32];
+        iv.copy_from_slice(&out_out[32..64]);
+        let orig = b"0123456789ABCDEF0123456789ABCDEF";
+        let mut buf = *orig;
+        unsafe {
+            tgnet_crypto::notrusted_mtproto_aes_ige(
+                buf.as_mut_ptr(),
+                key.as_ptr(),
+                iv.as_mut_ptr(),
+                true,
+                false,
+                32,
+            );
+            assert_ne!(&buf, orig);
+            tgnet_crypto::notrusted_mtproto_aes_ige(
+                buf.as_mut_ptr(),
+                key.as_ptr(),
+                iv.as_mut_ptr(),
+                false,
+                false,
+                32,
+            );
+        }
+        assert_eq!(&buf, orig);
+    }
+
+    #[test]
+    fn test_factorize_pq_known_semiprimes() {
+        assert_eq!(tgnet_crypto::factorize_pq(15), Some((3, 5)));
+        assert_eq!(
+            tgnet_crypto::factorize_pq(0x17ED_4894_1A08_F981),
+            Some((0x494C_553B, 0x5391_1073))
+        );
+        let mut p = 0u32;
+        let mut q = 0u32;
+        unsafe {
+            assert!(tgnet_crypto::notrusted_factorize_pq(
+                0x17ED_4894_1A08_F981,
+                &mut p,
+                &mut q
+            ));
+        }
+        assert_eq!((p, q), (0x494C_553B, 0x5391_1073));
     }
 }

@@ -7,6 +7,9 @@ use std::ffi::{c_char, c_int, c_void, CString};
 extern "C" {
     fn op_test_file(path: *const c_char, error: *mut c_int) -> *mut c_void;
     fn op_test_open(of: *mut c_void) -> c_int;
+    fn op_open_file(path: *const c_char, error: *mut c_int) -> *mut c_void;
+    fn op_pcm_total(of: *mut c_void, li: c_int) -> i64;
+    fn op_read(of: *mut c_void, pcm: *mut i16, buf_size: c_int, li: *mut c_int) -> c_int;
     fn op_free(of: *mut c_void);
 
     fn rnnoise_get_frame_size() -> c_int;
@@ -22,6 +25,18 @@ unsafe fn op_test_file(_path: *const c_char, _error: *mut c_int) -> *mut c_void 
 #[cfg(not(target_os = "android"))]
 unsafe fn op_test_open(_of: *mut c_void) -> c_int {
     -1
+}
+#[cfg(not(target_os = "android"))]
+unsafe fn op_open_file(_path: *const c_char, _error: *mut c_int) -> *mut c_void {
+    std::ptr::null_mut()
+}
+#[cfg(not(target_os = "android"))]
+unsafe fn op_pcm_total(_of: *mut c_void, _li: c_int) -> i64 {
+    0
+}
+#[cfg(not(target_os = "android"))]
+unsafe fn op_read(_of: *mut c_void, _pcm: *mut i16, _buf_size: c_int, _li: *mut c_int) -> c_int {
+    0
 }
 #[cfg(not(target_os = "android"))]
 unsafe fn op_free(_of: *mut c_void) {}
@@ -251,4 +266,107 @@ pub unsafe extern "system" fn Java_org_telegram_utils_recorder_audio_AudioNoiseS
     if !ctx.state.is_null() {
         rnnoise_destroy(ctx.state);
     }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_org_telegram_messenger_MediaController_getWaveform<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    path: JString<'local>,
+) -> jbyteArray {
+    if path.is_null() {
+        return std::ptr::null_mut();
+    }
+    let path_str = match env.get_string(&path) {
+        Ok(s) => s.to_string_lossy().into_owned(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let Ok(c_path) = CString::new(path_str) else {
+        return std::ptr::null_mut();
+    };
+
+    let mut error: c_int = 0;
+    let opus_file = op_open_file(c_path.as_ptr(), &mut error);
+    if opus_file.is_null() || error != 0 {
+        if !opus_file.is_null() {
+            op_free(opus_file);
+        }
+        return std::ptr::null_mut();
+    }
+
+    const RESULT_SAMPLES: usize = 100;
+    let total_samples = op_pcm_total(opus_file, -1);
+    let sample_rate = ((total_samples / RESULT_SAMPLES as i64).max(1)) as usize;
+    let mut samples = [0u16; RESULT_SAMPLES];
+    let mut sample_buf = vec![0i16; 64 * 1024];
+
+    let mut sample_index: usize = 0;
+    let mut peak_sample: u16 = 0;
+    let mut index: usize = 0;
+    let mut decode_failed = false;
+
+    loop {
+        let read_samples = op_read(
+            opus_file,
+            sample_buf.as_mut_ptr(),
+            sample_buf.len() as c_int,
+            std::ptr::null_mut(),
+        );
+        if read_samples < 0 {
+            decode_failed = true;
+            break;
+        }
+        if read_samples == 0 {
+            break;
+        }
+        for &s in &sample_buf[..read_samples as usize] {
+            let sample = (s as i32).unsigned_abs() as u16;
+            if sample > peak_sample {
+                peak_sample = sample;
+            }
+            if sample_index % sample_rate == 0 {
+                if index < RESULT_SAMPLES {
+                    samples[index] = peak_sample;
+                    index += 1;
+                }
+                peak_sample = 0;
+            }
+            sample_index += 1;
+        }
+    }
+
+    op_free(opus_file);
+
+    if decode_failed {
+        return std::ptr::null_mut();
+    }
+
+    let sum_samples: i64 = samples.iter().map(|&s| s as i64).sum();
+    let mut peak = ((sum_samples as f32 * 1.8) / RESULT_SAMPLES as f32) as u16;
+    if peak < 2500 {
+        peak = 2500;
+    }
+
+    let mut bytes = [0u8; 63];
+    for (i, &s) in samples.iter().enumerate() {
+        let clamped = s.min(peak);
+        let val = ((clamped as i32 * 31) / peak as i32).min(31) as u8;
+        set_bits(&mut bytes, i * 5, val & 31);
+    }
+
+    match env.byte_array_from_slice(&bytes) {
+        Ok(arr) => arr.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_org_telegram_utils_recorder_audio_AudioRecorderNative_nGetWaveform<
+    'local,
+>(
+    env: JNIEnv<'local>,
+    class: JClass<'local>,
+    path: JString<'local>,
+) -> jbyteArray {
+    Java_org_telegram_messenger_MediaController_getWaveform(env, class, path)
 }
