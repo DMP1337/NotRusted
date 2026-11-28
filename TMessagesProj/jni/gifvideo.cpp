@@ -8,14 +8,15 @@
 #include <asm/fcntl.h>
 #include <fcntl.h>
 #include <libyuv.h>
-#include <tgnet/FileLog.h>
-#include "tgnet/ConnectionsManager.h"
 #include "voip/webrtc/common_video/h264/sps_parser.h"
 #include "voip/webrtc/common_video/h264/h264_common.h"
 #include "c_utils.h"
 #include "gifvideo/sws_context_holder.h"
 #include "gifvideo/video_frame_reader.h"
 #include <cmath>
+
+#define GIFVIDEO_DEBUG_REF(...) ((void)0)
+extern JavaVM *javaVm;
 
 extern "C" {
 #include <libavformat/avformat.h>
@@ -83,7 +84,7 @@ typedef struct VideoInfo {
             } else {
                 attached = false;
             }
-            DEBUG_DELREF("gifvideo.cpp stream");
+            GIFVIDEO_DEBUG_REF("gifvideo.cpp stream");
             jniEnv->DeleteGlobalRef(stream);
             if (attached) {
                 javaVm->DetachCurrentThread();
@@ -543,7 +544,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_org_telegram_ui_Components_AnimatedFileN
     int ret;
     if (streamFileSize != 0) {
         info->file_size = streamFileSize;
-        DEBUG_REF("gifvideo.cpp new stream");
+        GIFVIDEO_DEBUG_REF("gifvideo.cpp new stream");
         info->stream = env->NewGlobalRef(stream);
         info->account = account;
         info->fd = open(info->src, O_RDONLY, S_IRUSR);
@@ -1012,7 +1013,7 @@ extern "C" JNIEXPORT jint JNICALL Java_org_telegram_ui_Components_AnimatedFileNa
 extern "C" jint videoOnJNILoad(JavaVM *vm, JNIEnv *env) {
     //av_log_set_callback(custom_log);
     av_max_alloc(MALLOC_LIMIT);
-    DEBUG_REF("gifvideo.cpp AnimatedFileDrawableStream ref");
+    GIFVIDEO_DEBUG_REF("gifvideo.cpp AnimatedFileDrawableStream ref");
     jclass_AnimatedFileDrawableStream = (jclass) env->NewGlobalRef(env->FindClass("org/telegram/messenger/AnimatedFileDrawableStream"));
     if (jclass_AnimatedFileDrawableStream == 0) {
         return JNI_FALSE;

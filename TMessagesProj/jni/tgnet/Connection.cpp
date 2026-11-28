@@ -25,6 +25,7 @@ void *notrusted_ctr_new(const uint8_t *key_32, const uint8_t *iv_16);
 void notrusted_ctr_process(void *ctx, const uint8_t *input, uint8_t *output, uint32_t len);
 void notrusted_ctr_free(void *ctx);
 void notrusted_obfuscated_key_with_secret(uint8_t *key_32, const uint8_t *secret, uint32_t secret_len);
+bool notrusted_obfuscated2_init(uint8_t *out_64, uint8_t proto_tag, bool is_tls, bool use_secret, int16_t dc_id, const uint8_t *secret, uint32_t secret_len, void **out_enc_ctr, void **out_dec_ctr);
 }
 
 thread_local static uint32_t lastConnectionToken = 1;
@@ -531,69 +532,48 @@ void Connection::sendData(NativeByteBuffer *buff, bool reportAck, bool encrypted
 
     if (!firstPacketSent) {
         buffer->position(64);
-        while (true) {
-            RAND_bytes(bytes, 64);
-            uint32_t val = (bytes[3] << 24) | (bytes[2] << 16) | (bytes[1] << 8) | (bytes[0]);
-            uint32_t val2 = (bytes[7] << 24) | (bytes[6] << 16) | (bytes[5] << 8) | (bytes[4]);
-            if (currentProtocolType == ProtocolTypeTLS || bytes[0] != 0xef && val != 0x44414548 && val != 0x54534f50 && val != 0x20544547 && val != 0x4954504f && val != 0xeeeeeeee && val != 0xdddddddd && val != 0x02010316 && val2 != 0x00000000) {
-                if (currentProtocolType == ProtocolTypeEF) {
-                    bytes[56] = bytes[57] = bytes[58] = bytes[59] = 0xef;
-                } else if (currentProtocolType == ProtocolTypeDD || currentProtocolType == ProtocolTypeTLS) {
-                    bytes[56] = bytes[57] = bytes[58] = bytes[59] = 0xdd;
-                } else if (currentProtocolType == ProtocolTypeEE) {
-                    bytes[56] = bytes[57] = bytes[58] = bytes[59] = 0xee;
-                }
-
-                if (useSecret != 0) {
-                    int16_t datacenterId;
-                    if (isMediaConnection) {
-                        if (ConnectionsManager::getInstance(currentDatacenter->instanceNum).testBackend) {
-                            datacenterId = -(int16_t) (10000 + currentDatacenter->getDatacenterId());
-                        } else {
-                            datacenterId = -(int16_t) currentDatacenter->getDatacenterId();
-                        }
-                    } else {
-                        if (ConnectionsManager::getInstance(currentDatacenter->instanceNum).testBackend) {
-                            datacenterId = (int16_t) (10000 + currentDatacenter->getDatacenterId());
-                        } else {
-                            datacenterId = (int16_t) currentDatacenter->getDatacenterId();
-                        }
-                    }
-                    bytes[60] = (uint8_t) (datacenterId & 0xff);
-                    bytes[61] = (uint8_t) ((datacenterId >> 8) & 0xff);
-                }
-                break;
-            }
-        }
-
         notrusted_ctr_free(encryptCtr);
         notrusted_ctr_free(decryptCtr);
         encryptCtr = nullptr;
         decryptCtr = nullptr;
 
-        for (int32_t a = 0; a < 48; a++) {
-            temp[a] = bytes[a + 8];
+        uint8_t protoTag = 0xef;
+        if (currentProtocolType == ProtocolTypeDD || currentProtocolType == ProtocolTypeTLS) {
+            protoTag = 0xdd;
+        } else if (currentProtocolType == ProtocolTypeEE) {
+            protoTag = 0xee;
         }
-        encryptKeyWithSecret(temp, useSecret);
-        encryptCtr = notrusted_ctr_new(temp, temp + 32);
-        if (encryptCtr == nullptr) {
-            if (LOGS_ENABLED) DEBUG_E("unable to set encryptKey");
+        int16_t datacenterId = 0;
+        if (useSecret != 0) {
+            if (isMediaConnection) {
+                if (ConnectionsManager::getInstance(currentDatacenter->instanceNum).testBackend) {
+                    datacenterId = -(int16_t) (10000 + currentDatacenter->getDatacenterId());
+                } else {
+                    datacenterId = -(int16_t) currentDatacenter->getDatacenterId();
+                }
+            } else {
+                if (ConnectionsManager::getInstance(currentDatacenter->instanceNum).testBackend) {
+                    datacenterId = (int16_t) (10000 + currentDatacenter->getDatacenterId());
+                } else {
+                    datacenterId = (int16_t) currentDatacenter->getDatacenterId();
+                }
+            }
+        }
+        std::string *secPtr = useSecret != 0 ? getCurrentSecret(useSecret) : nullptr;
+        if (!notrusted_obfuscated2_init(
+                bytes,
+                protoTag,
+                currentProtocolType == ProtocolTypeTLS,
+                useSecret != 0,
+                datacenterId,
+                secPtr != nullptr ? (const uint8_t *) secPtr->data() : nullptr,
+                secPtr != nullptr ? (uint32_t) secPtr->length() : 0,
+                &encryptCtr,
+                &decryptCtr)) {
+            if (LOGS_ENABLED) DEBUG_E("unable to init obfuscated2");
             exit(1);
         }
 
-        for (int32_t a = 0; a < 48; a++) {
-            temp[a] = bytes[55 - a];
-        }
-        encryptKeyWithSecret(temp, useSecret);
-        decryptCtr = notrusted_ctr_new(temp, temp + 32);
-        if (decryptCtr == nullptr) {
-            if (LOGS_ENABLED) DEBUG_E("unable to set decryptKey");
-            exit(1);
-        }
-
-        notrusted_ctr_process(encryptCtr, bytes, temp, 64);
-        memcpy(bytes + 56, temp + 56, 8);
-        
         firstPacketSent = true;
     }
     if (currentProtocolType == ProtocolTypeEF) {

@@ -26,6 +26,14 @@
 #include "Config.h"
 #include "Connection.h"
 
+extern "C" {
+void notrusted_sha1(const uint8_t *data, uint32_t len, uint8_t *out20);
+bool notrusted_is_good_prime(const uint8_t *p, uint32_t p_len, uint32_t g);
+bool notrusted_is_good_ga_gb(const uint8_t *ga, uint32_t ga_len, const uint8_t *p, uint32_t p_len);
+uint32_t notrusted_mod_exp(const uint8_t *base, uint32_t base_len, const uint8_t *exp, uint32_t exp_len, const uint8_t *modulus, uint32_t mod_len, uint8_t *out, uint32_t out_cap);
+bool notrusted_handshake_kdf(const uint8_t *new_nonce, uint32_t new_nonce_len, const uint8_t *server_nonce, uint32_t server_nonce_len, uint8_t *out64);
+}
+
 thread_local static std::vector<std::string> serverPublicKeys;
 thread_local static std::vector<uint64_t> serverPublicKeysFingerprints;
 thread_local static std::map<int32_t, std::string> cdnPublicKeys;
@@ -135,126 +143,33 @@ inline bool factorizeValue(uint64_t what, uint32_t &p, uint32_t &q) {
     return false;
 }
 
-inline bool check_prime(BIGNUM *p) {
-    int result = 0;
-    if (!BN_primality_test(&result, p, 64, bnContext, 0, NULL)) {
-        if (LOGS_ENABLED) DEBUG_FATAL("OpenSSL error at BN_primality_test");
-        return false;
-    }
-    return result != 0;
-}
-
 bool Handshake::isGoodPrime(BIGNUM *p, uint32_t g) {
-    if (g < 2 || g > 7 || BN_num_bits(p) != 2048) {
+    if (p == nullptr) {
         return false;
     }
-    if (bnContext == nullptr) {
-        bnContext = BN_CTX_new();
-    }
-
-    BIGNUM *t = BN_new();
-    BIGNUM *dh_g = BN_new();
-
-    if (!BN_set_word(dh_g, 4 * g)) {
-        if (LOGS_ENABLED) DEBUG_FATAL("OpenSSL error at BN_set_word(dh_g, 4 * g)");
-        BN_free(t);
-        BN_free(dh_g);
+    int len = BN_num_bytes(p);
+    if (len <= 0 || len > 512) {
         return false;
     }
-    if (!BN_mod(t, p, dh_g, bnContext)) {
-        if (LOGS_ENABLED) DEBUG_FATAL("OpenSSL error at BN_mod");
-        BN_free(t);
-        BN_free(dh_g);
-        return false;
-    }
-    uint64_t x = BN_get_word(t);
-    if (x >= 4 * g) {
-        if (LOGS_ENABLED) DEBUG_FATAL("OpenSSL error at BN_get_word");
-        BN_free(t);
-        BN_free(dh_g);
-        return false;
-    }
-
-    BN_free(dh_g);
-
-    bool result = true;
-    switch (g) {
-        case 2:
-            if (x != 7) {
-                result = false;
-            }
-            break;
-        case 3:
-            if (x % 3 != 2) {
-                result = false;
-            }
-            break;
-        case 5:
-            if (x % 5 != 1 && x % 5 != 4) {
-                result = false;
-            }
-            break;
-        case 6:
-            if (x != 19 && x != 23) {
-                result = false;
-            }
-            break;
-        case 7:
-            if (x % 7 != 3 && x % 7 != 5 && x % 7 != 6) {
-                result = false;
-            }
-            break;
-        default:
-            break;
-    }
-
-    char *prime = BN_bn2hex(p);
-    static const char *goodPrime = "c71caeb9c6b1c9048e6c522f70f13f73980d40238e3e21c14934d037563d930f48198a0aa7c14058229493d22530f4dbfa336f6e0ac925139543aed44cce7c3720fd51f69458705ac68cd4fe6b6b13abdc9746512969328454f18faf8c595f642477fe96bb2a941d5bcd1d4ac8cc49880708fa9b378e3c4f3a9060bee67cf9a4a4a695811051907e162753b56b0f6b410dba74d8a84b2a14b3144e0ef1284754fd17ed950d5965b4b9dd46582db1178d169c6bc465b0d6ff9ca3928fef5b9ae4e418fc15e83ebea0f87fa9ff5eed70050ded2849f47bf959d956850ce929851f0d8115f635b105ee2e4e15d04b2454bf6f4fadf034b10403119cd8e3b92fcc5b";
-    if (!strcasecmp(prime, goodPrime)) {
-        OPENSSL_free(prime);
-        BN_free(t);
-        return true;
-    }
-    OPENSSL_free(prime);
-
-    if (!result || !check_prime(p)) {
-        BN_free(t);
-        return false;
-    }
-
-    BIGNUM *b = BN_new();
-    if (!BN_set_word(b, 2)) {
-        if (LOGS_ENABLED) DEBUG_E("OpenSSL error at BN_set_word(b, 2)");
-        BN_free(b);
-        BN_free(t);
-        return false;
-    }
-    if (!BN_div(t, 0, p, b, bnContext)) {
-        if (LOGS_ENABLED) DEBUG_E("OpenSSL error at BN_div");
-        BN_free(b);
-        BN_free(t);
-        return false;
-    }
-    if (!check_prime(t)) {
-        result = false;
-    }
-    BN_free(b);
-    BN_free(t);
-    return result;
+    uint8_t buf[512];
+    BN_bn2bin(p, buf);
+    return notrusted_is_good_prime(buf, (uint32_t) len, g);
 }
 
 inline bool isGoodGaAndGb(BIGNUM *g_a, BIGNUM *p) {
-    if (BN_num_bytes(g_a) > 256 || BN_num_bits(g_a) < 2048 - 64 || BN_cmp(p, g_a) <= 0) {
+    if (g_a == nullptr || p == nullptr) {
         return false;
     }
-    BIGNUM *dif = BN_new();
-    BN_sub(dif, p, g_a);
-    if (BN_num_bits(dif) < 2048 - 64) {
-        BN_free(dif);
+    int gaLen = BN_num_bytes(g_a);
+    int pLen = BN_num_bytes(p);
+    if (gaLen <= 0 || gaLen > 512 || pLen <= 0 || pLen > 512) {
         return false;
     }
-    BN_free(dif);
-    return true;
+    uint8_t gaBuf[512];
+    uint8_t pBuf[512];
+    BN_bn2bin(g_a, gaBuf);
+    BN_bn2bin(p, pBuf);
+    return notrusted_is_good_ga_gb(gaBuf, (uint32_t) gaLen, pBuf, (uint32_t) pLen);
 }
 
 void Handshake::cleanupServerKeys() {
@@ -551,31 +466,12 @@ void Handshake::processHandshakeResponse_serverDHParams(TLObject *message, int64
         }
 
         NativeByteBuffer *tmpAesKeyAndIv = BuffersStorage::getInstance().getFreeBuffer(84);
-
-        NativeByteBuffer *newNonceAndServerNonce = BuffersStorage::getInstance().getFreeBuffer(authNewNonce->length + authServerNonce->length);
-        newNonceAndServerNonce->writeBytes(authNewNonce);
-        newNonceAndServerNonce->writeBytes(authServerNonce);
-        SHA1(newNonceAndServerNonce->bytes(), newNonceAndServerNonce->limit(), tmpAesKeyAndIv->bytes());
-        newNonceAndServerNonce->reuse();
-
-        NativeByteBuffer *serverNonceAndNewNonce = BuffersStorage::getInstance().getFreeBuffer(authServerNonce->length + authNewNonce->length);
-        serverNonceAndNewNonce->writeBytes(authServerNonce);
-        serverNonceAndNewNonce->writeBytes(authNewNonce);
-        SHA1(serverNonceAndNewNonce->bytes(), serverNonceAndNewNonce->limit(), tmpAesKeyAndIv->bytes() + 20);
-        serverNonceAndNewNonce->reuse();
-
-        NativeByteBuffer *newNonceAndNewNonce = BuffersStorage::getInstance().getFreeBuffer(authNewNonce->length + authNewNonce->length);
-        newNonceAndNewNonce->writeBytes(authNewNonce);
-        newNonceAndNewNonce->writeBytes(authNewNonce);
-        SHA1(newNonceAndNewNonce->bytes(), newNonceAndNewNonce->limit(), tmpAesKeyAndIv->bytes() + 40);
-        newNonceAndNewNonce->reuse();
-
-        memcpy(tmpAesKeyAndIv->bytes() + 60, authNewNonce->bytes, 4);
+        notrusted_handshake_kdf(authNewNonce->bytes, authNewNonce->length, authServerNonce->bytes, authServerNonce->length, tmpAesKeyAndIv->bytes());
         Datacenter::aesIgeEncryption(result->encrypted_answer->bytes, tmpAesKeyAndIv->bytes(), tmpAesKeyAndIv->bytes() + 32, false, false, result->encrypted_answer->length);
 
         bool hashVerified = false;
         for (uint32_t i = 0; i < 16 && SHA_DIGEST_LENGTH + i <= result->encrypted_answer->length; i++) {
-            SHA1(result->encrypted_answer->bytes + SHA_DIGEST_LENGTH, result->encrypted_answer->length - SHA_DIGEST_LENGTH - i, tmpAesKeyAndIv->bytes() + 64);
+            notrusted_sha1(result->encrypted_answer->bytes + SHA_DIGEST_LENGTH, result->encrypted_answer->length - SHA_DIGEST_LENGTH - i, tmpAesKeyAndIv->bytes() + 64);
             if (!memcmp(tmpAesKeyAndIv->bytes() + 64, result->encrypted_answer->bytes, SHA_DIGEST_LENGTH)) {
                 hashVerified = true;
                 break;
@@ -650,61 +546,40 @@ void Handshake::processHandshakeResponse_serverDHParams(TLObject *message, int64
             return;
         }
 
-        BIGNUM *g = BN_new();
-        if (g == nullptr) {
-            if (LOGS_ENABLED) DEBUG_E("can't allocate BIGNUM g");
-            exit(1);
-        }
-        if (!BN_set_word(g, dhInnerData->g)) {
-            if (LOGS_ENABLED) DEBUG_E("OpenSSL error at BN_set_word(g_b, dhInnerData->g)");
-            beginHandshake(false);
-            BN_free(g);
-            BN_free(g_a);
-            BN_free(p);
-            return;
-        }
         thread_local static uint8_t bytes[256];
         RAND_bytes(bytes, 256);
-        BIGNUM *b = BN_bin2bn(bytes, 256, NULL);
-        if (b == nullptr) {
-            if (LOGS_ENABLED) DEBUG_E("can't allocate BIGNUM b");
-            exit(1);
-        }
 
-        BIGNUM *g_b = BN_new();
-        if (!BN_mod_exp(g_b, g, b, p, bnContext)) {
-            if (LOGS_ENABLED) DEBUG_E("OpenSSL error at BN_mod_exp(g_b, g, b, p, bnContext)");
+        uint32_t gVal = (uint32_t) dhInnerData->g;
+        uint8_t gBe[4] = {
+            (uint8_t) ((gVal >> 24) & 0xff),
+            (uint8_t) ((gVal >> 16) & 0xff),
+            (uint8_t) ((gVal >> 8) & 0xff),
+            (uint8_t) (gVal & 0xff)
+        };
+        uint8_t gbBuf[256];
+        uint32_t gbLen = notrusted_mod_exp(gBe, 4, bytes, 256, dhInnerData->dh_prime->bytes, dhInnerData->dh_prime->length, gbBuf, sizeof(gbBuf));
+        if (gbLen == 0) {
+            if (LOGS_ENABLED) DEBUG_E("Rust error at notrusted_mod_exp(g_b)");
             beginHandshake(false);
-            BN_free(g);
             BN_free(g_a);
-            BN_free(g_b);
-            BN_free(b);
             BN_free(p);
             return;
         }
 
         TL_client_DH_inner_data *clientInnerData = new TL_client_DH_inner_data();
-        clientInnerData->g_b = std::unique_ptr<ByteArray>(new ByteArray(BN_num_bytes(g_b)));
-        BN_bn2bin(g_b, clientInnerData->g_b->bytes);
+        clientInnerData->g_b = std::unique_ptr<ByteArray>(new ByteArray(gbBuf, gbLen));
         clientInnerData->nonce = std::unique_ptr<ByteArray>(new ByteArray(authNonce));
         clientInnerData->server_nonce = std::unique_ptr<ByteArray>(new ByteArray(authServerNonce));
         clientInnerData->retry_id = 0;
-        BN_free(g_b);
-        BN_free(g);
 
-        BIGNUM *authKeyNum = BN_new();
-        BN_mod_exp(authKeyNum, g_a, b, p, bnContext);
-        size_t l = BN_num_bytes(authKeyNum);
         handshakeAuthKey = new ByteArray(256);
-        BN_bn2bin(authKeyNum, handshakeAuthKey->bytes);
-        if (l < 256) {
-            memmove(handshakeAuthKey->bytes + 256 - l, handshakeAuthKey->bytes, l);
-            memset(handshakeAuthKey->bytes, 0, 256 - l);
+        uint32_t akLen = notrusted_mod_exp(dhInnerData->g_a->bytes, dhInnerData->g_a->length, bytes, 256, dhInnerData->dh_prime->bytes, dhInnerData->dh_prime->length, handshakeAuthKey->bytes, 256);
+        if (akLen < 256) {
+            memmove(handshakeAuthKey->bytes + 256 - akLen, handshakeAuthKey->bytes, akLen);
+            memset(handshakeAuthKey->bytes, 0, 256 - akLen);
         }
 
-        BN_free(authKeyNum);
         BN_free(g_a);
-        BN_free(b);
         BN_free(p);
 
         uint32_t clientInnerDataSize = clientInnerData->getObjectSize();
@@ -717,7 +592,7 @@ void Handshake::processHandshakeResponse_serverDHParams(TLObject *message, int64
         clientInnerData->serializeToStream(clientInnerDataBuffer);
         delete clientInnerData;
 
-        SHA1(clientInnerDataBuffer->bytes() + SHA_DIGEST_LENGTH, clientInnerDataSize, clientInnerDataBuffer->bytes());
+        notrusted_sha1(clientInnerDataBuffer->bytes() + SHA_DIGEST_LENGTH, clientInnerDataSize, clientInnerDataBuffer->bytes());
 
         if (additionalSize != 0) {
             RAND_bytes(clientInnerDataBuffer->bytes() + SHA_DIGEST_LENGTH + clientInnerDataSize, additionalSize);

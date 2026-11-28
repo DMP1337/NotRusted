@@ -53,6 +53,7 @@ jclass jclass_SensitiveRequestConfirmation;
 jmethodID jclass_SensitiveRequestConfirmation_request;
 
 extern "C" bool notrusted_check_utf8(const char *data, size_t len);
+extern "C" bool notrusted_is_good_prime(const uint8_t *p, uint32_t p_len, uint32_t g);
 
 jlong getFreeBuffer(JNIEnv *env, jclass c, jint length) {
     return (jlong) (intptr_t) BuffersStorage::getInstance().getFreeBuffer((uint32_t) length);
@@ -413,15 +414,7 @@ jboolean isGoodPrime(JNIEnv *env, jclass c, jbyteArray prime, jint g) {
         DEBUG_E("isGoodPrime: failed to get byte array");
         return false;
     }
-    unsigned char *unsignedBytes = (unsigned char *)bytes;
-    BIGNUM *bn = BN_bin2bn(unsignedBytes, length, NULL);
-    if (bn == NULL) {
-        env->ReleaseByteArrayElements(prime, bytes, 0);
-        DEBUG_E("isGoodPrime: failed to convert byte array into BIGNUM");
-        return false;
-    }
-    bool result = Handshake::isGoodPrime(bn, g);
-    BN_free(bn);
+    bool result = length > 0 && g >= 0 && notrusted_is_good_prime((const uint8_t *) bytes, (uint32_t) length, (uint32_t) g);
     env->ReleaseByteArrayElements(prime, bytes, 0);
     return result;
 }

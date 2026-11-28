@@ -1275,3 +1275,126 @@ pub unsafe extern "C" fn notrusted_drain_eventfd(fd: i32) {
     #[cfg(not(unix))]
     let _ = fd;
 }
+
+// ============================================================================
+// Obfuscated2 Init & CTR Stream Setup (tgnet/Connection.cpp)
+// ============================================================================
+
+fn fill_os_random(buf: &mut [u8]) -> bool {
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+            return f.read_exact(buf).is_ok();
+        }
+        false
+    }
+    #[cfg(not(unix))]
+    {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0x9e37_79b9_7f4a_7c15);
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x1234_5678_9abc_def0);
+        let mut x = t ^ COUNTER.fetch_add(0x9e37_79b9_7f4a_7c15, Ordering::Relaxed);
+        for chunk in buf.chunks_mut(8) {
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            let bytes = x.wrapping_mul(0x2545_f491_4f6c_dd1d).to_le_bytes();
+            let n = chunk.len().min(8);
+            chunk[..n].copy_from_slice(&bytes[..n]);
+        }
+        true
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_obfuscated2_init(
+    out_64: *mut u8,
+    proto_tag: u8,
+    is_tls: bool,
+    use_secret: bool,
+    dc_id: i16,
+    secret: *const u8,
+    secret_len: u32,
+    out_enc_ctr: *mut *mut c_void,
+    out_dec_ctr: *mut *mut c_void,
+) -> bool {
+    if out_64.is_null() || out_enc_ctr.is_null() || out_dec_ctr.is_null() {
+        return false;
+    }
+
+    let mut bytes = [0u8; 64];
+    loop {
+        if !fill_os_random(&mut bytes) {
+            return false;
+        }
+        let val = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        let val2 = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+        if is_tls
+            || (bytes[0] != 0xef
+                && val != 0x44414548
+                && val != 0x54534f50
+                && val != 0x20544547
+                && val != 0x4954504f
+                && val != 0xeeeeeeee
+                && val != 0xdddddddd
+                && val != 0x02010316
+                && val2 != 0x00000000)
+        {
+            bytes[56] = proto_tag;
+            bytes[57] = proto_tag;
+            bytes[58] = proto_tag;
+            bytes[59] = proto_tag;
+            if use_secret {
+                let dc_bytes = dc_id.to_le_bytes();
+                bytes[60] = dc_bytes[0];
+                bytes[61] = dc_bytes[1];
+            }
+            break;
+        }
+    }
+
+    let sec = if use_secret && !secret.is_null() && secret_len > 0 {
+        std::slice::from_raw_parts(secret, secret_len as usize)
+    } else {
+        &[]
+    };
+
+    let mut fwd = [0u8; 48];
+    fwd.copy_from_slice(&bytes[8..56]);
+    if use_secret && !sec.is_empty() {
+        let mut key: [u8; 32] = fwd[0..32].try_into().unwrap();
+        crate::tgnet_crypto::obfuscated_key_with_secret(&mut key, sec);
+        fwd[0..32].copy_from_slice(&key);
+    }
+    let mut enc_ctr = Box::new(crate::tgnet_crypto::Aes256CtrStream::new(
+        &fwd[0..32].try_into().unwrap(),
+        &fwd[32..48].try_into().unwrap(),
+    ));
+
+    let mut rev = [0u8; 48];
+    for a in 0..48 {
+        rev[a] = bytes[55 - a];
+    }
+    if use_secret && !sec.is_empty() {
+        let mut key: [u8; 32] = rev[0..32].try_into().unwrap();
+        crate::tgnet_crypto::obfuscated_key_with_secret(&mut key, sec);
+        rev[0..32].copy_from_slice(&key);
+    }
+    let dec_ctr = Box::new(crate::tgnet_crypto::Aes256CtrStream::new(
+        &rev[0..32].try_into().unwrap(),
+        &rev[32..48].try_into().unwrap(),
+    ));
+
+    let mut tmp = [0u8; 64];
+    enc_ctr.process(&bytes, &mut tmp);
+    bytes[56..64].copy_from_slice(&tmp[56..64]);
+    std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_64, 64);
+
+    *out_enc_ctr = Box::into_raw(enc_ctr) as *mut c_void;
+    *out_dec_ctr = Box::into_raw(dec_ctr) as *mut c_void;
+    true
+}
