@@ -9,25 +9,37 @@
 #include "ByteStream.h"
 #include "NativeByteBuffer.h"
 
-ByteStream::ByteStream() {
+extern "C" {
+void *notrusted_bytestream_create();
+void notrusted_bytestream_free(void *ptr);
+void notrusted_bytestream_append(void *ptr, void *buf);
+uint32_t notrusted_bytestream_len(void *ptr);
+void *notrusted_bytestream_get_at(void *ptr, uint32_t idx);
+void *notrusted_bytestream_pop_front(void *ptr);
+void notrusted_bytestream_clear(void *ptr);
+}
 
+ByteStream::ByteStream() {
+    rustQueue = notrusted_bytestream_create();
 }
 
 ByteStream::~ByteStream() {
-
+    notrusted_bytestream_free(rustQueue);
+    rustQueue = nullptr;
 }
 
 void ByteStream::append(NativeByteBuffer *buffer) {
     if (buffer == nullptr) {
         return;
     }
-    buffersQueue.push_back(buffer);
+    notrusted_bytestream_append(rustQueue, buffer);
 }
 
 bool ByteStream::hasData() {
-    size_t size = buffersQueue.size();
+    uint32_t size = notrusted_bytestream_len(rustQueue);
     for (uint32_t a = 0; a < size; a++) {
-        if (buffersQueue[a]->hasRemaining()) {
+        auto *buf = (NativeByteBuffer *) notrusted_bytestream_get_at(rustQueue, a);
+        if (buf != nullptr && buf->hasRemaining()) {
             return true;
         }
     }
@@ -38,11 +50,12 @@ void ByteStream::get(NativeByteBuffer *dst) {
     if (dst == nullptr) {
         return;
     }
-
-    size_t size = buffersQueue.size();
-    NativeByteBuffer *buffer;
+    uint32_t size = notrusted_bytestream_len(rustQueue);
     for (uint32_t a = 0; a < size; a++) {
-        buffer = buffersQueue[a];
+        auto *buffer = (NativeByteBuffer *) notrusted_bytestream_get_at(rustQueue, a);
+        if (buffer == nullptr) {
+            continue;
+        }
         if (buffer->remaining() > dst->remaining()) {
             dst->writeBytes(buffer->bytes(), buffer->position(), dst->remaining());
             break;
@@ -55,32 +68,32 @@ void ByteStream::get(NativeByteBuffer *dst) {
 }
 
 void ByteStream::discard(uint32_t count) {
-    uint32_t remaining;
-    NativeByteBuffer *buffer;
     while (count > 0) {
-        if (buffersQueue.empty()) {
+        auto *buffer = (NativeByteBuffer *) notrusted_bytestream_get_at(rustQueue, 0);
+        if (buffer == nullptr) {
             break;
         }
-        buffer = buffersQueue[0];
-        remaining = buffer->remaining();
+        uint32_t remaining = buffer->remaining();
         if (count < remaining) {
             buffer->position(buffer->position() + count);
             break;
         }
         buffer->reuse();
-        buffersQueue.erase(buffersQueue.begin());
+        notrusted_bytestream_pop_front(rustQueue);
         count -= remaining;
     }
 }
 
 void ByteStream::clean() {
-    if (buffersQueue.empty()) {
+    uint32_t size = notrusted_bytestream_len(rustQueue);
+    if (size == 0) {
         return;
     }
-    size_t size = buffersQueue.size();
     for (uint32_t a = 0; a < size; a++) {
-        NativeByteBuffer *buffer = buffersQueue[a];
-        buffer->reuse();
+        auto *buffer = (NativeByteBuffer *) notrusted_bytestream_get_at(rustQueue, a);
+        if (buffer != nullptr) {
+            buffer->reuse();
+        }
     }
-    buffersQueue.clear();
+    notrusted_bytestream_clear(rustQueue);
 }

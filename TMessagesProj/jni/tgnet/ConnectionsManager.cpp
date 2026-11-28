@@ -3318,64 +3318,20 @@ std::unique_ptr<TLObject> ConnectionsManager::wrapInLayer(TLObject *object, Data
     return std::unique_ptr<TLObject>(object);
 }
 
-static const char *const url_symbols64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-static unsigned char url_char_to_value[256];
-static void init_base64url_table() {
-    static bool is_inited = []() {
-        std::fill(std::begin(url_char_to_value), std::end(url_char_to_value), static_cast<unsigned char>(64));
-        for (unsigned char i = 0; i < 64; i++) {
-            url_char_to_value[static_cast<size_t>(url_symbols64[i])] = i;
-        }
-        return true;
-    }();
-    assert(is_inited);
-}
+extern "C" int32_t notrusted_base64url_decode(const uint8_t *src, uint32_t src_len, uint8_t **out_data, uint32_t *out_len);
 
 std::string base64UrlDecode(std::string base64) {
-    init_base64url_table();
-
-    size_t padding_length = 0;
-    while (!base64.empty() && base64.back() == '=') {
-        base64.pop_back();
-        padding_length++;
-    }
-    if (padding_length >= 3 || (padding_length > 0 && ((base64.size() + padding_length) & 3) != 0)) {
+    uint8_t *out = nullptr;
+    uint32_t out_len = 0;
+    if (!notrusted_base64url_decode((const uint8_t *) base64.data(), (uint32_t) base64.size(), &out, &out_len)) {
         return "";
     }
-
-    if ((base64.size() & 3) == 1) {
+    if (out == nullptr || out_len == 0) {
         return "";
     }
-
-    std::string output;
-    output.reserve(((base64.size() + 3) >> 2) * 3);
-    for (size_t i = 0; i < base64.size();) {
-        size_t left = std::min(base64.size() - i, static_cast<size_t>(4));
-        int c = 0;
-        for (size_t t = 0; t < left; t++) {
-            auto value = url_char_to_value[base64.c_str()[i++]];
-            if (value == 64) {
-                return "";
-            }
-            c |= value << ((3 - t) * 6);
-        }
-        output += static_cast<char>(static_cast<unsigned char>(c >> 16));
-        if (left == 2) {
-            if ((c & ((1 << 16) - 1)) != 0) {
-                return "";
-            }
-        } else {
-            output += static_cast<char>(static_cast<unsigned char>(c >> 8));
-            if (left == 3) {
-                if ((c & ((1 << 8) - 1)) != 0) {
-                    return "";
-                }
-            } else {
-                output += static_cast<char>(static_cast<unsigned char>(c));
-            }
-        }
-    }
-    return output;
+    std::string result((const char *) out, out_len);
+    notrusted_config_free(out, out_len);
+    return result;
 }
 
 inline std::string decodeSecret(std::string secret) {

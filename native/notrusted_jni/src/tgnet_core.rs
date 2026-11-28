@@ -1002,3 +1002,250 @@ pub unsafe extern "C" fn notrusted_session_add_processed_session(ptr: *mut c_voi
         (&mut *(ptr as *mut SessionState)).add_processed_session(sid);
     }
 }
+
+// ============================================================================
+// Base64URL Decode (tgnet/ConnectionsManager.cpp)
+// ============================================================================
+
+#[inline]
+fn b64url_val(b: u8) -> u8 {
+    match b {
+        b'A'..=b'Z' => b - b'A',
+        b'a'..=b'z' => b - b'a' + 26,
+        b'0'..=b'9' => b - b'0' + 52,
+        b'-' => 62,
+        b'_' => 63,
+        _ => 64,
+    }
+}
+
+pub fn base64url_decode(input: &str) -> Option<Vec<u8>> {
+    let mut bytes = input.as_bytes();
+    let mut padding_length = 0usize;
+    while bytes.last() == Some(&b'=') {
+        bytes = &bytes[..bytes.len() - 1];
+        padding_length += 1;
+    }
+    if padding_length >= 3 || (padding_length > 0 && ((bytes.len() + padding_length) & 3) != 0) {
+        return None;
+    }
+    if (bytes.len() & 3) == 1 {
+        return None;
+    }
+
+    let mut out = Vec::with_capacity(((bytes.len() + 3) >> 2) * 3);
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let left = (bytes.len() - i).min(4);
+        let mut c: u32 = 0;
+        for t in 0..left {
+            let v = b64url_val(bytes[i]);
+            i += 1;
+            if v == 64 {
+                return None;
+            }
+            c |= (v as u32) << ((3 - t) * 6);
+        }
+        out.push((c >> 16) as u8);
+        if left == 2 {
+            if (c & ((1 << 16) - 1)) != 0 {
+                return None;
+            }
+        } else {
+            out.push((c >> 8) as u8);
+            if left == 3 {
+                if (c & ((1 << 8) - 1)) != 0 {
+                    return None;
+                }
+            } else {
+                out.push(c as u8);
+            }
+        }
+    }
+    Some(out)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_base64url_decode(
+    src: *const u8,
+    src_len: u32,
+    out_data: *mut *mut u8,
+    out_len: *mut u32,
+) -> i32 {
+    if out_data.is_null() || out_len.is_null() {
+        return 0;
+    }
+    *out_data = std::ptr::null_mut();
+    *out_len = 0;
+    if src.is_null() || src_len == 0 {
+        return 1;
+    }
+    let Ok(s) = std::str::from_utf8(std::slice::from_raw_parts(src, src_len as usize)) else {
+        return 0;
+    };
+    let Some(decoded) = base64url_decode(s) else {
+        return 0;
+    };
+    let len = decoded.len() as u32;
+    if len == 0 {
+        return 1;
+    }
+    let boxed = decoded.into_boxed_slice();
+    *out_data = Box::into_raw(boxed) as *mut u8;
+    *out_len = len;
+    1
+}
+
+// ============================================================================
+// ByteStream Queue FFI (tgnet/ByteStream.cpp)
+// ============================================================================
+
+pub struct ByteStreamQueue {
+    items: Vec<usize>,
+}
+
+#[no_mangle]
+pub extern "C" fn notrusted_bytestream_create() -> *mut c_void {
+    Box::into_raw(Box::new(ByteStreamQueue { items: Vec::new() })) as *mut c_void
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_bytestream_free(ptr: *mut c_void) {
+    if !ptr.is_null() {
+        drop(Box::from_raw(ptr as *mut ByteStreamQueue));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_bytestream_append(ptr: *mut c_void, buf: *mut c_void) {
+    if !ptr.is_null() && !buf.is_null() {
+        (&mut *(ptr as *mut ByteStreamQueue)).items.push(buf as usize);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_bytestream_len(ptr: *mut c_void) -> u32 {
+    if ptr.is_null() {
+        0
+    } else {
+        (&*(ptr as *const ByteStreamQueue)).items.len() as u32
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_bytestream_get_at(ptr: *mut c_void, idx: u32) -> *mut c_void {
+    if ptr.is_null() {
+        return std::ptr::null_mut();
+    }
+    (&*(ptr as *const ByteStreamQueue))
+        .items
+        .get(idx as usize)
+        .copied()
+        .map(|v| v as *mut c_void)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_bytestream_pop_front(ptr: *mut c_void) -> *mut c_void {
+    if ptr.is_null() {
+        return std::ptr::null_mut();
+    }
+    let q = &mut *(ptr as *mut ByteStreamQueue);
+    if q.items.is_empty() {
+        std::ptr::null_mut()
+    } else {
+        q.items.remove(0) as *mut c_void
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_bytestream_clear(ptr: *mut c_void) {
+    if !ptr.is_null() {
+        (&mut *(ptr as *mut ByteStreamQueue)).items.clear();
+    }
+}
+
+// ============================================================================
+// DownloadRequestBudget FFI (tgnet/DownloadRequestBudget.h)
+// ============================================================================
+
+pub struct DownloadBudget {
+    limit: u64,
+    used: Vec<((u32, bool), u64)>,
+}
+
+impl DownloadBudget {
+    pub fn new(premium: bool) -> Self {
+        Self {
+            limit: (if premium { 16u64 } else { 2u64 }) * 1024 * 1024,
+            used: Vec::with_capacity(8),
+        }
+    }
+
+    pub fn account(&mut self, dc: u32, small: bool, bytes: u32) {
+        let key = (dc, small);
+        if let Some(entry) = self.used.iter_mut().find(|(k, _)| *k == key) {
+            entry.1 = entry.1.saturating_add(bytes as u64);
+        } else {
+            self.used.push((key, bytes as u64));
+        }
+    }
+
+    pub fn acquire(&mut self, dc: u32, small: bool, bytes: u32) -> bool {
+        if bytes == 0 {
+            return true;
+        }
+        let b = bytes as u64;
+        if b > self.limit {
+            return false;
+        }
+        let key = (dc, small);
+        if let Some(entry) = self.used.iter_mut().find(|(k, _)| *k == key) {
+            if entry.1 > self.limit - b {
+                return false;
+            }
+            entry.1 += b;
+        } else {
+            self.used.push((key, b));
+        }
+        true
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn notrusted_budget_create(premium: bool) -> *mut c_void {
+    Box::into_raw(Box::new(DownloadBudget::new(premium))) as *mut c_void
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_budget_free(ptr: *mut c_void) {
+    if !ptr.is_null() {
+        drop(Box::from_raw(ptr as *mut DownloadBudget));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_budget_account(
+    ptr: *mut c_void,
+    dc: u32,
+    small: bool,
+    bytes: u32,
+) {
+    if !ptr.is_null() {
+        (&mut *(ptr as *mut DownloadBudget)).account(dc, small, bytes);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_budget_acquire(
+    ptr: *mut c_void,
+    dc: u32,
+    small: bool,
+    bytes: u32,
+) -> bool {
+    if ptr.is_null() {
+        false
+    } else {
+        (&mut *(ptr as *mut DownloadBudget)).acquire(dc, small, bytes)
+    }
+}

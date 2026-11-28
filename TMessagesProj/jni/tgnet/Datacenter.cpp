@@ -980,6 +980,8 @@ void Datacenter::onHandshakeConnectionConnected(Connection *connection) {
 extern "C" {
 void notrusted_mtproto_aes_ige(uint8_t *buffer, const uint8_t *key, uint8_t *iv, bool encrypt, bool change_iv, uint32_t length);
 void notrusted_mtproto2_kdf(const uint8_t *auth_key, const uint8_t *message_key, uint8_t *result_64, bool incoming);
+bool notrusted_mtproto2_decrypt_verify(const uint8_t *auth_key, const uint8_t *msg_key_16, uint8_t *data, uint32_t length);
+void notrusted_mtproto2_encrypt_packet(const uint8_t *auth_key, uint8_t *data, uint32_t length, uint8_t *out_msg_key_16, int32_t *out_quick_ack_id);
 }
 
 void Datacenter::aesIgeEncryption(uint8_t *buffer, uint8_t *key, uint8_t *iv, bool encrypt, bool changeIv, uint32_t length) {
@@ -1183,36 +1185,27 @@ NativeByteBuffer *Datacenter::createRequestsData(std::vector<std::unique_ptr<Net
     if (additionalSize != 0) {
         RAND_bytes(buffer->bytes() + 24 + 32 + messageSize, additionalSize);
     }
-    thread_local static uint8_t messageKey[96];
-    switch (mtProtoVersion) {
-        case 2: {
-            SHA256_Init(&sha256Ctx);
-            SHA256_Update(&sha256Ctx, authKey->bytes + 88, 32);
-            SHA256_Update(&sha256Ctx, buffer->bytes() + 24, 32 + messageSize + additionalSize);
-            SHA256_Final(messageKey, &sha256Ctx);
-            if (quickAckId != nullptr) {
-                *quickAckId = (((messageKey[0] & 0xff)) |
-                               ((messageKey[1] & 0xff) << 8) |
-                               ((messageKey[2] & 0xff) << 16) |
-                               ((messageKey[3] & 0xff) << 24)) & 0x7fffffff;
-            }
-            break;
+    if (mtProtoVersion == 2) {
+        notrusted_mtproto2_encrypt_packet(
+                authKey->bytes,
+                buffer->bytes() + 24,
+                buffer->limit() - 24,
+                buffer->bytes() + 8,
+                quickAckId
+        );
+    } else {
+        thread_local static uint8_t messageKey[96];
+        SHA1(buffer->bytes() + 24, 32 + messageSize, messageKey + 4);
+        if (quickAckId != nullptr) {
+            *quickAckId = (((messageKey[4] & 0xff)) |
+                           ((messageKey[5] & 0xff) << 8) |
+                           ((messageKey[6] & 0xff) << 16) |
+                           ((messageKey[7] & 0xff) << 24)) & 0x7fffffff;
         }
-        default: {
-            SHA1(buffer->bytes() + 24, 32 + messageSize, messageKey + 4);
-            if (quickAckId != nullptr) {
-                *quickAckId = (((messageKey[4] & 0xff)) |
-                               ((messageKey[5] & 0xff) << 8) |
-                               ((messageKey[6] & 0xff) << 16) |
-                               ((messageKey[7] & 0xff) << 24)) & 0x7fffffff;
-            }
-            break;
-        }
+        memcpy(buffer->bytes() + 8, messageKey + 8, 16);
+        generateMessageKey(instanceNum, authKey->bytes, messageKey + 8, messageKey + 32, false, mtProtoVersion);
+        aesIgeEncryption(buffer->bytes() + 24, messageKey + 32, messageKey + 64, true, false, buffer->limit() - 24);
     }
-    memcpy(buffer->bytes() + 8, messageKey + 8, 16);
-
-    generateMessageKey(instanceNum, authKey->bytes, messageKey + 8, messageKey + 32, false, mtProtoVersion);
-    aesIgeEncryption(buffer->bytes() + 24, messageKey + 32, messageKey + 64, true, false, buffer->limit() - 24);
 
     return buffer;
 }
@@ -1220,32 +1213,10 @@ NativeByteBuffer *Datacenter::createRequestsData(std::vector<std::unique_ptr<Net
 bool Datacenter::decryptServerResponse(int64_t keyId, uint8_t *key, uint8_t *data, uint32_t length, Connection *connection) {
     int64_t authKeyId;
     ByteArray *authKey = getAuthKey(connection->getConnectionType(), false, &authKeyId, 1);
-    if (authKey == nullptr) {
+    if (authKey == nullptr || authKeyId != keyId) {
         return false;
     }
-    bool error = authKeyId != keyId;
-    thread_local static uint8_t messageKey[96];
-    generateMessageKey(instanceNum, authKey->bytes, key, messageKey + 32, true, 2);
-    aesIgeEncryption(data, messageKey + 32, messageKey + 64, false, false, length);
-
-    uint32_t messageLength;
-    memcpy(&messageLength, data + 28, sizeof(uint32_t));
-    uint32_t paddingLength = length - (messageLength + 32);
-
-    error |= (messageLength > length - 32);
-    error |= (paddingLength < 12);
-    error |= (paddingLength > 1024);
-
-    SHA256_Init(&sha256Ctx);
-    SHA256_Update(&sha256Ctx, authKey->bytes + 88 + 8, 32);
-    SHA256_Update(&sha256Ctx, data, length);
-    SHA256_Final(messageKey, &sha256Ctx);
-
-    for (uint32_t i = 0; i < 16; i++) {
-        error |= (messageKey[i + 8] != key[i]);
-    }
-
-    return !error;
+    return notrusted_mtproto2_decrypt_verify(authKey->bytes, key, data, length);
 }
 
 bool Datacenter::hasPermanentAuthKey() {

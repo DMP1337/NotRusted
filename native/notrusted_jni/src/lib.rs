@@ -650,4 +650,46 @@ mod tests {
             "\"hi\\n\\\"a\\\"\\\\b\\u2028\\u0007\""
         );
     }
+
+    #[test]
+    fn test_mtproto2_full_packet_encrypt_decrypt_and_obfuscated_secret() {
+        let auth_key = [0x42u8; 256];
+        // Build 64-byte MTProto inner payload: salt(8) + session(8) + msg_id(8) + seqno(4) + msg_len(4) + body(16) + pad(16)
+        let mut pkt = vec![0u8; 64];
+        let msg_len: u32 = 16;
+        pkt[28..32].copy_from_slice(&msg_len.to_le_bytes());
+        pkt[32..48].copy_from_slice(b"hello_mtproto2!!");
+        let orig = pkt.clone();
+
+        let (mk, _qa) = tgnet_crypto::mtproto2_encrypt_packet(&auth_key, &mut pkt);
+        assert_ne!(pkt, orig);
+        assert!(tgnet_crypto::mtproto2_decrypt_verify(&auth_key, &mk, &mut pkt));
+        assert_eq!(pkt, orig);
+
+        let mut key = [0x11u8; 32];
+        let orig_key = key;
+        let mut secret = vec![0xddu8];
+        secret.extend_from_slice(&[0xAAu8; 16]);
+        tgnet_crypto::obfuscated_key_with_secret(&mut key, &secret);
+        assert_ne!(key, orig_key);
+    }
+
+    #[test]
+    fn test_base64url_decode_valid_and_invalid() {
+        assert_eq!(tgnet_core::base64url_decode("SGVsbG8td29ybGRfIQ==").as_deref(), Some(&b"Hello-world_!"[..]));
+        assert_eq!(tgnet_core::base64url_decode("SGVsbG8").as_deref(), Some(&b"Hello"[..]));
+        assert_eq!(tgnet_core::base64url_decode("A"), None);
+        assert_eq!(tgnet_core::base64url_decode("SGVsbG8=="), None);
+        assert_eq!(tgnet_core::base64url_decode("!!!!"), None);
+    }
+
+    #[test]
+    fn test_download_budget_limits() {
+        let mut b = tgnet_core::DownloadBudget::new(false); // 2 MiB
+        assert!(b.acquire(2, false, 0)); // control request always allowed
+        assert!(b.acquire(2, false, 1024 * 1024));
+        assert!(b.acquire(2, false, 1024 * 1024));
+        assert!(!b.acquire(2, false, 1)); // exceeds 2 MiB
+        assert!(b.acquire(4, true, 1024 * 1024)); // separate (dc, small) bucket
+    }
 }

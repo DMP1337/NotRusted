@@ -344,3 +344,126 @@ pub unsafe extern "C" fn notrusted_ctr_free(ctx: *mut c_void) {
         drop(Box::from_raw(ctx as *mut Aes256CtrStream));
     }
 }
+
+// ============================================================================
+// MTProto 2.0 Full Packet Encrypt & Decrypt+Verify (tgnet/Datacenter.cpp)
+// ============================================================================
+
+pub fn mtproto2_decrypt_verify(auth_key: &[u8], msg_key: &[u8; 16], data: &mut [u8]) -> bool {
+    if auth_key.len() < 128 || data.len() < 32 || (data.len() % 16) != 0 {
+        return false;
+    }
+    let key_iv = mtproto2_derive_key_iv(auth_key, msg_key, true);
+    let aes_key: &[u8; 32] = key_iv[0..32].try_into().unwrap();
+    let mut aes_iv: [u8; 32] = key_iv[32..64].try_into().unwrap();
+    crate::aes_ige::aes256_ige_in_place(data, aes_key, &mut aes_iv, false);
+
+    let msg_len = u32::from_le_bytes(data[28..32].try_into().unwrap()) as usize;
+    let total_len = data.len();
+    let mut ok = msg_len <= total_len - 32;
+    if ok {
+        let padding = total_len - (msg_len + 32);
+        ok &= (12..=1024).contains(&padding);
+    }
+
+    let mut hasher = Sha256::new();
+    hasher.update(&auth_key[96..128]);
+    hasher.update(&*data);
+    let digest = hasher.finalize();
+
+    let mut diff = 0u8;
+    for i in 0..16 {
+        diff |= digest[i + 8] ^ msg_key[i];
+    }
+    ok && diff == 0
+}
+
+pub fn mtproto2_encrypt_packet(auth_key: &[u8], data: &mut [u8]) -> ([u8; 16], i32) {
+    let mut msg_key = [0u8; 16];
+    if auth_key.len() < 120 || data.is_empty() || (data.len() % 16) != 0 {
+        return (msg_key, 0);
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(&auth_key[88..120]);
+    hasher.update(&*data);
+    let digest = hasher.finalize();
+    let quick_ack = (u32::from_le_bytes(digest[0..4].try_into().unwrap()) & 0x7fff_ffff) as i32;
+    msg_key.copy_from_slice(&digest[8..24]);
+
+    let key_iv = mtproto2_derive_key_iv(auth_key, &msg_key, false);
+    let aes_key: &[u8; 32] = key_iv[0..32].try_into().unwrap();
+    let mut aes_iv: [u8; 32] = key_iv[32..64].try_into().unwrap();
+    crate::aes_ige::aes256_ige_in_place(data, aes_key, &mut aes_iv, true);
+    (msg_key, quick_ack)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_mtproto2_decrypt_verify(
+    auth_key: *const u8,
+    msg_key_16: *const u8,
+    data: *mut u8,
+    length: u32,
+) -> bool {
+    if auth_key.is_null() || msg_key_16.is_null() || data.is_null() || length < 32 {
+        return false;
+    }
+    let ak = std::slice::from_raw_parts(auth_key, 256);
+    let mk: &[u8; 16] = &*(msg_key_16 as *const [u8; 16]);
+    let buf = std::slice::from_raw_parts_mut(data, length as usize);
+    mtproto2_decrypt_verify(ak, mk, buf)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_mtproto2_encrypt_packet(
+    auth_key: *const u8,
+    data: *mut u8,
+    length: u32,
+    out_msg_key_16: *mut u8,
+    out_quick_ack_id: *mut i32,
+) {
+    if auth_key.is_null() || data.is_null() || out_msg_key_16.is_null() || length == 0 {
+        return;
+    }
+    let ak = std::slice::from_raw_parts(auth_key, 256);
+    let buf = std::slice::from_raw_parts_mut(data, length as usize);
+    let (mk, quick_ack) = mtproto2_encrypt_packet(ak, buf);
+    std::ptr::copy_nonoverlapping(mk.as_ptr(), out_msg_key_16, 16);
+    if !out_quick_ack_id.is_null() {
+        *out_quick_ack_id = quick_ack;
+    }
+}
+
+// ============================================================================
+// Obfuscated2 Secret Key Derivation (tgnet/Connection.cpp)
+// ============================================================================
+
+pub fn obfuscated_key_with_secret(key_32: &mut [u8; 32], secret: &[u8]) {
+    let (start, end) = if secret.len() >= 17 && (secret[0] == 0xdd || secret[0] == 0xee) {
+        (1usize, 17usize)
+    } else {
+        (0usize, secret.len().min(16))
+    };
+    let mut hasher = Sha256::new();
+    hasher.update(&*key_32);
+    hasher.update(&secret[start..end]);
+    let digest = hasher.finalize();
+    key_32.copy_from_slice(&digest[..32]);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn notrusted_obfuscated_key_with_secret(
+    key_32: *mut u8,
+    secret: *const u8,
+    secret_len: u32,
+) {
+    if key_32.is_null() {
+        return;
+    }
+    let key_arr: &mut [u8; 32] = &mut *(key_32 as *mut [u8; 32]);
+    let sec = if secret.is_null() || secret_len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(secret, secret_len as usize)
+    };
+    obfuscated_key_with_secret(key_arr, sec);
+}

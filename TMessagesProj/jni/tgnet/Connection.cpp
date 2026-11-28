@@ -24,6 +24,7 @@ extern "C" {
 void *notrusted_ctr_new(const uint8_t *key_32, const uint8_t *iv_16);
 void notrusted_ctr_process(void *ctx, const uint8_t *input, uint8_t *output, uint32_t len);
 void notrusted_ctr_free(void *ctx);
+void notrusted_obfuscated_key_with_secret(uint8_t *key_32, const uint8_t *secret, uint32_t secret_len);
 }
 
 thread_local static uint32_t lastConnectionToken = 1;
@@ -647,22 +648,7 @@ inline void Connection::encryptKeyWithSecret(uint8_t *bytes, uint8_t secretType)
         return;
     }
     std::string *currentSecret = getCurrentSecret(secretType);
-    size_t a = 0;
-    size_t size = std::min((size_t) 16, currentSecret->length());
-    if (currentSecret->length() >= 17 && ((*currentSecret)[0] == '\xdd' || (*currentSecret)[0] == '\xee')) {
-        a = 1;
-        size = 17;
-    }
-
-    SHA256_CTX sha256Ctx;
-    SHA256_Init(&sha256Ctx);
-    SHA256_Update(&sha256Ctx, bytes, 32);
-    char b[1];
-    for (; a < size; a++) {
-        b[0] = (char) (*currentSecret)[a];
-        SHA256_Update(&sha256Ctx, b, 1);
-    }
-    SHA256_Final(bytes, &sha256Ctx);
+    notrusted_obfuscated_key_with_secret(bytes, (const uint8_t *) currentSecret->data(), (uint32_t) currentSecret->length());
 }
 
 void Connection::onDisconnectedInternal(int32_t reason, int32_t error) {
