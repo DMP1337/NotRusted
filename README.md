@@ -77,7 +77,7 @@
 
 - [Telegram for Android](https://github.com/DrKLO/Telegram)
 - [exteraGram](https://github.com/exteraSquad/exteraGram)
-- exteraLess
+- [exteraLess](https://github.com/exteraless/exteraless)
 - [AyuGram](https://github.com/AyuGram)
 - [tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy)
 - [Catogram](https://github.com/Catogram/Catogram)
