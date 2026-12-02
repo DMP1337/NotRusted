@@ -25,17 +25,10 @@
 - **Release profile:** Compiled with `opt-level = 3`, ThinLTO (`lto = "thin"`), and `codegen-units = 1`, with linker `--gc-sections` and `--icf=safe`.
 
 ### Client Features & UX
-- **exteraGram base:** Python plugin engine (`full` flavor), Material You / Monet themes (restored `extera` Monet default + fixed M3/Classic icon contrast), icon packs, and extensive UI/chat customization.
+- **exteraGram base:** Python plugin engine, Material You / Monet themes (restored `extera` Monet default + fixed M3/Classic icon contrast), icon packs, and extensive UI/chat customization.
 - **AyuGram features:** Ghost Mode and local history for deleted & edited messages.
 - **Built-in `tg-ws-proxy`:** Integrated proxy support inside the client.
 - **Smooth navigation:** Zero-cooldown bottom navigation tab switching, cached `ProfileActivity` (eliminating Settings → Profile swipe stutter), single-pass glass blur, tuned `SpringAnimation` physics, and a **Show Contacts Tab** toggle in *Settings → Appearance → App Navigation*.
-
-## Editions
-
-| Flavor | What is inside                                             | ABIs                                        |
-|--------|------------------------------------------------------------|---------------------------------------------|
-| `full` | Everything, including the Python runtime and plugins       | `armeabi-v7a`, `arm64-v8a`                  |
-| `lite` | The same client without Python, plugins and method hooking | `armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64` |
 
 ## Building
 
@@ -43,7 +36,7 @@
 
 - JDK 17 (or Android Studio with AGP 9.x support)
 - Android SDK 36 and NDK `29.0.14206865`
-- Python 3.11 for the `full` flavor (`python3.11` on `PATH` or `python.build` in `local.properties`)
+- Python 3.11 (`python3.11` on `PATH` or `python.build` in `local.properties`)
 - Rust toolchain + `cargo-ndk` (only needed if modifying `native/notrusted_jni`)
 
 ### Steps
@@ -84,7 +77,9 @@
 
 - [Telegram for Android](https://github.com/DrKLO/Telegram)
 - [exteraGram](https://github.com/exteraSquad/exteraGram)
+- exteraLess
 - [AyuGram](https://github.com/AyuGram)
+- [tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy)
 - [Catogram](https://github.com/Catogram/Catogram)
 - [Nekogram](https://gitlab.com/Nekogram/Nekogram)
 - [OwlGram](https://github.com/OwlGramDev/OwlGram)
