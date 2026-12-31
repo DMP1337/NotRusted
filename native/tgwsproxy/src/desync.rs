@@ -19,6 +19,7 @@ pub enum DesyncMode {
     None,
     TlsRecSplitSni,
     TlsRecAndMultiSplit,
+    TcpMultiSplitPos1Midsld,
     TcpSplitSni,
 }
 
@@ -97,8 +98,98 @@ pub fn find_tls_sni_offset(record: &[u8]) -> Option<(usize, usize)> {
     None
 }
 
+/// Finds the middle of the second-level domain (SLD) inside a host label slice
+/// (e.g. `"telegram"` in `"kws2.web.telegram.org"` or `"cloudflare"` in `"foo.cloudflare.com"`).
+/// Falls back to the midpoint of the full hostname when no dot is present.
+fn find_midsld_in_host(host: &[u8]) -> usize {
+    if host.is_empty() {
+        return 0;
+    }
+    let trimmed = if let Some(colon) = host.iter().position(|&b| b == b':') {
+        &host[..colon]
+    } else {
+        host
+    };
+    if trimmed.is_empty() {
+        return host.len() / 2;
+    }
+    if let Some(last_dot) = trimmed.iter().rposition(|&b| b == b'.') {
+        let before_tld = &trimmed[..last_dot];
+        let sld_start = before_tld
+            .iter()
+            .rposition(|&b| b == b'.')
+            .map(|idx| idx + 1)
+            .unwrap_or(0);
+        let sld_len = last_dot.saturating_sub(sld_start);
+        if sld_len >= 2 {
+            return sld_start + sld_len / 2;
+        }
+    }
+    trimmed.len() / 2
+}
+
+/// Returns the byte offset inside `record` pointing to the middle of the SNI SLD
+/// (equivalent to zapret2 `midsld` split position).
+pub fn find_tls_midsld_offset(record: &[u8]) -> Option<usize> {
+    let (sni_start, sni_len) = find_tls_sni_offset(record)?;
+    let sni_end = sni_start.checked_add(sni_len)?;
+    if sni_end > record.len() || sni_len == 0 {
+        return None;
+    }
+    let host = &record[sni_start..sni_end];
+    let rel = find_midsld_in_host(host);
+    Some((sni_start + rel).clamp(sni_start, sni_end.saturating_sub(1)))
+}
+
+fn is_http_request(buf: &[u8]) -> bool {
+    buf.starts_with(b"GET ") || buf.starts_with(b"POST ") || buf.starts_with(b"HEAD ")
+}
+
+/// Locates `\r\nHost: <value>\r\n` (case-insensitive) in a plain HTTP request.
+/// Returns `(header_name_offset, value_start, value_len)`.
+fn find_http_host_header(buf: &[u8]) -> Option<(usize, usize, usize)> {
+    let header_end = buf
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|i| i + 2)
+        .unwrap_or(buf.len());
+    let mut i = 0;
+    while i + 7 <= header_end {
+        if &buf[i..i + 2] == b"\r\n" {
+            let name_start = i + 2;
+            if name_start + 5 <= header_end
+                && buf[name_start..name_start + 5].eq_ignore_ascii_case(b"host:")
+            {
+                let mut val_start = name_start + 5;
+                while val_start < header_end && matches!(buf[val_start], b' ' | b'\t') {
+                    val_start += 1;
+                }
+                let val_end = buf[val_start..header_end]
+                    .windows(2)
+                    .position(|w| w == b"\r\n")
+                    .map(|off| val_start + off)
+                    .unwrap_or(header_end);
+                let mut trimmed_end = val_end;
+                while trimmed_end > val_start
+                    && matches!(buf[trimmed_end - 1], b' ' | b'\t')
+                {
+                    trimmed_end -= 1;
+                }
+                if trimmed_end > val_start {
+                    return Some((name_start, val_start, trimmed_end - val_start));
+                }
+                return None;
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    None
+}
+
 /// Splits a TLS handshake record into two RFC-valid TLS records, cutting inside
-/// the SNI hostname when present (analogous to zapret `tpws --tlsrec=sni`).
+/// the SNI second-level domain when present (zapret2 `tlsrec=midsld`).
 pub fn split_tls_client_hello_record(record: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     if record.len() < 7 || record[0] != 0x16 || record[1] != 0x03 {
         return None;
@@ -108,9 +199,9 @@ pub fn split_tls_client_hello_record(record: &[u8]) -> Option<(Vec<u8>, Vec<u8>)
         return None;
     }
 
-    let split_in_payload = if let Some((sni_start, sni_len)) = find_tls_sni_offset(record) {
-        if sni_len >= 2 && sni_start >= 5 {
-            (sni_start - 5) + (sni_len / 2)
+    let split_in_payload = if let Some(midsld) = find_tls_midsld_offset(record) {
+        if midsld >= 5 {
+            midsld - 5
         } else {
             rec_len.min(6).max(1)
         }
@@ -136,11 +227,45 @@ pub fn split_tls_client_hello_record(record: &[u8]) -> Option<(Vec<u8>, Vec<u8>)
     Some((rec1, rec2))
 }
 
+fn build_http_desync_chunks(buf: &[u8], mode: DesyncMode) -> VecDeque<Vec<u8>> {
+    let mut chunks = VecDeque::with_capacity(3);
+    let mut data = buf.to_vec();
+    let split = if let Some((name_start, val_start, val_len)) = find_http_host_header(&data) {
+        // RFC 9110: header field names are case-insensitive (`Host:` -> `HoSt:`).
+        data[name_start..name_start + 4].copy_from_slice(b"HoSt");
+        let host = &data[val_start..val_start + val_len];
+        let rel = find_midsld_in_host(host);
+        (val_start + rel).clamp(1, data.len() - 1)
+    } else {
+        data.len().min(2).max(1)
+    };
+
+    match mode {
+        DesyncMode::None => {
+            chunks.push_back(buf.to_vec());
+        }
+        DesyncMode::TlsRecAndMultiSplit | DesyncMode::TcpMultiSplitPos1Midsld if split > 1 => {
+            chunks.push_back(data[..1].to_vec());
+            chunks.push_back(data[1..split].to_vec());
+            chunks.push_back(data[split..].to_vec());
+        }
+        _ => {
+            chunks.push_back(data[..split].to_vec());
+            chunks.push_back(data[split..].to_vec());
+        }
+    }
+    chunks
+}
+
 fn build_desync_chunks(buf: &[u8], mode: DesyncMode) -> VecDeque<Vec<u8>> {
     let mut chunks = VecDeque::with_capacity(3);
     if buf.len() <= 2 {
         chunks.push_back(buf.to_vec());
         return chunks;
+    }
+
+    if mode != DesyncMode::None && is_http_request(buf) {
+        return build_http_desync_chunks(buf, mode);
     }
 
     match mode {
@@ -174,16 +299,33 @@ fn build_desync_chunks(buf: &[u8], mode: DesyncMode) -> VecDeque<Vec<u8>> {
                 chunks.push_back(buf.to_vec());
             }
         }
-        DesyncMode::TcpSplitSni => {
-            let split = if let Some((sni_start, sni_len)) = find_tls_sni_offset(buf) {
-                if sni_len >= 2 {
-                    (sni_start + sni_len / 2).clamp(1, buf.len() - 1)
-                } else {
-                    buf.len().min(2).max(1)
-                }
+        DesyncMode::TcpMultiSplitPos1Midsld => {
+            let split = find_tls_midsld_offset(buf)
+                .map(|off| off.clamp(2, buf.len() - 1))
+                .unwrap_or_else(|| buf.len().min(3).max(2));
+            if split > 1 && buf.len() > split {
+                chunks.push_back(buf[..1].to_vec());
+                chunks.push_back(buf[1..split].to_vec());
+                chunks.push_back(buf[split..].to_vec());
             } else {
-                buf.len().min(2).max(1)
-            };
+                let s = buf.len().min(2).max(1);
+                chunks.push_back(buf[..s].to_vec());
+                chunks.push_back(buf[s..].to_vec());
+            }
+        }
+        DesyncMode::TcpSplitSni => {
+            let split = find_tls_midsld_offset(buf)
+                .or_else(|| {
+                    find_tls_sni_offset(buf).and_then(|(sni_start, sni_len)| {
+                        if sni_len >= 2 {
+                            Some(sni_start + sni_len / 2)
+                        } else {
+                            None
+                        }
+                    })
+                })
+                .map(|off| off.clamp(1, buf.len() - 1))
+                .unwrap_or_else(|| buf.len().min(2).max(1));
             chunks.push_back(buf[..split].to_vec());
             chunks.push_back(buf[split..].to_vec());
         }
@@ -328,7 +470,8 @@ pub fn record_success(key: &str, mode: DesyncMode) {
 pub fn next_escalation(current: DesyncMode) -> Option<DesyncMode> {
     match current {
         DesyncMode::TlsRecSplitSni => Some(DesyncMode::TlsRecAndMultiSplit),
-        DesyncMode::TlsRecAndMultiSplit => Some(DesyncMode::TcpSplitSni),
+        DesyncMode::TlsRecAndMultiSplit => Some(DesyncMode::TcpMultiSplitPos1Midsld),
+        DesyncMode::TcpMultiSplitPos1Midsld => Some(DesyncMode::TcpSplitSni),
         DesyncMode::TcpSplitSni => Some(DesyncMode::None),
         DesyncMode::None => None,
     }
@@ -412,6 +555,50 @@ mod tests {
         // Hostname must be split across the two records
         assert!(!r1[5..].windows(host.len()).any(|w| w == host.as_bytes()));
         assert!(!r2[5..].windows(host.len()).any(|w| w == host.as_bytes()));
+        // Specifically split inside the SLD ("telegram")
+        assert!(r1[5..].ends_with(b"kws2.web.tele"));
+        assert!(r2[5..].starts_with(b"gram.org"));
+    }
+
+    #[test]
+    fn test_find_tls_midsld_offset_and_multisplit() {
+        let host = "kws2.web.telegram.org";
+        let ch = build_sample_client_hello(host);
+        let (sni_start, sni_len) = find_tls_sni_offset(&ch).unwrap();
+        let midsld = find_tls_midsld_offset(&ch).unwrap();
+        assert_eq!(&ch[sni_start..midsld], b"kws2.web.tele");
+        assert_eq!(&ch[midsld..sni_start + sni_len], b"gram.org");
+
+        let chunks = build_desync_chunks(&ch, DesyncMode::TcpMultiSplitPos1Midsld);
+        assert_eq!(chunks.len(), 3);
+        assert_eq!(chunks[0].len(), 1);
+        assert_eq!(chunks[0].len() + chunks[1].len(), midsld);
+        let reassembled: Vec<u8> = chunks.into_iter().flatten().collect();
+        assert_eq!(reassembled, ch);
+
+        // Fallback when no dot exists
+        let nodot = build_sample_client_hello("localhost");
+        let (ns, nl) = find_tls_sni_offset(&nodot).unwrap();
+        assert_eq!(find_tls_midsld_offset(&nodot).unwrap(), ns + nl / 2);
+    }
+
+    #[test]
+    fn test_http_host_desync_and_reassembly() {
+        let req = b"GET /apiws HTTP/1.1\r\nHost: kws2.web.telegram.org:80\r\nUpgrade: websocket\r\n\r\n";
+        let chunks = build_desync_chunks(req, DesyncMode::TcpMultiSplitPos1Midsld);
+        assert_eq!(chunks.len(), 3);
+        assert_eq!(chunks[0], b"G");
+        let reassembled: Vec<u8> = chunks.into_iter().flatten().collect();
+        let expected = b"GET /apiws HTTP/1.1\r\nHoSt: kws2.web.telegram.org:80\r\nUpgrade: websocket\r\n\r\n";
+        assert_eq!(reassembled.as_slice(), expected.as_slice());
+        assert!(chunks_split_inside_sld(&reassembled, req, DesyncMode::TlsRecSplitSni));
+    }
+
+    fn chunks_split_inside_sld(_: &[u8], req: &[u8], mode: DesyncMode) -> bool {
+        let chunks = build_desync_chunks(req, mode);
+        chunks.len() == 2
+            && chunks[0].ends_with(b"HoSt: kws2.web.tele")
+            && chunks[1].starts_with(b"gram.org:80")
     }
 
     #[test]
@@ -424,6 +611,10 @@ mod tests {
         );
         assert_eq!(
             next_escalation(DesyncMode::TlsRecAndMultiSplit),
+            Some(DesyncMode::TcpMultiSplitPos1Midsld)
+        );
+        assert_eq!(
+            next_escalation(DesyncMode::TcpMultiSplitPos1Midsld),
             Some(DesyncMode::TcpSplitSni)
         );
         assert_eq!(next_escalation(DesyncMode::TcpSplitSni), Some(DesyncMode::None));
