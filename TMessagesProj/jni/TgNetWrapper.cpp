@@ -4,11 +4,15 @@
 #include "tgnet/NativeByteBuffer.h"
 #include "tgnet/ConnectionsManager.h"
 #include "tgnet/MTProtoScheme.h"
-#include "tgnet/ConnectionSocket.h"
 #include "tgnet/FileLog.h"
-#include "tgnet/Handshake.h"
+#include "tgnet/DhPrime.h"
 #include "SensitiveRequestPolicy.h"
 #include "SensitiveRequestSwitch.h"
+#include <openssl/rand.h>
+#include <openssl/sha.h>
+#include <openssl/bn.h>
+#include <openssl/pem.h>
+#include <openssl/aes.h>
 #include <atomic>
 #include <cstring>
 #include <link.h>
@@ -17,6 +21,19 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+extern "C" bool notrusted_is_good_prime(const uint8_t *p, uint32_t p_len, uint32_t g);
+
+extern "C" void *notrusted_get_free_native_buffer(uint32_t length, uint8_t **out_bytes) {
+    NativeByteBuffer *buffer = BuffersStorage::getInstance().getFreeBuffer(length);
+    if (buffer == nullptr) {
+        return nullptr;
+    }
+    if (out_bytes != nullptr) {
+        *out_bytes = buffer->bytes();
+    }
+    return buffer;
+}
 
 JavaVM *java;
 
@@ -38,18 +55,15 @@ jmethodID jclass_ConnectionsManager_onUpdateConfig;
 jmethodID jclass_ConnectionsManager_onBytesSent;
 jmethodID jclass_ConnectionsManager_onBytesReceived;
 jmethodID jclass_ConnectionsManager_onRequestNewServerIpAndPort;
-jmethodID jclass_ConnectionsManager_onProxyError;
-jmethodID jclass_ConnectionsManager_getHostByName;
 jmethodID jclass_ConnectionsManager_getInitFlags;
 jmethodID jclass_ConnectionsManager_onPremiumFloodWait;
 jmethodID jclass_ConnectionsManager_onIntegrityCheckClassic;
 jmethodID jclass_ConnectionsManager_onCaptchaCheck;
+jmethodID jclass_ConnectionsManager_onRequestServerError;
 jclass jclass_SensitiveRequestConfirmation;
 jmethodID jclass_SensitiveRequestConfirmation_request;
 
-extern "C" bool notrusted_check_utf8(const char *data, size_t len);
-extern "C" bool notrusted_is_good_prime(const uint8_t *p, uint32_t p_len, uint32_t g);
-extern "C" bool notrusted_random_bytes(uint8_t *buf, uint32_t len);
+bool check_utf8(const char *data, size_t len);
 
 jlong getFreeBuffer(JNIEnv *env, jclass c, jint length) {
     return (jlong) (intptr_t) BuffersStorage::getInstance().getFreeBuffer((uint32_t) length);
@@ -130,7 +144,7 @@ static void enqueueRequest(jint instanceNum, NativeByteBuffer *buffer, uint32_t 
             errorCode = error->code;
             const char *text = error->text.c_str();
             size_t size = error->text.size();
-            if (notrusted_check_utf8(text, size)) {
+            if (check_utf8(text, size)) {
                 errorText = jniEnv[instanceNum]->NewStringUTF(text);
             } else {
                 errorText = jniEnv[instanceNum]->NewStringUTF("UTF-8 ERROR");
@@ -203,7 +217,7 @@ bool isPluginRuntimeLoaded() {
 uint64_t generateConfirmationNonce() {
     uint64_t nonce = 0;
     while (nonce == 0) {
-        if (!notrusted_random_bytes((uint8_t *) &nonce, sizeof(nonce))) {
+        if (RAND_bytes((uint8_t *) &nonce, sizeof(nonce)) != 1) {
             return 0;
         }
     }
@@ -233,7 +247,7 @@ bool requestConfirmation(JNIEnv *env, jint instanceNum, jint token, uint32_t con
             raw.push_back((jlong) detail.value);
             continue;
         }
-        jstring text = notrusted_check_utf8(detail.text.data(), detail.text.size()) ? env->NewStringUTF(detail.text.c_str()) : nullptr;
+        jstring text = check_utf8(detail.text.data(), detail.text.size()) ? env->NewStringUTF(detail.text.c_str()) : nullptr;
         if (text == nullptr) {
             env->ExceptionClear();
             raw.back() = 0;
@@ -404,15 +418,18 @@ void receivedCaptchaResult(JNIEnv *env, jclass c, jint instanceNum, jint request
 }
 
 jboolean isGoodPrime(JNIEnv *env, jclass c, jbyteArray prime, jint g) {
+    if (prime == NULL || g < 2 || g > 7) {
+        return JNI_FALSE;
+    }
     jsize length = env->GetArrayLength(prime);
     jbyte *bytes = env->GetByteArrayElements(prime, NULL);
     if (bytes == NULL) {
         DEBUG_E("isGoodPrime: failed to get byte array");
-        return false;
+        return JNI_FALSE;
     }
-    bool result = length > 0 && g >= 0 && notrusted_is_good_prime((const uint8_t *) bytes, (uint32_t) length, (uint32_t) g);
-    env->ReleaseByteArrayElements(prime, bytes, 0);
-    return result;
+    bool result = notrusted_is_good_prime((const uint8_t *) bytes, (uint32_t) length, (uint32_t) g);
+    env->ReleaseByteArrayElements(prime, bytes, JNI_ABORT);
+    return result ? JNI_TRUE : JNI_FALSE;
 }
 
 void cleanUp(JNIEnv *env, jclass c, jint instanceNum, jboolean resetKeys) {
@@ -470,6 +487,10 @@ void setUserId(JNIEnv *env, jclass c, jint instanceNum, int64_t id) {
 
 void setUserPremium(JNIEnv *env, jclass c, jint instanceNum, bool premium) {
     ConnectionsManager::getInstance(instanceNum).setUserPremium(premium);
+}
+
+void setSimBindFrozen(JNIEnv *env, jclass c, jint instanceNum, jboolean frozen) {
+    ConnectionsManager::getInstance(instanceNum).setSimBindFrozen(frozen);
 }
 
 void switchBackend(JNIEnv *env, jclass c, jint instanceNum, jboolean restart) {
@@ -594,16 +615,6 @@ class Delegate : public ConnectiosManagerDelegate {
         jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onRequestNewServerIpAndPort, second, instanceNum);
     }
 
-    void onProxyError(int32_t instanceNum) {
-        jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onProxyError);
-    }
-
-    void getHostByName(std::string domain, int32_t instanceNum, ConnectionSocket *socket) {
-        jstring domainName = jniEnv[instanceNum]->NewStringUTF(domain.c_str());
-        jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_getHostByName, domainName, (jlong) (intptr_t) socket);
-        jniEnv[instanceNum]->DeleteLocalRef(domainName);
-    }
-
     int32_t getInitFlags(int32_t instanceNum) {
         return (int32_t) jniEnv[instanceNum]->CallStaticIntMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_getInitFlags);
     }
@@ -628,26 +639,13 @@ class Delegate : public ConnectiosManagerDelegate {
         jniEnv[instanceNum]->DeleteLocalRef(keyIdStr);
     }
 
+    void onRequestServerError(int32_t instanceNum, int32_t requestToken, int32_t code, std::string text, int64_t messageId) {
+        jstring textStr = jniEnv[instanceNum]->NewStringUTF(text.c_str());
+        jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onRequestServerError, instanceNum, requestToken, code, textStr, (jlong) messageId);
+        jniEnv[instanceNum]->DeleteLocalRef(textStr);
+    }
+
 };
-
-void onHostNameResolved(JNIEnv *env, jclass c, jstring host, jlong address, jstring ip) {
-    const char *ipStr = env->GetStringUTFChars(ip, 0);
-    const char *hostStr = env->GetStringUTFChars(host, 0);
-    std::string i = std::string(ipStr);
-    std::string h = std::string(hostStr);
-    if (ipStr != 0) {
-        env->ReleaseStringUTFChars(ip, ipStr);
-    }
-    if (hostStr != 0) {
-        env->ReleaseStringUTFChars(host, hostStr);
-    }
-    ConnectionSocket *socket = (ConnectionSocket *) (intptr_t) address;
-    socket->onHostNameResolved(h, i, false);
-}
-
-void discardConnection(JNIEnv *env, jclass c,  jint instanceNum, jint datacenerId, jint connectionType) {
-    ConnectionsManager::getInstance(instanceNum).reconnect(datacenerId, connectionType);
-}
 
 void setLangCode(JNIEnv *env, jclass c, jint instanceNum, jstring langCode) {
     const char *langCodeStr = env->GetStringUTFChars(langCode, 0);
@@ -755,6 +753,7 @@ static JNINativeMethod ConnectionsManagerMethods[] = {
         {"native_setProxySettings", "(ILjava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", (void *) setProxySettings},
         {"native_getConnectionState", "(I)I", (void *) getConnectionState},
         {"native_setUserId", "(IJ)V", (void *) setUserId},
+        {"native_setSimBindFrozen", "(IZ)V", (void *) setSimBindFrozen},
         {"native_init", "(IIIILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IJZZZII)V", (void *) init},
         {"native_setLangCode", "(ILjava/lang/String;)V", (void *) setLangCode},
         {"native_setRegId", "(ILjava/lang/String;)V", (void *) setRegId},
@@ -770,8 +769,6 @@ static JNINativeMethod ConnectionsManagerMethods[] = {
         {"native_setJava", "(Z)V", (void *) setJava},
         {"native_applyDnsConfig", "(IJLjava/lang/String;I)V", (void *) applyDnsConfig},
         {"native_checkProxy", "(ILjava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Lorg/telegram/tgnet/RequestTimeDelegate;)J", (void *) checkProxy},
-        {"native_onHostNameResolved", "(Ljava/lang/String;JLjava/lang/String;)V", (void *) onHostNameResolved},
-        {"native_discardConnection", "(III)V", (void *) discardConnection},
         {"native_failNotRunningRequest", "(II)V", (void *) failNotRunningRequest},
         {"native_receivedIntegrityCheckClassic", "(IILjava/lang/String;Ljava/lang/String;)V", (void *) receivedIntegrityCheckClassic},
         {"native_receivedCaptchaResult", "(IIILjava/lang/String;)V", (void *) receivedCaptchaResult},
@@ -817,17 +814,6 @@ static JNINativeMethod SensitiveRequestConfirmationMethods[] = {
         {"native_resolve", "(IIJZ)V", (void *) resolveSensitiveRequest},
         {"native_protectedConstructors", "()[I", (void *) protectedConstructors},
 };
-
-extern "C"
-JNIEXPORT jboolean JNICALL
-Java_org_telegram_tgnet_ConnectionsManager_native_1test_1AuthAuthorization(JNIEnv *env, jclass clazz, jlong address) {
-    auto *buffer = (NativeByteBuffer *) (intptr_t) address;
-    bool error = false;
-
-    int constructorId = buffer->readInt32(&error);
-    auth_Authorization::TLdeserialize(buffer, constructorId, 0, error);
-    return !error;
-}
 
 inline int registerNativeMethods(JNIEnv *env, const char *className, JNINativeMethod *methods, int methodsCount) {
     jclass clazz;
@@ -931,14 +917,6 @@ extern "C" int registerNativeTgNetFunctions(JavaVM *vm, JNIEnv *env) {
     if (jclass_ConnectionsManager_onRequestNewServerIpAndPort == 0) {
         return JNI_FALSE;
     }
-    jclass_ConnectionsManager_onProxyError = env->GetStaticMethodID(jclass_ConnectionsManager, "onProxyError", "()V");
-    if (jclass_ConnectionsManager_onProxyError == 0) {
-        return JNI_FALSE;
-    }
-    jclass_ConnectionsManager_getHostByName = env->GetStaticMethodID(jclass_ConnectionsManager, "getHostByName", "(Ljava/lang/String;J)V");
-    if (jclass_ConnectionsManager_getHostByName == 0) {
-        return JNI_FALSE;
-    }
     jclass_ConnectionsManager_getInitFlags = env->GetStaticMethodID(jclass_ConnectionsManager, "getInitFlags", "()I");
     if (jclass_ConnectionsManager_getInitFlags == 0) {
         return JNI_FALSE;
@@ -955,6 +933,10 @@ extern "C" int registerNativeTgNetFunctions(JavaVM *vm, JNIEnv *env) {
     if (jclass_ConnectionsManager_onCaptchaCheck == 0) {
         return JNI_FALSE;
     }
+    jclass_ConnectionsManager_onRequestServerError = env->GetStaticMethodID(jclass_ConnectionsManager, "onRequestServerError", "(IIILjava/lang/String;J)V");
+    if (jclass_ConnectionsManager_onRequestServerError == 0) {
+        return JNI_FALSE;
+    }
 
     jclass_SensitiveRequestConfirmation = (jclass) env->NewGlobalRef(env->FindClass("com/exteragram/messenger/security/SensitiveRequestConfirmation"));
     if (jclass_SensitiveRequestConfirmation == 0) {
@@ -968,16 +950,55 @@ extern "C" int registerNativeTgNetFunctions(JavaVM *vm, JNIEnv *env) {
     return JNI_TRUE;
 }
 
-extern "C" void *notrusted_get_free_native_buffer(uint32_t length, uint8_t **out_bytes) {
-    NativeByteBuffer *buffer = BuffersStorage::getInstance().getFreeBuffer(length);
-    if (buffer == nullptr) {
-        if (out_bytes != nullptr) {
-            *out_bytes = nullptr;
+//
+// Copyright Aliaksei Levin (levlam@telegram.org), Arseny Smirnov (arseny30@gmail.com) 2014-2018
+//
+// Distributed under the Boost Software License, Version 1.0. (See accompanying
+// file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+//
+
+bool check_utf8(const char *data, size_t len) {
+    const char *data_end = data + len;
+    do {
+        unsigned int a = (unsigned char) (*data++);
+        if ((a & 0x80) == 0) {
+            if (data == data_end + 1) {
+                return true;
+            }
+            continue;
         }
-        return nullptr;
-    }
-    if (out_bytes != nullptr) {
-        *out_bytes = buffer->bytes();
-    }
-    return buffer;
+
+#define ENSURE(condition) \
+if (!(condition)) {       \
+    return false;             \
+}
+
+        ENSURE((a & 0x40) != 0);
+
+        unsigned int b = (unsigned char) (*data++);
+        ENSURE((b & 0xc0) == 0x80);
+        if ((a & 0x20) == 0) {
+            ENSURE((a & 0x1e) > 0);
+            continue;
+        }
+
+        unsigned int c = (unsigned char) (*data++);
+        ENSURE((c & 0xc0) == 0x80);
+        if ((a & 0x10) == 0) {
+            int x = (((a & 0x0f) << 6) | (b & 0x20));
+            ENSURE(x != 0 && x != 0x360);
+            continue;
+        }
+
+        unsigned int d = (unsigned char) (*data++);
+        ENSURE((d & 0xc0) == 0x80);
+        if ((a & 0x08) == 0) {
+            int t = (((a & 0x07) << 6) | (b & 0x30));
+            ENSURE(0 < t && t < 0x110);
+            continue;
+        }
+
+        return false;
+#undef ENSURE
+    } while (1);
 }

@@ -25,19 +25,24 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
+import android.graphics.Rect;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 import androidx.core.graphics.ColorUtils;
 import androidx.core.graphics.Insets;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.exteragram.messenger.ExteraConfig;
+import com.exteragram.messenger.SplashIconMode;
 import com.exteragram.messenger.appicons.AppIcon;
 import com.exteragram.messenger.appicons.AppIconController;
 import com.exteragram.messenger.appicons.AppIconPreviewLoader;
@@ -51,12 +56,16 @@ import com.exteragram.messenger.utils.ui.UIUtil;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.ActionBarMenuItem;
+import org.telegram.ui.ActionBar.ActionBarPopupWindow;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.EdgeToEdgeSupportMode;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.CubicBezierInterpolator;
+import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.MessagePreviewView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
@@ -78,12 +87,16 @@ public class AppIconsActivity extends BaseFragment {
     private static final int COLUMN_WIDTH_DP = 100;
     private static final int CELL_MAX_WIDTH_DP = 112;
     private static final int LIST_PADDING_DP = 8;
+    private static final int MENU_SPLASH = 1;
 
     private ContentView contentView;
     private UniversalRecyclerView listView;
     private AppIconHeroView heroView;
     private FrameLayout buttonContainer;
     private ButtonWithCounterView button;
+    private MessagePreviewView.TabsView familyTabs;
+    private boolean ayuGramIcons;
+    private ActionBarMenuItem splashItem;
 
     private AppIcon appliedIcon;
     private AppIcon previewIcon;
@@ -108,6 +121,7 @@ public class AppIconsActivity extends BaseFragment {
     public View createView(Context context) {
         appliedIcon = AppIconController.getSelectedIcon();
         previewIcon = appliedIcon;
+        ayuGramIcons = appliedIcon.isAyuGram();
         backgroundColor = AppIconPreviewLoader.getAccentTint(previewIcon);
 
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
@@ -119,9 +133,18 @@ public class AppIconsActivity extends BaseFragment {
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
-                if (id == -1) finishFragment();
+                if (id == -1) {
+                    finishFragment();
+                } else if (id == MENU_SPLASH) {
+                    showSplashOptions();
+                }
             }
         });
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            splashItem = actionBar.createMenu().addItem(MENU_SPLASH, R.drawable.ic_ab_other);
+            splashItem.setContentDescription(getString(R.string.AccDescrMoreOptions));
+            splashItem.setOpensMenuOnClick(true);
+        }
 
         contentView = new ContentView(context);
 
@@ -131,6 +154,8 @@ public class AppIconsActivity extends BaseFragment {
         glassFactory.setSourceRootView(new ViewPositionWatcher(contentView), contentView);
         actionBar.setGlassPadding(dp(12));
         actionBar.setupGlass(glassFactory, BlurredBackgroundProviderImpl.topPanelChatActivity(getResourceProvider()));
+        actionBar.setMenuRise(dp(8));
+        actionBar.setMenuOverlayProvider(this::getSimpleMenuOverlay);
         ChatHeaderUiHelper.applyChatHeaderGlassStyle(actionBar, true);
 
         heroView = new AppIconHeroView(context, this);
@@ -156,9 +181,21 @@ public class AppIconsActivity extends BaseFragment {
         button.setOnClickListener(v -> onButtonClick());
         updateButton(false);
 
+        familyTabs = new MessagePreviewView.TabsView(context, getResourceProvider());
+        familyTabs.addTab(0, getString(R.string.IconFamilyAyuGram));
+        familyTabs.addTab(1, getString(R.string.IconFamilyExteraGram));
+        familyTabs.setSelectedTab(ayuGramIcons ? 0 : 1);
+        familyTabs.setOnTabClick(tab -> selectIconFamily(tab == 0));
+        familyTabs.setBackground(glassFactory.create(familyTabs)
+                .setColorProvider(BlurredBackgroundProviderImpl.scrimMenuBackground(getResourceProvider()))
+                .setHasPadding(true)
+                .setPadding(dp(8))
+                .setRadius(dp(16)));
+
         buttonContainer = new FrameLayout(context);
         buttonContainer.setBackground(UIUtil.createBottomFade(getThemedColor(Theme.key_windowBackgroundWhite)));
-        buttonContainer.addView(button, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM, 16, 12, 16, 12));
+        buttonContainer.addView(familyTabs, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.TOP));
+        buttonContainer.addView(button, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM, 16, 60, 16, 12));
         buttonContainer.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> updateListPadding());
         contentView.addView(buttonContainer, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM));
 
@@ -177,13 +214,65 @@ public class AppIconsActivity extends BaseFragment {
         super.onFragmentDestroy();
     }
 
+    private void showSplashOptions() {
+        if (splashItem == null) {
+            return;
+        }
+        SplashIconMode mode = ExteraConfig.getSplashIconMode();
+        ItemOptions o = ItemOptions.makeOptions(this, splashItem, true);
+
+        ItemOptions modes = o.makeSwipeback();
+        modes.add(R.drawable.ic_ab_back, getString(R.string.Back), o::closeSwipeback);
+        modes.addGap();
+        addSplashMode(o, modes, mode, SplashIconMode.AUTO);
+        addSplashMode(o, modes, mode, SplashIconMode.COLOR);
+        addSplashMode(o, modes, mode, SplashIconMode.THEMED);
+
+        o.add(R.drawable.msg_newphone, getString(R.string.AppIconSplash), getString(getSplashModeTitle(mode)), () -> o.openSwipeback(modes));
+        o.getLast().setRightIcon(R.drawable.msg_arrowright);
+
+        o.setGravity(Gravity.RIGHT);
+        o.setSwipebackGravity(false, false);
+        if (o.getLayout() instanceof ActionBarPopupWindow.ActionBarPopupWindowLayout layout && layout.getSwipeBack() != null) {
+            layout.getSwipeBack().setStickToRight(true);
+        }
+        o.setOnTopOfScrim();
+        Rect padding = new Rect();
+        Drawable background = ContextCompat.getDrawable(getContext(), R.drawable.popup_fixed_alert4);
+        if (background != null) {
+            background.getPadding(padding);
+        }
+        o.translate(0, -padding.top);
+        actionBar.showMenuOverlay(splashItem, o);
+    }
+
+    private void addSplashMode(ItemOptions o, ItemOptions modes, SplashIconMode current, SplashIconMode mode) {
+        modes.addChecked(current == mode, getString(getSplashModeTitle(mode)), () -> {
+            o.dismiss();
+            setSplashMode(mode);
+        });
+    }
+
+    private static int getSplashModeTitle(SplashIconMode mode) {
+        return switch (mode) {
+            case COLOR -> R.string.AppIconSplashColor;
+            case THEMED -> R.string.AppIconSplashThemed;
+            default -> R.string.AppIconSplashAuto;
+        };
+    }
+
+    private void setSplashMode(SplashIconMode mode) {
+        ExteraConfig.setSplashIconMode(mode);
+        AppIconController.syncSplashScreen(getParentActivity());
+    }
+
     private int getPreviewSizeDp(int height) {
         if (heroView == null) {
             return AppIconHeroView.PREVIEW_SIZE_DP;
         }
         final int budget = twoPane
                 ? height - AndroidUtilities.statusBarHeight - ActionBar.getCurrentActionBarHeight()
-                        - dp(12 + 48 + 12) - bottomInset
+                        - dp(60 + 48 + 12) - bottomInset
                 : (int) (height * 0.45f) - AndroidUtilities.statusBarHeight - dp(28 + 40);
         final int forPreview = budget - heroView.getTextBlockHeight();
         return Math.max(AppIconHeroView.PREVIEW_MIN_SIZE_DP,
@@ -221,8 +310,33 @@ public class AppIconsActivity extends BaseFragment {
         }
 
         for (AppIcon icon : icons) {
+            if (icon.isAyuGram() != ayuGramIcons) {
+                continue;
+            }
             items.add(AppIconCell.Factory.asAppIcon(icon, icon == previewIcon));
         }
+    }
+
+    private void selectIconFamily(boolean ayuGram) {
+        if (ayuGramIcons == ayuGram) {
+            return;
+        }
+        ayuGramIcons = ayuGram;
+        familyTabs.setSelectedTab(ayuGramIcons ? 0 : 1);
+        for (AppIcon icon : AppIconController.getAvailableIcons()) {
+            if (icon.isAyuGram() == ayuGramIcons) {
+                previewIcon = icon;
+                break;
+            }
+        }
+        if (appliedIcon.isAyuGram() == ayuGramIcons) {
+            previewIcon = appliedIcon;
+        }
+        heroView.set(previewIcon);
+        applyAccent();
+        updateButton(true);
+        listView.adapter.update(false);
+        listView.scrollToPosition(0);
     }
 
     private void onItemClick(UItem item, View view, int position, float x, float y) {
@@ -254,7 +368,7 @@ public class AppIconsActivity extends BaseFragment {
             finishFragment();
             return;
         }
-        AppIconController.setIcon(previewIcon);
+        AppIconController.setIcon(getParentActivity(), previewIcon);
         appliedIcon = previewIcon;
         updateButton(true);
         Bulletin.make(this, new AppIconBulletinLayout(getContext(), appliedIcon, getResourceProvider()), Bulletin.DURATION_SHORT).show();
@@ -303,6 +417,9 @@ public class AppIconsActivity extends BaseFragment {
         if (glassSource != null) {
             glassSource.setColor(getTopColor());
             actionBar.invalidate();
+            if (familyTabs != null) {
+                familyTabs.invalidate();
+            }
         }
     }
 
@@ -367,7 +484,7 @@ public class AppIconsActivity extends BaseFragment {
         } else {
             top = heroHeight + dp(10);
             bottom = buttonContainer == null || buttonContainer.getHeight() <= 0
-                    ? bottomInset + dp(12 + 48 + 12)
+                    ? bottomInset + dp(60 + 48 + 12)
                     : buttonContainer.getHeight();
         }
         if (listView.getPaddingTop() != top || listView.getPaddingBottom() != bottom

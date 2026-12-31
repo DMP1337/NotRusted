@@ -25,6 +25,8 @@ import com.exteragram.messenger.utils.addIf
 import com.google.gson.reflect.TypeToken
 
 enum class MainMenuItem(val id: Int) {
+    GHOST_MODE(200),
+    KILL_APP(201),
     DIVIDER(-1),
     PROFILE(18),
     ARCHIVE(14),
@@ -39,8 +41,7 @@ enum class MainMenuItem(val id: Int) {
     BROWSER(101),
     QR(17),
     FEED(106),
-    WALLET(107),
-    GHOST_MODE(108);
+    WALLET(107);
 
     companion object {
         @JvmStatic fun getById(id: Int): MainMenuItem? = entries.find { it.id == id }
@@ -75,17 +76,6 @@ internal fun loadMainMenuLayout() {
         saveMainMenuLayout()
     }
 
-    if (!preferences.getBoolean("mainMenuQrMigrated", false)) {
-        editor.putBoolean("mainMenuQrMigrated", true).apply()
-        val qrId = MainMenuItem.QR.id
-        if (!mainMenuLayout.contains(qrId) && mainMenuHiddenItems.contains(qrId)) {
-            mainMenuHiddenItems.remove(Integer.valueOf(qrId))
-            val settingsIndex = mainMenuLayout.indexOf(MainMenuItem.SETTINGS.id)
-            mainMenuLayout.add(if (settingsIndex >= 0) settingsIndex else mainMenuLayout.size, qrId)
-            saveMainMenuLayout()
-        }
-    }
-
     val pluginsId = MainMenuItem.PLUGINS.id
     if (!PluginsController.isPluginEngineSupported()) {
         mainMenuLayout.remove(pluginsId)
@@ -104,12 +94,6 @@ internal fun loadMainMenuLayout() {
     if (!mainMenuLayout.contains(walletId) && !mainMenuHiddenItems.contains(walletId)) {
         val botsIndex = mainMenuLayout.indexOf(MainMenuItem.BOTS.id)
         mainMenuLayout.add(if (botsIndex >= 0) botsIndex else mainMenuLayout.size, walletId)
-        saveMainMenuLayout()
-    }
-
-    val ghostId = MainMenuItem.GHOST_MODE.id
-    if (!mainMenuLayout.contains(ghostId) && !mainMenuHiddenItems.contains(ghostId)) {
-        mainMenuLayout.add(0, ghostId)
         saveMainMenuLayout()
     }
 
@@ -134,7 +118,6 @@ fun getDefaultMainMenuLayout(): ArrayList<Int> = ArrayList<Int>().apply {
     add(MainMenuItem.FEED.id)
     add(MainMenuItem.WALLET.id)
     add(MainMenuItem.BOTS.id)
-    add(MainMenuItem.QR.id)
     addIf(hidden(), MainMenuItem.SETTINGS.id)
 }
 

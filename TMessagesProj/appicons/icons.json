@@ -6,10 +6,100 @@
       "resource": "ic_launcher",
       "component": "DefaultIcon",
       "titleRes": "AppIconDefault",
-      "descriptionRes": "AppIconDefaultInfo",
-      "background": "@color/ic_background",
+      "monochrome": "@drawable/ic_monochrome_ayu",
       "round": true,
-      "author": "exteraGram"
+      "author": "AyuGram"
+    },
+    {
+      "id": "monet",
+      "titleRes": "AppIconMonet",
+      "background": "@color/ic_background_monet",
+      "foreground": "@drawable/ic_foreground_monet_ayu",
+      "monochrome": "none",
+      "availability": "monet",
+      "legacy": false,
+      "author": "AyuGram"
+    },
+    {
+      "id": "ayugram_alt",
+      "resource": "ic_launcher_ayualt",
+      "component": "AyuGramAlt",
+      "titleRes": "IconAlternative",
+      "monochrome": "@drawable/ic_monochrome_ayu",
+      "author": "AyuGram"
+    },
+    {
+      "id": "ayugram_discord",
+      "resource": "ic_launcher_ayudiscord",
+      "component": "AyuGramDiscord",
+      "titleRes": "IconDiscord",
+      "monochrome": "@drawable/ic_monochrome_ayu",
+      "author": "AyuGram"
+    },
+    {
+      "id": "ayugram_spotify",
+      "resource": "ic_launcher_ayuspotify",
+      "component": "AyuGramSpotify",
+      "titleRes": "IconSpotify",
+      "monochrome": "@drawable/ic_monochrome_ayu",
+      "author": "AyuGram"
+    },
+    {
+      "id": "ayugram_extera",
+      "resource": "ic_launcher_ayuextera",
+      "component": "AyuGramExtera",
+      "titleRes": "IconFamilyExteraGram",
+      "monochrome": "@drawable/ic_monochrome_ayu",
+      "author": "AyuGram"
+    },
+    {
+      "id": "ayugram_nothing",
+      "resource": "ic_launcher_ayunothing",
+      "component": "AyuGramNothing",
+      "titleRes": "IconNothing",
+      "background": "@color/white",
+      "monochrome": "@drawable/ic_monochrome_ayu",
+      "author": "AyuGram"
+    },
+    {
+      "id": "ayugram_bard",
+      "resource": "ic_launcher_ayubard",
+      "component": "AyuGramBard",
+      "titleRes": "IconBard",
+      "monochrome": "@drawable/ic_monochrome_ayu",
+      "author": "AyuGram"
+    },
+    {
+      "id": "ayugram_yaplus",
+      "resource": "ic_launcher_ayuyaplus",
+      "component": "AyuGramYaPlus",
+      "titleRes": "IconYaPlus",
+      "monochrome": "@drawable/ic_monochrome_ayu",
+      "author": "AyuGram"
+    },
+    {
+      "id": "ayutyan",
+      "component": "AyuTyan",
+      "titleRes": "IconAyuTyan",
+      "background": "#E3D7FF",
+      "monochrome": "none",
+      "author": "AyuGram"
+    },
+    {
+      "id": "extera",
+      "component": "ExteraIcon",
+      "titleRes": "IconFamilyExteraGram",
+      "background": "@color/ic_background"
+    },
+    {
+      "id": "monet_extera",
+      "component": "MonetIconExtera",
+      "titleRes": "AppIconMonet",
+      "background": "@color/ic_background_monet",
+      "foreground": "@drawable/ic_foreground_monet",
+      "monochrome": "none",
+      "availability": "monet",
+      "legacy": false
     },
     {
       "id": "beta",
@@ -21,19 +111,8 @@
       "id": "winter",
       "titleRes": "AppIconWinter",
       "descriptionRes": "AppIconWinterInfo",
-      "foreground": "@mipmap/ic_launcher_foreground",
+      "foreground": "@mipmap/ic_launcher_extera_foreground",
       "availability": "winter",
-      "author": "exteraGram"
-    },
-    {
-      "id": "monet",
-      "titleRes": "AppIconMonet",
-      "descriptionRes": "AppIconMonetInfo",
-      "background": "@color/ic_background_monet",
-      "foreground": "@drawable/ic_foreground_monet",
-      "monochrome": "none",
-      "availability": "monet",
-      "legacy": false,
       "author": "exteraGram"
     },
     {

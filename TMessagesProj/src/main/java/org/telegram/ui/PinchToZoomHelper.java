@@ -23,6 +23,7 @@ import android.widget.FrameLayout;
 
 import androidx.core.graphics.ColorUtils;
 
+import com.radolyn.ayugram.AyuConfig;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.ImageLocation;
@@ -33,6 +34,7 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.WebFile;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Components.AnimatedFileDrawable;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.CubicBezierInterpolator;
@@ -124,6 +126,11 @@ public class PinchToZoomHelper {
             overlayView.setFocusable(false);
             overlayView.setFocusableInTouchMode(false);
             overlayView.setEnabled(false);
+        }
+
+        if (AyuConfig.getSemiTransparentDeletedMessages() && overlayView != null) {
+            var alphaMultiplier = getChild() instanceof ChatMessageCell cell && cell.ayuDeleted && cell.getMessageObject() != null && !cell.getMessageObject().skipAyuFiltering ? 0.7f : 1f;
+            overlayView.setAlpha(alphaMultiplier);
         }
 
         if (fullImage == null) {

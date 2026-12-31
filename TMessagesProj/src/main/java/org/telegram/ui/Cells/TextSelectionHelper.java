@@ -45,8 +45,10 @@ import androidx.annotation.NonNull;
 import androidx.core.widget.NestedScrollView;
 import androidx.recyclerview.widget.LinearLayoutManager;
 
-import com.exteragram.messenger.utils.system.VibratorUtils;
 import com.exteragram.messenger.translator.TranslatorUtils;
+import com.exteragram.messenger.utils.system.VibratorUtils;
+import com.radolyn.ayugram.AyuConfig;
+import com.radolyn.ayugram.preferences.RegexFilterEditActivity;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.Emoji;
@@ -64,11 +66,13 @@ import org.telegram.ui.ActionBar.FloatingToolbar;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ArticleViewer;
+import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.AnimatedEmojiSpan;
 import org.telegram.ui.Components.CornerPath;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.TranslateAlert2;
+import org.telegram.ui.LaunchActivity;
 
 import java.util.ArrayList;
 
@@ -1603,6 +1607,7 @@ public abstract class TextSelectionHelper<Cell extends TextSelectionHelper.Selec
 
     private static final int TRANSLATE = 3;
     private static final int AI_GENERATE = 4;
+    private static final int AYU_ADD_FILTER = 10;
     private ActionMode.Callback createActionCallback() {
         final ActionMode.Callback callback = new ActionMode.Callback() {
             @Override
@@ -1613,7 +1618,11 @@ public abstract class TextSelectionHelper<Cell extends TextSelectionHelper.Selec
                 menu.add(Menu.NONE, android.R.id.cut, 3, android.R.string.cut);
                 menu.add(Menu.NONE, android.R.id.paste, 4, android.R.string.paste);
                 menu.add(Menu.NONE, android.R.id.selectAll, 5, android.R.string.selectAll);
-                menu.add(Menu.NONE, AI_GENERATE, 4, LocaleController.getString(R.string.Generate));
+                menu.add(Menu.NONE, AI_GENERATE, 6, LocaleController.getString(R.string.Generate));
+
+                if (AyuConfig.getFiltersEnabled()) {
+                    menu.add(Menu.NONE, AYU_ADD_FILTER, 7, LocaleController.getString(R.string.RegexFilterQuickAdd));
+                }
                 return true;
             }
 
@@ -1662,6 +1671,15 @@ public abstract class TextSelectionHelper<Cell extends TextSelectionHelper.Selec
                     translateFromLanguage = null;
                     updateTranslateButton(menu);
                 }
+                var fragment = LaunchActivity.getLastFragment();
+                MenuItem filterItem = menu.findItem(AYU_ADD_FILTER);
+                if (AyuConfig.getFiltersEnabled() && fragment instanceof ChatActivity chat) {
+                    if (filterItem != null) {
+                        filterItem.setVisible(chat.getCurrentChat() != null);
+                    }
+                } else if (filterItem != null) {
+                    filterItem.setVisible(false);
+                }
                 return true;
             }
 
@@ -1680,9 +1698,9 @@ public abstract class TextSelectionHelper<Cell extends TextSelectionHelper.Selec
                         ) || !LanguageDetector.hasSupport()
                     )
                 );
-                MenuItem aiItem = menu.findItem(AI_GENERATE);
-                if (aiItem != null) {
-                    aiItem.setVisible(onAiGenerateListener != null);
+                MenuItem aiGenerateItem = menu.findItem(AI_GENERATE);
+                if (aiGenerateItem != null) {
+                    aiGenerateItem.setVisible(onAiGenerateListener != null);
                 }
             }
 
@@ -1724,6 +1742,21 @@ public abstract class TextSelectionHelper<Cell extends TextSelectionHelper.Selec
                 } else if (itemId == AI_GENERATE) {
                     if (onAiGenerateListener != null) {
                         onAiGenerateListener.run(getSelectedText());
+                    }
+                    hideActions();
+                    return true;
+                } else if (itemId == AYU_ADD_FILTER) {
+                    if (!isInSelectionMode()) {
+                        return true;
+                    }
+                    CharSequence text2 = getSelectedText();
+                    if (text2 == null) {
+                        return true;
+                    }
+                    var fragment = LaunchActivity.getLastFragment();
+                    if (fragment instanceof ChatActivity chat) {
+                        var dialogId = chat.getDialogId();
+                        LaunchActivity.instance.presentFragment(new RegexFilterEditActivity(dialogId, text2.toString(), chat));
                     }
                     hideActions();
                     return true;

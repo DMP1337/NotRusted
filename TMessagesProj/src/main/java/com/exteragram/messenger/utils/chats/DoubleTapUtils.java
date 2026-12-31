@@ -31,6 +31,7 @@ public class DoubleTapUtils {
     public static final int ACTION_REPEAT = 7;
     public static final int ACTION_DELETE = 8;
     public static final int ACTION_TRANSLATE = 9;
+    public static final int ACTION_READ_MESSAGE = 10;
 
     public static CharSequence[] getDoubleTapActions(boolean out) {
         if (!out) {
@@ -44,6 +45,7 @@ public class DoubleTapUtils {
                     LocaleController.getString(R.string.Repeat),
                     LocaleController.getString(R.string.Delete),
                     LocaleController.getString(R.string.TranslateMessage),
+                    LocaleController.getString(R.string.ReadUntilMenuText)
             };
         }
         return new CharSequence[]{
@@ -81,7 +83,8 @@ public class DoubleTapUtils {
                     R.drawable.msg_saved,
                     R.drawable.msg_repeat,
                     R.drawable.msg_delete,
-                    R.drawable.msg_translate
+                    R.drawable.msg_translate,
+                    R.drawable.msg_view_file
             };
         }
         return new int[]{
@@ -99,7 +102,7 @@ public class DoubleTapUtils {
     }
 
     public static int getActionId(int setting, boolean out) {
-        if (setting == ACTION_TRANSLATE) {
+        if (setting == ACTION_READ_MESSAGE) {
             setting = MAX_SETTING_INDEX;
         } else {
             setting = sanitizeSetting(setting);
@@ -114,6 +117,7 @@ public class DoubleTapUtils {
                 case 6 -> ACTION_REPEAT;
                 case 7 -> ACTION_DELETE;
                 case 8 -> ACTION_TRANSLATE;
+                case 9 -> ACTION_READ_MESSAGE;
                 default -> ACTION_DISABLE;
             };
         } else {

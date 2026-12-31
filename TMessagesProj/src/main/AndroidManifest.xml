@@ -25,6 +25,7 @@
     <uses-permission android:name="android.permission.DETECT_SCREEN_CAPTURE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
@@ -64,6 +65,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS"/>
 
     <uses-permission android:name="com.sec.android.provider.badge.permission.READ"/>
     <uses-permission android:name="com.sec.android.provider.badge.permission.WRITE"/>
@@ -81,7 +83,6 @@
     <uses-permission android:name="com.oppo.launcher.permission.WRITE_SETTINGS"/>
     <uses-permission android:name="me.everything.badger.permission.BADGE_COUNT_READ"/>
     <uses-permission android:name="me.everything.badger.permission.BADGE_COUNT_WRITE"/>
-    <uses-permission android:name="com.android.vending.BILLING"/>
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
 
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
@@ -89,6 +90,9 @@
     <uses-permission android:name="android.permission.CREDENTIAL_MANAGER_SET_ORIGIN" />
 
     <uses-sdk tools:overrideLibrary="com.google.mlkit.vision.segmentation.subject, com.google.mlkit.genai.prompt, com.google.mlkit.genai.common, androidx.camera.extensions, androidx.camera.lifecycle, androidx.camera.core"/>
+
+    <!-- for tg://xiaomi -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
     <queries>
         <package android:name="com.google.android.apps.maps"/>
@@ -101,6 +105,11 @@
             <data android:scheme="tel" />
         </intent>
     </queries>
+
+    <!-- support for custom folder -->
+    <uses-permission
+            android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+            android:minSdkVersion="30" tools:ignore="ScopedStorage" />
 
     <application
         android:name=".ApplicationLoader"
@@ -116,9 +125,15 @@
         android:requestLegacyExternalStorage="true"
         android:preserveLegacyExternalStorage="true"
         android:allowAudioPlaybackCapture="true"
+        android:zygotePreloadName="org.telegram.utils.twidget.WidgetEnginePreload"
         tools:replace="android:supportsRtl"
         android:usesCleartextTraffic="true"
         android:enableOnBackInvokedCallback="true">
+
+        <activity
+            android:name="androidx.media3.session.BluetoothValidationActivity"
+            tools:node="remove" />
+
 
         <meta-data
             android:name="com.google.android.maps.v2.API_KEY"
@@ -158,7 +173,7 @@
                 <data android:pathPattern=".*\\.plugin" />
                 <data android:pathPattern=".*\\.extera" />
                 <data android:pathPattern=".*\\.pill" />
-                
+
                 <data android:mimeType="application/*" />
             </intent-filter>
 
@@ -263,7 +278,15 @@
             android:documentLaunchMode="always"
             android:resizeableActivity="true"/>
         <!-- Development: widget-sandbox's conformance set on the widget renderer, launched by adb.
-             Finishes at once outside internal (DEBUG_PRIVATE_VERSION) builds. -->
+             Finishes at once outside internal (DEBUG_PRIVATE_VERSION) builds. Its extras switch the engine's
+             isolation off, so only a caller with DUMP may start it: adb's shell has it, no installed app can. -->
+        <activity
+            android:name="org.telegram.ui.WidgetConformanceActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:launchMode="singleTask"
+            android:hardwareAccelerated="true"
+            android:taskAffinity="org.telegram.widget.conformance"/>
         <activity
             android:name="org.telegram.ui.ShareActivity"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|uiMode"
@@ -280,13 +303,6 @@
                 <data android:scheme="tgb" />
             </intent-filter>
         </activity>
-        <activity
-            android:name="com.exteragram.messenger.shortcuts.QuickToggleActivity"
-            android:exported="true"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar"
-            android:excludeFromRecents="true"
-            android:noHistory="true" />
-
         <activity
             android:name="org.telegram.ui.ExternalActionActivity"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|uiMode"
@@ -384,7 +400,8 @@
 
         <receiver
             android:name=".SmsReceiver"
-            android:exported="true">
+            android:exported="true"
+            android:permission="com.google.android.gms.auth.api.phone.permission.SEND">
             <intent-filter>
                 <action android:name="com.google.android.gms.auth.api.phone.SMS_RETRIEVED"/>
             </intent-filter>
@@ -402,6 +419,16 @@
             android:process=":widgets"
             android:isolatedProcess="true"
             android:exported="false" />
+
+        <!-- The same, its processes forked from the app zygote, which has the engine's library and bundles loaded
+             (WidgetEnginePreload). Android 10+; the client binds the one above where this does not come up. -->
+        <service
+            android:name="org.telegram.utils.twidget.WidgetEngineService$Forked"
+            android:process=":widgets"
+            android:isolatedProcess="true"
+            android:useAppZygote="true"
+            android:exported="false"
+            tools:targetApi="29" />
 
         <service
             android:name=".AuthenticatorService"
@@ -445,8 +472,12 @@
             android:name=".NotificationsService"
             android:enabled="true"
             android:exported="true"
-            android:foregroundServiceType="dataSync"
-        />
+            android:foregroundServiceType="specialUse">
+            <!-- dataSync is capped at 6h/day since Android 15 and crashes the app on timeout -->
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the Telegram connection alive to deliver notifications without push services" />
+        </service>
         <service
             android:name=".NotificationRepeat"
             android:exported="false"
@@ -468,6 +499,11 @@
             android:name=".ImportingService"
             android:enabled="true"
             android:exported="true"
+            android:foregroundServiceType="dataSync"
+        />
+        <service
+            android:name="com.exteragram.messenger.notifications.LiveTransferService"
+            android:exported="false"
             android:foregroundServiceType="dataSync"
         />
         <service
@@ -551,6 +587,7 @@
             <intent-filter>
                 <action android:name="org.telegram.start" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 

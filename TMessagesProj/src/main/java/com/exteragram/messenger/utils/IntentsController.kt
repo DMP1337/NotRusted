@@ -30,11 +30,13 @@ import com.exteragram.messenger.preferences.MainPreferencesActivity
 import com.exteragram.messenger.preferences.OtherPreferencesActivity
 import com.exteragram.messenger.preferences.utils.SettingsRegistry
 import com.exteragram.messenger.utils.chats.ChatUtils
+import com.radolyn.ayugram.utils.AyuIntentsController
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.messenger.FileLog
 import org.telegram.messenger.LocaleController
 import org.telegram.messenger.MessageObject
+import org.telegram.messenger.MessagesController
 import org.telegram.messenger.R
 import org.telegram.messenger.UserConfig
 import org.telegram.ui.ActionBar.AlertDialog
@@ -70,6 +72,17 @@ object IntentsController {
         "feed" to {
             AndroidUtilities.runOnUIThread {
                 FeedActivity.presentFeed(getSafeLastFragment())
+            }
+        },
+        "news" to {
+            AndroidUtilities.runOnUIThread {
+                val fragment = getSafeLastFragment()
+                val account = fragment?.currentAccount ?: UserConfig.selectedAccount
+                if (MessagesController.getInstance(account).newsFeedAvailable()) {
+                    FeedActivity.presentNews(fragment)
+                } else {
+                    FeedActivity.presentFeed(fragment)
+                }
             }
         },
         "support" to {
@@ -275,7 +288,7 @@ object IntentsController {
             }
         }
         val data = intent.data
-        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0 || data == null || data.scheme == null || intent.action != Intent.ACTION_VIEW) return false
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0 || data == null || data.scheme == null || intent.action != Intent.ACTION_VIEW) return AyuIntentsController.handleIntent(intent)
 
         when (data.scheme) {
             "tg" -> {
@@ -302,6 +315,6 @@ object IntentsController {
                 }
             }
         }
-        return false
+        return AyuIntentsController.handleIntent(intent)
     }
 }

@@ -25,7 +25,7 @@ import com.exteragram.messenger.ExteraConfig;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.SharedConfig;
-import org.telegram.ui.Components.MotionBackgroundDrawable;
+import org.telegram.utils.wallpaper.drawable.MotionBackgroundDrawable;
 import org.telegram.ui.Components.blur3.utils.NinePatchBuilder;
 
 import java.nio.ByteBuffer;
@@ -112,6 +112,11 @@ public class MessageDrawable extends Drawable {
 
     public MessageDrawable(int type, boolean out, boolean selected) {
         this(type, out, selected, null);
+    }
+
+    /** TYPE_MEDIA bubbles have no tail inset: the body spans the bounds minus the padding on both sides */
+    public boolean isMediaType() {
+        return currentType == TYPE_MEDIA;
     }
 
     public MessageDrawable(int type, boolean out, boolean selected, Theme.ResourcesProvider resourcesProvider) {
@@ -264,7 +269,6 @@ public class MessageDrawable extends Drawable {
                     if (currentType != TYPE_PREVIEW) {
                         motionBackground[num].setPostInvalidateParent(true);
                     }
-                    motionBackground[num].setRoundRadius(dp(1));
                 }
                 motionBackground[num].setColors(color, gradientColor1, gradientColor2, gradientColor3, crosfadeFromBitmap);
                 crosfadeFromBitmapShader.setLocalMatrix(matrix);
@@ -284,7 +288,6 @@ public class MessageDrawable extends Drawable {
                     if (currentType != TYPE_PREVIEW) {
                         motionBackground[num].setPostInvalidateParent(true);
                     }
-                    motionBackground[num].setRoundRadius(dp(1));
                 }
                 motionBackground[num].setColors(color, gradientColor1, gradientColor2, gradientColor3);
                 gradientShader = motionBackground[num].getBitmapShader();
@@ -737,6 +740,33 @@ public class MessageDrawable extends Drawable {
             generatePath(path, bounds, padding, rad, smallRad, nearRad, top, drawFullBottom, drawFullTop, true);
         }
         return path;
+    }
+
+    public Path makeBubbleOutline(int left, int top, int right, int bottom) {
+        Rect saved = new Rect(getBounds());
+        setBounds(left, top, right, bottom);
+        Rect bounds = getBounds();
+        int padding = dp(2);
+        int rad;
+        int nearRad;
+        if (overrideRoundRadius != 0) {
+            rad = overrideRoundRadius;
+            nearRad = overrideRoundRadius;
+        } else if (overrideRounding > 0) {
+            rad = AndroidUtilities.lerp(dp(SharedConfig.bubbleRadius), Math.min(bounds.width(), bounds.height()) / 2, overrideRounding);
+            nearRad = AndroidUtilities.lerp(dp(Math.min(6, SharedConfig.bubbleRadius)), Math.min(bounds.width(), bounds.height()) / 2, overrideRounding);
+        } else if (currentType == TYPE_PREVIEW) {
+            rad = dp(6);
+            nearRad = dp(6);
+        } else {
+            rad = dp(SharedConfig.bubbleRadius);
+            nearRad = dp(Math.min(6, SharedConfig.bubbleRadius));
+        }
+        int smallRad = dp(6);
+        Path out = new Path();
+        generatePath(out, bounds, padding, rad, smallRad, nearRad, Math.max(bounds.top, 0), true, true, false);
+        setBounds(saved);
+        return out;
     }
 
     private void generatePath(Path path, Rect bounds, int padding, int rad, int smallRad, int nearRad, int top, boolean drawFullBottom, boolean drawFullTop, boolean customPaint) {

@@ -48,7 +48,6 @@ import androidx.core.graphics.ColorUtils;
 
 import com.exteragram.messenger.ExteraConfig;
 import com.exteragram.messenger.proxy.ProxyController;
-import com.exteragram.messenger.proxy.TgWsProxySettingsActivity;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
@@ -92,12 +91,12 @@ public class ProxySettingsActivity extends BaseFragment {
 
     private final static int WEB_PROXY_PORT = 443;
 
-    private final static int FIELD_NAME = 0;
-    private final static int FIELD_IP = 1;
-    private final static int FIELD_PORT = 2;
-    private final static int FIELD_USER = 3;
-    private final static int FIELD_PASSWORD = 4;
-    private final static int FIELD_SECRET = 5;
+    private final static int FIELD_IP = 0;
+    private final static int FIELD_PORT = 1;
+    private final static int FIELD_USER = 2;
+    private final static int FIELD_PASSWORD = 3;
+    private final static int FIELD_SECRET = 4;
+    private final static int FIELD_NAME = 5;
 
     private EditTextBoldCursor[] inputFields;
     private OutlineTextContainerView[] inputFieldContainers;
@@ -126,7 +125,6 @@ public class ProxySettingsActivity extends BaseFragment {
     private ClipboardManager clipboardManager;
 
     private boolean addingNewProxy;
-    private boolean redirectedToTgWs;
 
     private SharedConfig.ProxyInfo currentProxyInfo;
 
@@ -197,24 +195,9 @@ public class ProxySettingsActivity extends BaseFragment {
 
     private ClipboardManager.OnPrimaryClipChangedListener clipChangedListener = this::updatePasteCell;
 
-    private boolean isTgWsProxyInfo() {
-        return currentProxyInfo != null
-                && currentProxyInfo.settings != null
-                && currentProxyInfo.settings.getType() == ProxySettings.Type.TG_WS;
-    }
-
     @Override
     public void onResume() {
         super.onResume();
-        if (isTgWsProxyInfo() && !redirectedToTgWs) {
-            redirectedToTgWs = true;
-            AndroidUtilities.runOnUIThread(() -> {
-                if (!isFinishing() && getParentLayout() != null) {
-                    presentFragment(new TgWsProxySettingsActivity(), true);
-                }
-            });
-            return;
-        }
         AndroidUtilities.requestAdjustResize(getParentActivity(), classGuid);
         clipboardManager.addPrimaryClipChangedListener(clipChangedListener);
         updatePasteCell();
@@ -246,7 +229,7 @@ public class ProxySettingsActivity extends BaseFragment {
                 if (id == -1) {
                     finishFragment();
                 } else if (id == done_button) {
-                    if (getParentActivity() == null || isTgWsProxyInfo()) {
+                    if (getParentActivity() == null) {
                         return;
                     }
                     String proxyName = inputFields[FIELD_NAME].getText().toString().trim();
@@ -445,7 +428,7 @@ public class ProxySettingsActivity extends BaseFragment {
                 inputFields[a].setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
                 inputFields[a].addTextChangedListener(new SimpleFieldTextWatcher(a));
             }
-            inputFields[a].setImeOptions(EditorInfo.IME_ACTION_NEXT | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+            inputFields[a].setImeOptions((a == FIELD_NAME ? EditorInfo.IME_ACTION_DONE : EditorInfo.IME_ACTION_NEXT) | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
             switch (a) {
                 case FIELD_NAME:
                     fieldContainer.setText(LocaleController.getString(R.string.ProxyRename));
@@ -488,20 +471,20 @@ public class ProxySettingsActivity extends BaseFragment {
 
             inputFields[a].setOnEditorActionListener((textView, i, keyEvent) -> {
                 if (i == EditorInfo.IME_ACTION_NEXT) {
-                    int num = (Integer) textView.getTag();
-                    if (num + 1 < inputFields.length) {
-                        num++;
-                        inputFields[num].requestFocus();
+                    for (int next = (Integer) textView.getTag() + 1; next < inputFields.length; next++) {
+                        if (inputFieldContainers[next].getVisibility() == View.VISIBLE) {
+                            inputFields[next].requestFocus();
+                            break;
+                        }
                     }
                     return true;
                 } else if (i == EditorInfo.IME_ACTION_DONE) {
-                    finishFragment();
+                    AndroidUtilities.hideKeyboard(textView);
                     return true;
                 }
                 return false;
             });
         }
-        inputFieldsContainer.addView(inputFieldContainers[FIELD_NAME], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
 
         LinearLayout addressRow = new LinearLayout(context);
         addressRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -512,6 +495,7 @@ public class ProxySettingsActivity extends BaseFragment {
         inputFieldsContainer.addView(inputFieldContainers[FIELD_USER], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
         inputFieldsContainer.addView(inputFieldContainers[FIELD_PASSWORD], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
         inputFieldsContainer.addView(inputFieldContainers[FIELD_SECRET], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
+        inputFieldsContainer.addView(inputFieldContainers[FIELD_NAME], LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 8, 0, 12));
         for (int a = 0; a < inputFieldsContainer.getChildCount(); a++) {
             inputFieldsContainer.getChildAt(a).setTag(RecyclerListView.TAG_NOT_SECTION);
         }
@@ -523,11 +507,11 @@ public class ProxySettingsActivity extends BaseFragment {
         ThemeBind.textColor(pasteCell.getTextView(), Theme.key_windowBackgroundWhiteBlueText4);
         pasteCell.setOnClickListener(v -> {
             if (pasteType != -1) {
-                for (int i = FIELD_NAME; i < pasteFields.length; i++) {
+                for (int i = 0; i < pasteFields.length; i++) {
                     if (pasteType == TYPE_SOCKS5 && i == FIELD_SECRET) {
                         continue;
                     }
-                    if (pasteType == TYPE_MTPROTO && (i == FIELD_USER || i == FIELD_PASSWORD)) {
+                    if ((pasteType == TYPE_MTPROTO || pasteType == TYPE_WEB) && (i == FIELD_USER || i == FIELD_PASSWORD)) {
                         continue;
                     }
                     if (pasteFields[i] != null) {
@@ -538,13 +522,14 @@ public class ProxySettingsActivity extends BaseFragment {
                     updateFieldContainerState(i, inputFields[i].hasFocus(), false);
                 }
                 inputFields[FIELD_IP].setSelection(inputFields[FIELD_IP].length());
-                setProxyType(pasteType, true, () -> {
+                final int type = pasteType;
+                setProxyType(type, true, () -> {
+                    if (currentType != type) {
+                        return;
+                    }
                     AndroidUtilities.hideKeyboard(inputFieldsContainer.findFocus());
-                    for (int i = FIELD_IP; i < pasteFields.length; i++) {
-                        if (pasteType == TYPE_SOCKS5 && i != FIELD_SECRET) {
-                            continue;
-                        }
-                        if (pasteType == TYPE_MTPROTO && i != FIELD_USER && i != FIELD_PASSWORD) {
+                    for (int i = FIELD_USER; i <= FIELD_SECRET; i++) {
+                        if (inputFieldContainers[i].getVisibility() == View.VISIBLE) {
                             continue;
                         }
                         inputFields[i].setText(null);
@@ -781,9 +766,6 @@ public class ProxySettingsActivity extends BaseFragment {
     }
 
     private void setProxyType(int type, boolean animated, Runnable onTransitionEnd) {
-        if (type < 0 || type >= typeCell.length) {
-            type = TYPE_MTPROTO;
-        }
         if (currentType != type) {
             currentType = type;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -862,8 +844,8 @@ public class ProxySettingsActivity extends BaseFragment {
     @Override
     public void onTransitionAnimationEnd(boolean isOpen, boolean backward) {
         if (isOpen && !backward && addingNewProxy) {
-            inputFields[FIELD_NAME].requestFocus();
-            AndroidUtilities.showKeyboard(inputFields[FIELD_NAME]);
+            inputFields[FIELD_IP].requestFocus();
+            AndroidUtilities.showKeyboard(inputFields[FIELD_IP]);
         }
     }
 

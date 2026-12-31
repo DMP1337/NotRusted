@@ -45,16 +45,13 @@ import com.exteragram.messenger.components.CheckBoxRow
 import com.exteragram.messenger.editor
 import com.exteragram.messenger.getSectionRadiusDp
 import com.exteragram.messenger.plugins.Plugin
+import com.exteragram.messenger.plugins.PluginIcon
 import com.exteragram.messenger.plugins.PluginsConstants
 import com.exteragram.messenger.plugins.PluginsController
 import com.exteragram.messenger.plugins.analyzer.AnalyzerReport
+import com.exteragram.messenger.plugins.analyzer.AnalyzerUpdater
 import com.exteragram.messenger.plugins.analyzer.PluginAnalyzer
 import com.exteragram.messenger.plugins.pip.PipController
-import com.exteragram.messenger.plugins.security.PluginCapabilityScan
-import com.exteragram.messenger.plugins.security.PluginPermissions
-import com.exteragram.messenger.plugins.security.PluginTrustLevel
-import com.exteragram.messenger.plugins.ui.PluginPermissionCell
-import com.exteragram.messenger.plugins.ui.PluginPermissionsActivity
 import com.exteragram.messenger.pluginsSafeMode
 import com.exteragram.messenger.pluginsStaticAnalysis
 import com.exteragram.messenger.pluginsUnknownSources
@@ -77,12 +74,14 @@ import org.telegram.messenger.Utilities
 import org.telegram.messenger.browser.Browser
 import org.telegram.messenger.utils.ViewOutlineProviderImpl
 import org.telegram.tgnet.TLRPC
+import org.telegram.tlgen.*
 import org.telegram.ui.ActionBar.ActionBar
 import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.ActionBar.BottomSheet
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Cells.HeaderCell
+import org.telegram.ui.Components.AnimatedEmojiDrawable
 import org.telegram.ui.Components.BackupImageView
 import org.telegram.ui.Components.BottomSheetWithRecyclerListView
 import org.telegram.ui.Components.BulletinFactory
@@ -142,21 +141,12 @@ class InstallPluginBottomSheet(
     private var riskAcknowledged = false
 
     private var analysisRunning = pluginsStaticAnalysis
-    private var capabilityScanRunning = true
     private var analysisTask: PluginAnalyzer.Task? = null
     private var analysisSnapshot: File? = null
     private var analysisSha256: String? = null
     private var dismissed = false
-    private val analysisSection = PluginAnalysisSection(resourcesProvider, ::onAnalysisChanged, ::openReport)
-
-    private var scannedCapabilities: Map<String, List<String>>? = null
-    private val checkedPerms = LinkedHashSet<String>()
-    private val expandedPerms = HashSet<String>()
-    private val permissionCells = HashMap<String, PluginPermissionCell>()
-    private var permissionNoteView: TextView? = null
-    private var obfuscationWarningWrapper: FrameLayout? = null
-    private var dexCardWrapper: FrameLayout? = null
-    private var userTouchedPermissions = false
+    private val analysisSection =
+        PluginAnalysisSection(resourcesProvider, ::onAnalysisChanged, ::openReport, ::downloadAnalyzer)
 
     private var errorView: View? = null
     private var errorTextView: TextView? = null
@@ -304,16 +294,6 @@ class InstallPluginBottomSheet(
             analysisSection.setDisabled()
         }
 
-        val previouslyGranted = PluginPermissions.getStored(plugin.getId()) ?: emptyList()
-        if (plugin.isPermissionsDeclared()) {
-            for (perm in PluginPermissions.getRequested(plugin)) {
-                if (previouslyGranted.contains(perm) || !PluginPermissions.isDangerous(perm)) {
-                    checkedPerms.add(perm)
-                }
-            }
-        }
-        startCapabilityScan(previouslyGranted)
-
         contentReady = true
         adapter?.update(false)
 
@@ -331,7 +311,10 @@ class InstallPluginBottomSheet(
             true,
             this::fillItems,
             resourcesProvider,
-        ).also { adapter = it }
+        ).also {
+            it.setApplyBackground(false)
+            adapter = it
+        }
     }
 
     private fun fillItems(items: ArrayList<UItem>, adapter: UniversalAdapter) {
@@ -373,8 +356,6 @@ class InstallPluginBottomSheet(
             addSectionGap(items)
             analysisSection.fill(items)
         }
-
-        fillPermissionsSection(items)
 
         if (errorText != null) {
             errorView?.let {
@@ -466,141 +447,12 @@ class InstallPluginBottomSheet(
         enableAfterInstallRow?.visibility = View.VISIBLE
     }
 
-    private fun startCapabilityScan(previouslyGranted: List<String>) {
-        Utilities.globalQueue.postRunnable {
-            val result = PluginCapabilityScan.scan(File(params.filePath))
-            AndroidUtilities.runOnUIThread {
-                capabilityScanRunning = false
-                if (dismissed || installing) {
-                    return@runOnUIThread
-                }
-                scannedCapabilities = result
-                obfuscationWarningWrapper = null
-                dexCardWrapper = null
-                if (!userTouchedPermissions) {
-                    checkedPerms.clear()
-                    val obfuscated = PluginCapabilityScan.isObfuscated(result)
-                    for (perm in computeDisplayPermissions(result)) {
-                        if (previouslyGranted.contains(perm) || (!obfuscated && !PluginPermissions.isDangerous(perm))) {
-                            checkedPerms.add(perm)
-                        }
-                    }
-                }
-                applyButtonState(true)
-                adapter?.update(true)
-            }
-        }
-    }
-
-    private fun computeDisplayPermissions(capabilities: Map<String, List<String>>?): List<String> {
-        val obfuscated = PluginCapabilityScan.isObfuscated(capabilities)
-        val base = if (obfuscated) {
-            ArrayList(PluginPermissions.REQUESTABLE)
-        } else {
-            ArrayList<String>(PluginCapabilityScan.ordered(capabilities))
-        }
-        if (plugin.isPermissionsDeclared()) {
-            for (perm in PluginPermissions.getRequested(plugin)) {
-                if (!base.contains(perm)) {
-                    base.add(perm)
-                }
-            }
-        }
-        val ordered = PluginPermissions.sanitize(base)
-        ordered.remove(PluginPermissions.UI)
-        return ordered
-    }
-
-    private fun fillPermissionsSection(items: ArrayList<UItem>) {
-        addSectionGap(items)
-        items.add(pluginSheetHeader(LocaleController.getString(R.string.PluginPermissions)))
-        val caps = scannedCapabilities
-        val obfuscated = PluginCapabilityScan.isObfuscated(caps)
-        val displayPerms = computeDisplayPermissions(caps)
-        val noteRes = when {
-            obfuscated -> R.string.PluginsInstallObfuscatedChoice
-            displayPerms.isEmpty() -> R.string.PluginsInstallNothingFound
-            else -> R.string.PluginsInstallScanned
-        }
-        val noteView = permissionNoteView ?: TextView(context).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
-            setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText2))
-            setPadding(dp(16f), dp(2f), dp(16f), dp(6f))
-            permissionNoteView = this
-        }
-        noteView.text = LocaleController.getString(noteRes)
-        items.add(UItem.asCustomShadow(2090, noteView).apply { transparent = true })
-
-        if (obfuscated) {
-            val wrapper = obfuscationWarningWrapper ?: FrameLayout(context).apply {
-                setPadding(dp(SECTION_GAP), dp(2f), dp(SECTION_GAP), dp(8f))
-                addView(
-                    PluginPermissionsActivity.createObfuscationWarning(
-                        context,
-                        PluginCapabilityScan.obfuscationEvidence(caps),
-                        resourcesProvider,
-                    ),
-                    LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT.toFloat()),
-                )
-                obfuscationWarningWrapper = this
-            }
-            items.add(UItem.asCustomShadow(2091, wrapper).apply { transparent = true })
-        }
-
-        val dex = PluginCapabilityScan.dexInfo(caps)
-        if (dex != null) {
-            val wrapper = dexCardWrapper ?: FrameLayout(context).apply {
-                setPadding(dp(SECTION_GAP), dp(2f), dp(SECTION_GAP), dp(8f))
-                addView(
-                    PluginPermissionsActivity.createDexCard(context, dex, resourcesProvider),
-                    LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT.toFloat()),
-                )
-                dexCardWrapper = this
-            }
-            items.add(UItem.asCustomShadow(2092, wrapper).apply { transparent = true })
-        }
-
-        for ((index, perm) in displayPerms.withIndex()) {
-            val cell = permissionCells.getOrPut(perm) {
-                PluginPermissionCell(context, PluginPermissionCell.TYPE_SWITCH, resourcesProvider)
-            }
-            cell.set(
-                perm,
-                PluginPermissionsActivity.shortTitleOf(perm),
-                PluginPermissionsActivity.infoOf(perm),
-                PluginCapabilityScan.evidenceOf(caps, perm),
-                index < displayPerms.lastIndex,
-            )
-            cell.setChecked(perm in checkedPerms, false)
-            cell.setExpanded(perm in expandedPerms, false)
-            cell.setOnExpandChanged {
-                if (cell.isExpanded()) {
-                    expandedPerms.add(perm)
-                } else {
-                    expandedPerms.remove(perm)
-                }
-            }
-            cell.setOnToggle {
-                userTouchedPermissions = true
-                val next = perm !in checkedPerms
-                if (next) {
-                    checkedPerms.add(perm)
-                } else {
-                    checkedPerms.remove(perm)
-                }
-                cell.setChecked(next, true)
-            }
-            items.add(UItem.asCustom(2000 + index, cell))
-        }
-    }
-
     private fun startAnalysis() {
         val installedPath = if (isUpdate) PluginsController.getInstance().getPluginPath(plugin.getId()) else null
         val request = PluginAnalyzer.Request(
             filePath = params.filePath,
             name = File(params.filePath).name,
             previousPath = installedPath,
-            useCache = params.trusted,
         )
         analysisTask = PluginAnalyzer.analyze(request) { result ->
             analysisTask = null
@@ -608,6 +460,20 @@ class InstallPluginBottomSheet(
             analysisSnapshot = result.snapshot
             analysisSha256 = result.sha256
             analysisSection.setResult(result)
+        }
+    }
+
+    private fun downloadAnalyzer() {
+        if (installing) {
+            return
+        }
+        analysisSection.setDownloading()
+        AnalyzerUpdater.installMissing { success ->
+            when {
+                dismissed -> Unit
+                success && !installing -> restartAnalysis()
+                else -> analysisSection.setMissing(!success)
+            }
         }
     }
 
@@ -633,8 +499,13 @@ class InstallPluginBottomSheet(
                 analysisSection.openReport(fragment, confirmTitle, acknowledge)
             } else {
                 AlertDialog.Builder(context, resourcesProvider).apply {
-                    setTitle(LocaleController.getString(R.string.PluginAnalysisFailed))
-                    setMessage(LocaleController.getString(R.string.PluginAnalysisIncompleteConfirmInfo))
+                    val missing = analysisSection.isMissing
+                    setTitle(LocaleController.getString(if (missing) R.string.PluginAnalyzerMissing else R.string.PluginAnalysisFailed))
+                    setMessage(
+                        LocaleController.getString(
+                            if (missing) R.string.PluginAnalyzerMissingConfirmInfo else R.string.PluginAnalysisIncompleteConfirmInfo
+                        )
+                    )
                     setPositiveButton(confirmTitle) { _, _ -> acknowledge() }
                     setNegativeButton(LocaleController.getString(R.string.Cancel), null)
                 }.create().also {
@@ -652,7 +523,7 @@ class InstallPluginBottomSheet(
             (analysisSection.maxSeverity >= AnalyzerReport.SEVERITY_CRITICAL || analysisSection.isIncomplete)
 
     private fun applyButtonState(animated: Boolean): Unit = button.run {
-        updateColors()
+        updateColors(resourcesProvider)
         val disabledColor = ColorUtils.compositeColors(
             ColorUtils.setAlphaComponent(
                 getThemedColor(Theme.key_featuredStickers_addButton),
@@ -681,7 +552,7 @@ class InstallPluginBottomSheet(
             isFocusable = false
             return@run
         }
-        if (analysisRunning || capabilityScanRunning) {
+        if (analysisRunning) {
             setColor(disabledColor)
             setText(LocaleController.getString(R.string.PluginAnalyzing), animated)
             setSubText(null, animated)
@@ -723,7 +594,7 @@ class InstallPluginBottomSheet(
         }
 
         val customIcon = params.iconDrawable
-        if (customIcon != null || (plugin.getPack() != null && plugin.getIndex() >= 0)) {
+        if (customIcon != null || plugin.hasIcon()) {
             val imageContainer = FrameLayout(activity).apply {
                 clipChildren = false
                 clipToPadding = false
@@ -770,14 +641,7 @@ class InstallPluginBottomSheet(
             if (customIcon != null) {
                 imageView.setImageDrawable(customIcon)
             } else {
-                MediaDataController.getInstance(UserConfig.selectedAccount)
-                    .setPlaceholderImageByIndex(
-                        imageView,
-                        plugin.getPack(),
-                        plugin.getIndex(),
-                        "150_150",
-                        resourcesProvider
-                    )
+                PluginIcon.load(imageView, plugin.getIcon(), UserConfig.selectedAccount, "150_150", resourcesProvider)
             }
         } else {
             val imageView = ImageView(activity).apply {
@@ -1317,7 +1181,7 @@ class InstallPluginBottomSheet(
             }
             return
         }
-        if (analysisRunning || capabilityScanRunning || needsRiskAcknowledgement()) {
+        if (analysisRunning || needsRiskAcknowledgement()) {
             return
         }
 
@@ -1401,20 +1265,6 @@ class InstallPluginBottomSheet(
                     }
                     return@runOnUIThread
                 }
-
-                val selectedPerms = PluginPermissions.sanitize(checkedPerms)
-                val trustLevel = when {
-                    selectedPerms.any { PluginPermissions.isDangerous(it) } -> PluginTrustLevel.TRUSTED
-                    selectedPerms.any { it != PluginPermissions.UI } -> PluginTrustLevel.GATED
-                    else -> PluginTrustLevel.ISOLATED
-                }
-                scannedCapabilities?.let { PluginCapabilityScan.store(plugin.getId(), it) }
-                PluginTrustLevel.setLevel(plugin.getId(), trustLevel)
-                PluginPermissions.setGranted(plugin.getId(), selectedPerms)
-                if (isUpdate && PluginsController.getInstance().plugins[plugin.getId()]?.isEnabled() == true) {
-                    PluginsController.getInstance().reloadPlugin(plugin.getId())
-                }
-
                 if (enableAfterInstallation && !pluginsSafeMode) {
                     installing = true
                     setCanDismissWithSwipe(false)
@@ -1463,66 +1313,68 @@ class InstallPluginBottomSheet(
 
     private fun showSuccessBulletin(fragment: BaseFragment, plugin: Plugin) {
         val bf = BulletinFactory.of(fragment)
-        val name = plugin.getName()
+        if (!plugin.hasIcon()) {
+            showSimpleSuccessBulletin(plugin, bf)
+            return
+        }
 
-        if (plugin.getPack() != null && plugin.getIndex() >= 0) {
-            val inputStickerSet = TLRPC.TL_inputStickerSetShortName().apply {
+        val bulletinHasBeenShown = AtomicBoolean(false)
+        val fallbackRunnable = Runnable {
+            if (!bulletinHasBeenShown.getAndSet(true)) {
+                showSimpleSuccessBulletin(plugin, bf)
+            }
+        }
+        val showDocumentBulletin: (TLRPC.Document?) -> Unit = { document ->
+            AndroidUtilities.runOnUIThread {
+                if (bulletinHasBeenShown.get()) {
+                    return@runOnUIThread
+                }
+                if (document == null || document is TLRPC.TL_documentEmpty) {
+                    AndroidUtilities.cancelRunOnUIThread(fallbackRunnable)
+                    fallbackRunnable.run()
+                    return@runOnUIThread
+                }
+                if (!bulletinHasBeenShown.getAndSet(true)) {
+                    AndroidUtilities.cancelRunOnUIThread(fallbackRunnable)
+                    val text = AndroidUtilities.replaceTags(
+                        LocaleController.formatString(
+                            if (isUpdate) R.string.PluginUpdated else R.string.PluginInstalled,
+                            plugin.getName()
+                        )
+                    )
+                    val installedPlugin =
+                        PluginsController.getInstance().plugins[plugin.getId()]
+                    val bulletin =
+                        if (installedPlugin != null && PluginsController.getInstance()
+                                .hasPluginSettings(plugin.getId()) && installedPlugin.isEnabled()
+                        ) {
+                            bf.createEmojiBulletin(
+                                document,
+                                text,
+                                LocaleController.getString(R.string.Settings),
+                            ) { PluginsController.openPluginSettings(plugin.getId()) }
+                        } else {
+                            bf.createEmojiBulletin(document, text)
+                        }
+                    bulletin.show()
+                }
+            }
+        }
+
+        AndroidUtilities.runOnUIThread(fallbackRunnable, 300)
+
+        val emojiId = plugin.getEmojiId()
+        if (emojiId != 0L) {
+            AnimatedEmojiDrawable.getDocumentFetcher(UserConfig.selectedAccount)
+                .fetchDocument(emojiId) { document -> showDocumentBulletin(document) }
+        } else {
+            val inputStickerSet = TLGen_InputStickerSet_inputStickerSetShortName().apply {
                 short_name = plugin.getPack()
             }
-
-            val bulletinHasBeenShown = AtomicBoolean(false)
-
-            val fallbackRunnable = Runnable {
-                if (!bulletinHasBeenShown.getAndSet(true)) {
-                    showSimpleSuccessBulletin(plugin, bf)
-                }
-            }
-
-            AndroidUtilities.runOnUIThread(fallbackRunnable, 300)
-
             MediaDataController.getInstance(UserConfig.selectedAccount)
                 .getStickerSet(inputStickerSet, 0, true) { set ->
-                    AndroidUtilities.runOnUIThread {
-                        if (bulletinHasBeenShown.get()) {
-                            return@runOnUIThread
-                        }
-
-                        var document: TLRPC.Document? = null
-                        if (set?.documents != null && set.documents.isNotEmpty()) {
-                            val index = plugin.getIndex()
-                            if (index >= 0 && index < set.documents.size) {
-                                document = set.documents[index]
-                            }
-                        }
-
-                        if (document != null && !bulletinHasBeenShown.getAndSet(true)) {
-                            AndroidUtilities.cancelRunOnUIThread(fallbackRunnable)
-                            val text = AndroidUtilities.replaceTags(
-                                LocaleController.formatString(
-                                    if (isUpdate) R.string.PluginUpdated else R.string.PluginInstalled,
-                                    name
-                                )
-                            )
-                            val installedPlugin =
-                                PluginsController.getInstance().plugins[plugin.getId()]
-                            val bulletin =
-                                if (installedPlugin != null && PluginsController.getInstance()
-                                        .hasPluginSettings(plugin.getId()) && installedPlugin.isEnabled()
-                                ) {
-                                    bf.createEmojiBulletin(
-                                        document,
-                                        text,
-                                        LocaleController.getString(R.string.Settings),
-                                    ) { PluginsController.openPluginSettings(plugin.getId()) }
-                                } else {
-                                    bf.createSimpleBulletin(document, text)
-                                }
-                            bulletin.show()
-                        }
-                    }
+                    showDocumentBulletin(set?.documents?.getOrNull(plugin.getIndex()))
                 }
-        } else {
-            showSimpleSuccessBulletin(plugin, bf)
         }
     }
 

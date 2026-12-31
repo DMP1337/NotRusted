@@ -1,5 +1,6 @@
 package org.telegram.messenger;
 
+import org.telegram.messenger.simbinding.SimBindController;
 import static org.telegram.messenger.LocaleController.getString;
 
 import android.os.SystemClock;
@@ -16,13 +17,15 @@ import com.google.android.gms.common.GoogleApiAvailability;
 import com.google.firebase.FirebaseApp;
 import com.google.firebase.messaging.FirebaseMessaging;
 
+import com.radolyn.ayugram.AyuState;
+import com.radolyn.ayugram.utils.fcm.CloudMessagingUtils;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.voip.VoIPGroupNotification;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.NativeByteBuffer;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_update;
+import org.telegram.tlgen.*;
 
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
@@ -30,6 +33,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 @Keep
 public class PushListenerController {
@@ -44,7 +48,6 @@ public class PushListenerController {
     public @interface PushType {}
 
     public static final int NOTIFICATION_ID = 1;
-    private static CountDownLatch countDownLatch = new CountDownLatch(1);
 
     public static void sendRegistrationToServer(@PushType int pushType, String token) {
         Utilities.stageQueue.postRunnable(() -> {
@@ -69,19 +72,19 @@ public class PushListenerController {
                     final int currentAccount = a;
                     if (sendStat) {
                         String tag = pushType == PUSH_TYPE_FIREBASE ? "fcm" : "hcm";
-                        TLRPC.TL_help_saveAppLog req = new TLRPC.TL_help_saveAppLog();
-                        TLRPC.TL_inputAppEvent event = new TLRPC.TL_inputAppEvent();
+                        TLMethod_help_saveAppLog req = new TLMethod_help_saveAppLog();
+                        TLGen_InputAppEvent event = new TLGen_InputAppEvent();
                         event.time = SharedConfig.pushStringGetTimeStart;
                         event.type = tag + "_token_request";
                         event.peer = 0;
-                        event.data = new TLRPC.TL_jsonNull();
+                        event.data = new TLGen_JSONValue_jsonNull();
                         req.events.add(event);
 
-                        event = new TLRPC.TL_inputAppEvent();
+                        event = new TLGen_InputAppEvent();
                         event.time = SharedConfig.pushStringGetTimeEnd;
                         event.type = tag + "_token_response";
                         event.peer = SharedConfig.pushStringGetTimeEnd - SharedConfig.pushStringGetTimeStart;
-                        event.data = new TLRPC.TL_jsonNull();
+                        event.data = new TLGen_JSONValue_jsonNull();
                         req.events.add(event);
 
                         sendStat = false;
@@ -101,6 +104,8 @@ public class PushListenerController {
             FileLog.d(tag + " PRE START PROCESSING");
         }
         long receiveTime = SystemClock.elapsedRealtime();
+        // one latch per push: a shared static one was counted down by the first push only, so every later push stopped waiting at once
+        final CountDownLatch countDownLatch = new CountDownLatch(1);
         AndroidUtilities.runOnUIThread(() -> {
             if (BuildVars.LOGS_ENABLED) {
                 FileLog.d(tag + " PRE INIT APP");
@@ -113,6 +118,7 @@ public class PushListenerController {
                 if (BuildVars.LOGS_ENABLED) {
                     FileLog.d(tag + " START PROCESSING");
                 }
+                AyuState.incrementFcmCounter();
                 int currentAccount = -1;
                 String loc_key = null;
                 String jsonString = null;
@@ -131,7 +137,7 @@ public class PushListenerController {
                     byte[] inAuthKeyId = new byte[8];
                     buffer.readBytes(inAuthKeyId, true);
                     if (!Arrays.equals(SharedConfig.pushAuthKeyId, inAuthKeyId)) {
-                        onDecryptError();
+                        onDecryptError(countDownLatch);
                         if (BuildVars.LOGS_ENABLED) {
                             FileLog.d(String.format(Locale.US, tag + " DECRYPT ERROR 2 k1=%s k2=%s, key=%s", Utilities.bytesToHex(SharedConfig.pushAuthKeyId), Utilities.bytesToHex(inAuthKeyId), Utilities.bytesToHex(SharedConfig.pushAuthKey)));
                         }
@@ -146,7 +152,7 @@ public class PushListenerController {
 
                     byte[] messageKeyFull = Utilities.computeSHA256(SharedConfig.pushAuthKey, 88 + 8, 32, buffer.buffer, 24, buffer.buffer.limit());
                     if (!Utilities.arraysEquals(messageKey, 0, messageKeyFull, 8)) {
-                        onDecryptError();
+                        onDecryptError(countDownLatch);
                         if (BuildVars.LOGS_ENABLED) {
                             FileLog.d(String.format(tag + " DECRYPT ERROR 3, key = %s", Utilities.bytesToHex(SharedConfig.pushAuthKey)));
                         }
@@ -169,8 +175,6 @@ public class PushListenerController {
                     } else {
                         loc_key = "";
                     }
-
-
 
                     JSONObject custom;
                     Object object = json.get("custom");
@@ -227,6 +231,15 @@ public class PushListenerController {
                     if (BuildVars.LOGS_ENABLED) {
                         FileLog.d(tag + " " + loc_key);
                     }
+                    if ("VERIFICATION".equals(loc_key) && custom.optInt("sim_bind", 0) == 1) {
+                        // a system signal, not a notification: the SIM check window of the primary session is over
+                        SimBindController.getInstance(currentAccount).onVerificationPush();
+                        // the report has to leave now, from a process whose network sleeps in the background
+                        ConnectionsManager.onInternalPushReceived(currentAccount);
+                        ConnectionsManager.getInstance(currentAccount).resumeNetworkMaybe();
+                        countDownLatch.countDown();
+                        return;
+                    }
                     switch (loc_key) {
                         case "MESSAGE_WALLET_TONCONNECT_REQUEST":
                         case "MESSAGE_WALLET_TONCONNECT_REQUEST_DAPP": {
@@ -255,14 +268,14 @@ public class PushListenerController {
                             return;
                         }
                         case "MESSAGE_ANNOUNCEMENT": {
-                            TL_update.TL_updateServiceNotification update = new TL_update.TL_updateServiceNotification();
+                            TLGen_Update_updateServiceNotification update = new TLGen_Update_updateServiceNotification();
                             update.popup = false;
                             update.flags = 2;
                             update.inbox_date = (int) (time / 1000);
                             update.message = json.getString("message");
                             update.type = "announcement";
                             update.media = new TLRPC.TL_messageMediaEmpty();
-                            final TLRPC.TL_updates updates = new TLRPC.TL_updates();
+                            final TLGen_Updates_updates updates = new TLGen_Updates_updates();
                             updates.updates.add(update);
                             Utilities.stageQueue.postRunnable(() -> MessagesController.getInstance(accountFinal).processUpdates(updates, false));
                             ConnectionsManager.getInstance(currentAccount).resumeNetworkMaybe();
@@ -272,8 +285,7 @@ public class PushListenerController {
                         case "SESSION_REVOKE": {
                             AndroidUtilities.runOnUIThread(() -> {
                                 if (UserConfig.getInstance(accountFinal).getClientUserId() != 0) {
-                                    UserConfig.getInstance(accountFinal).clearConfig();
-                                    MessagesController.getInstance(accountFinal).performLogout(0);
+                                    AyuState.setSessionTerminated(accountFinal, UserConfig.getInstance(accountFinal).getClientUserId());
                                 }
                             });
                             countDownLatch.countDown();
@@ -293,12 +305,19 @@ public class PushListenerController {
                                     args[a] = loc_args.getString(a);
                                 }
                             } else {
+                                countDownLatch.countDown();
                                 return;
                             }
-                            if (args.length < 2) return;
+                            if (args.length < 2) {
+                                countDownLatch.countDown();
+                                return;
+                            }
 
                             final String data_url = custom.optString("url");
-                            if (TextUtils.isEmpty(data_url)) return;
+                            if (TextUtils.isEmpty(data_url)) {
+                                countDownLatch.countDown();
+                                return;
+                            }
 
                             final long dialogId = UserObject.OAUTH; // UserConfig.getInstance(currentAccount).getClientUserId();
                             final String messageText = LocaleController.formatString(R.string.BotAuthNotification, args[0], args[1]);
@@ -309,7 +328,7 @@ public class PushListenerController {
                             messageOwner.message = messageText;
                             messageOwner.date = (int) (time / 1000);
                             messageOwner.dialog_id = dialogId;
-                            messageOwner.peer_id = new TLRPC.TL_peerUser();
+                            messageOwner.peer_id = new TLGen_Peer_peerUser();
                             messageOwner.peer_id.user_id = dialogId;
                             messageOwner.flags |= 256;
                             messageOwner.from_id = messageOwner.peer_id;
@@ -323,6 +342,15 @@ public class PushListenerController {
                             NotificationsController.getInstance(currentAccount).processNewMessages(arrayList, true, true, countDownLatch);
                             return;
                         }
+                    }
+
+                    if (SimBindController.isFrozen(currentAccount)) {
+                        // a session waiting for its SIM confirmation shows no content
+                        if (BuildVars.LOGS_ENABLED) {
+                            FileLog.d(tag + " skipped: sim bind frozen");
+                        }
+                        countDownLatch.countDown();
+                        return;
                     }
 
                     long channel_id;
@@ -387,23 +415,23 @@ public class PushListenerController {
                             }
                         } else if ("READ_HISTORY".equals(loc_key)) {
                             int max_id = custom.getInt("max_id");
-                            final ArrayList<TLRPC.Update> updates = new ArrayList<>();
+                            final ArrayList<TLGen_Update> updates = new ArrayList<>();
                             if (BuildVars.LOGS_ENABLED) {
                                 FileLog.d(tag + " received read notification max_id = " + max_id + " for dialogId = " + dialogId);
                             }
                             if (channel_id != 0) {
-                                TL_update.TL_updateReadChannelInbox update = new TL_update.TL_updateReadChannelInbox();
+                                TLGen_Update_updateReadChannelInbox update = new TLGen_Update_updateReadChannelInbox();
                                 update.channel_id = channel_id;
                                 update.max_id = max_id;
                                 update.still_unread_count = 0;
                                 updates.add(update);
                             } else {
-                                TL_update.TL_updateReadHistoryInbox update = new TL_update.TL_updateReadHistoryInbox();
+                                TLGen_Update_updateReadHistoryInbox update = new TLGen_Update_updateReadHistoryInbox();
                                 if (user_id != 0) {
-                                    update.peer = new TLRPC.TL_peerUser();
+                                    update.peer = new TLGen_Peer_peerUser();
                                     update.peer.user_id = user_id;
                                 } else {
-                                    update.peer = new TLRPC.TL_peerChat();
+                                    update.peer = new TLGen_Peer_peerChat();
                                     update.peer.chat_id = chat_id;
                                 }
                                 update.max_id = max_id;
@@ -1457,31 +1485,31 @@ public class PushListenerController {
                                     messageOwner.message = message1 != null ? message1 : messageText;
                                     messageOwner.date = (int) (time / 1000);
                                     if (pinned) {
-                                        messageOwner.action = new TLRPC.TL_messageActionPinMessage();
+                                        messageOwner.action = new TLGen_MessageAction_messageActionPinMessage();
                                     }
                                     if (supergroup) {
                                         messageOwner.flags |= 0x80000000;
                                     }
                                     messageOwner.dialog_id = dialogId;
                                     if (channel_id != 0) {
-                                        messageOwner.peer_id = new TLRPC.TL_peerChannel();
+                                        messageOwner.peer_id = new TLGen_Peer_peerChannel();
                                         messageOwner.peer_id.channel_id = channel_id;
                                     } else if (chat_id != 0) {
-                                        messageOwner.peer_id = new TLRPC.TL_peerChat();
+                                        messageOwner.peer_id = new TLGen_Peer_peerChat();
                                         messageOwner.peer_id.chat_id = chat_id;
                                     } else {
-                                        messageOwner.peer_id = new TLRPC.TL_peerUser();
+                                        messageOwner.peer_id = new TLGen_Peer_peerUser();
                                         messageOwner.peer_id.user_id = user_id;
                                     }
                                     messageOwner.flags |= 256;
                                     if (chat_from_group_id != 0) {
-                                        messageOwner.from_id = new TLRPC.TL_peerChat();
+                                        messageOwner.from_id = new TLGen_Peer_peerChat();
                                         messageOwner.from_id.chat_id = chat_id;
                                     } else if (chat_from_broadcast_id != 0) {
-                                        messageOwner.from_id = new TLRPC.TL_peerChannel();
+                                        messageOwner.from_id = new TLGen_Peer_peerChannel();
                                         messageOwner.from_id.channel_id = chat_from_broadcast_id;
                                     } else if (chat_from_id != 0) {
-                                        messageOwner.from_id = new TLRPC.TL_peerUser();
+                                        messageOwner.from_id = new TLGen_Peer_peerUser();
                                         messageOwner.from_id.user_id = chat_from_id;
                                     } else {
                                         messageOwner.from_id = messageOwner.peer_id;
@@ -1491,6 +1519,7 @@ public class PushListenerController {
                                     messageOwner.from_scheduled = scheduled;
 
                                     MessageObject messageObject = new MessageObject(currentAccount, messageOwner, messageText, name, userName, localMessage, channel, supergroup, edited);
+                                    messageObject.ayuPushIsPlaceholder = !("MESSAGE_TEXT".equals(loc_key) || "CHANNEL_MESSAGE_TEXT".equals(loc_key) || "CHAT_MESSAGE_TEXT".equals(loc_key));
                                     if (topicId != 0) {
                                         messageObject.messageOwner.reply_to = new TLRPC.TL_messageReplyHeader();
                                         messageObject.messageOwner.reply_to.forum_topic = true;
@@ -1531,7 +1560,7 @@ public class PushListenerController {
                         ConnectionsManager.getInstance(currentAccount).resumeNetworkMaybe();
                         countDownLatch.countDown();
                     } else {
-                        onDecryptError();
+                        onDecryptError(countDownLatch);
                     }
                     if (BuildVars.LOGS_ENABLED) {
                         FileLog.e("error in loc_key = " + loc_key + " json " + jsonString);
@@ -1545,7 +1574,8 @@ public class PushListenerController {
             });
         });
         try {
-            countDownLatch.await();
+            // bounded, so a branch that returns without counting down can't block every later push
+            countDownLatch.await(20, TimeUnit.SECONDS);
         } catch (Throwable ignore) {
 
         }
@@ -1770,7 +1800,7 @@ public class PushListenerController {
         return null;
     }
 
-    private static void onDecryptError() {
+    private static void onDecryptError(CountDownLatch countDownLatch) {
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
             if (UserConfig.getInstance(a).isClientActivated()) {
                 ConnectionsManager.onInternalPushReceived(a);
@@ -1808,6 +1838,10 @@ public class PushListenerController {
 
         @Override
         public void onRequestPushToken() {
+            if (!CloudMessagingUtils.spoofingNeeded() || !hasServices()) {
+                return;
+            }
+
             String currentPushString = SharedConfig.pushString;
             if (!TextUtils.isEmpty(currentPushString)) {
                 if (BuildVars.DEBUG_PRIVATE_VERSION && BuildVars.LOGS_ENABLED) {
@@ -1821,8 +1855,13 @@ public class PushListenerController {
             Utilities.globalQueue.postRunnable(() -> {
                 try {
                     SharedConfig.pushStringGetTimeStart = SystemClock.elapsedRealtime();
-                    FirebaseApp.initializeApp(ApplicationLoader.applicationContext);
-                    FirebaseMessaging.getInstance().getToken()
+                    FirebaseApp app;
+                    try {
+                        app = FirebaseApp.getInstance("AyuGramFCM");
+                    } catch (IllegalStateException e) {
+                        app = FirebaseApp.initializeApp(ApplicationLoader.applicationContext, CloudMessagingUtils.getConfig(), "AyuGramFCM");
+                    }
+                    app.get(FirebaseMessaging.class).getToken()
                             .addOnCompleteListener(task -> {
                                 SharedConfig.pushStringGetTimeEnd = SystemClock.elapsedRealtime();
                                 if (!task.isSuccessful()) {
@@ -1847,6 +1886,17 @@ public class PushListenerController {
         @Override
         public boolean hasServices() {
             if (hasServices == null) {
+                if (!CloudMessagingUtils.spoofingNeeded()) {
+                    hasServices = false;
+                    return false;
+                }
+
+                var spoofed = CloudMessagingUtils.isSignatureSpoofed();
+                if (!spoofed) {
+                    hasServices = false;
+                    return false;
+                }
+
                 try {
                     int resultCode = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(ApplicationLoader.applicationContext);
                     hasServices = resultCode == ConnectionResult.SUCCESS;

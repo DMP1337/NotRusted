@@ -14,6 +14,7 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.util.Pair;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
@@ -42,7 +43,7 @@ import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.ForegroundColorSpanThemable;
@@ -66,7 +67,7 @@ import java.util.HashSet;
 public class MessagesSearchAdapter extends RecyclerListView.SelectionAdapter implements NotificationCenter.NotificationCenterDelegate {
 
     private final Context mContext;
-    private final HashSet<Integer> messageIds = new HashSet<>();
+    private final HashSet<Pair<Long, Integer>> messageIds = new HashSet<>();
     private final ArrayList<MessageObject> searchResultMessages = new ArrayList<>();
     private final BaseFragment fragment;
 
@@ -169,9 +170,9 @@ public class MessagesSearchAdapter extends RecyclerListView.SelectionAdapter imp
         }
         for (int i = 0; i < searchResults.size(); ++i) {
             MessageObject m = searchResults.get(i);
-            if ((!m.hasValidGroupId() || m.isPrimaryGroupMessage) && !messageIds.contains(m.getId())) {
+            if ((!m.hasValidGroupId() || m.isPrimaryGroupMessage) && !messageIds.contains(new Pair<>(m.getDialogId(), m.getId()))) {
                 searchResultMessages.add(m);
-                messageIds.add(m.getId());
+                messageIds.add(new Pair<>(m.getDialogId(), m.getId()));
             }
         }
 
@@ -386,13 +387,13 @@ public class MessagesSearchAdapter extends RecyclerListView.SelectionAdapter imp
                     avatarsDrawable.setObject(actualCount, list.currentAccount, msg.storyItem);
                     actualCount++;
                 } else if (dialogId >= 0) {
-                    TLRPC.User user = MessagesController.getInstance(list.currentAccount).getUser(dialogId);
+                    TLGen_User user = MessagesController.getInstance(list.currentAccount).getUser(dialogId);
                     if (user != null) {
                         avatarsDrawable.setObject(actualCount, list.currentAccount, user);
                         actualCount++;
                     }
                 } else {
-                    TLRPC.Chat chat = MessagesController.getInstance(list.currentAccount).getChat(-dialogId);
+                    TLGen_Chat chat = MessagesController.getInstance(list.currentAccount).getChat(-dialogId);
                     if (chat != null) {
                         avatarsDrawable.setObject(actualCount, list.currentAccount, chat);
                         actualCount++;

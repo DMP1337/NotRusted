@@ -106,7 +106,7 @@ public class DebugOverlayView extends AppCompatTextView {
         setBackground(Theme.createRoundRectDrawable(dp(10), 0xB0000000));
         setOnClickListener(v -> {
             if (dataSource != null && AndroidUtilities.addToClipboard(contentBuilder.build()) && AndroidUtilities.shouldShowClipboardToast()) {
-                Toast.makeText(getContext(), LocaleController.getString(R.string.TextCopied), Toast.LENGTH_SHORT).show();
+                try { Toast.makeText(getContext(), LocaleController.getString(R.string.TextCopied), Toast.LENGTH_SHORT).show(); } catch (Exception ignored) {}
             }
         });
         setLongClickable(false);

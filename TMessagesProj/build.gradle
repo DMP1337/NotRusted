@@ -11,11 +11,15 @@ plugins {
     id 'idea'
     id 'org.telegram.build-plugin'
     id 'org.telegram.build-app-plugin'
+    id 'org.telegram.tl-methods'
 }
 
 idea {
     module {
         excludeDirs += [
+            file('jni/twidget/twidget'),
+            file('jni/twidget/widget-sandbox'),
+            file('jni/twidget/nova-safe'),
             file('jni/td'),
             file('jni/third_party/absl'),
             file('jni/third_party/boringssl'),
@@ -24,10 +28,10 @@ idea {
             file('jni/third_party/libvpx'),
             file('jni/third_party/libyuv'),
             file('jni/third_party/openh264'),
+            file('jni/third_party/libsrtp'),
+            file('jni/third_party/sframe'),
             file('jni/third_party/xiph'),
-            file('jni/third_party/wamr'),
             file('jni/third_party/libprisma'),
-            file('jni/third_party/boost-regex'),
             file('jni/tgcalls'),
             file('jni/tlottie'),
             file('jni/voip/webrtc'),
@@ -73,9 +77,12 @@ def flavorAbiSets = enabledAbiConfig.collectEntries { name, config ->
         afat: ['armeabi-v7a', 'arm64-v8a'] as Set,
         beta: ['armeabi-v7a', 'arm64-v8a'] as Set
 ]
+def universalAbiFlavors = ['afat', 'beta', 'fcm', 'fcmweb'] as Set
 
 apply from: "$projectDir/gradle/extera-locales.gradle"
 apply from: "$projectDir/gradle/extera-appicons.gradle"
+
+def vanillaMapsKey = "AIzaSyA-t0jLPjUt2FxrA8VPK2EiYHcYcboIR6k"
 
 android {
     compileSdkVersion 37
@@ -111,8 +118,15 @@ android {
         buildConfigField 'String', 'APP_HASH', localProperties.getProperty("APP_HASH")
         buildConfigField 'boolean', 'DEBUG_PRIVATE_VERSION', 'false'
 
+        var ayuVersion = new Date().format("yyyyMMdd")
+        var officialTelegramVersion = APP_VERSION_CODE_REAL
+        buildConfigField 'String', 'AYU_VERSION', '"' + ayuVersion + '"'
+        buildConfigField 'int', 'OFFICIAL_TELEGRAM_VERSION', officialTelegramVersion
+        buildConfigField 'String', 'OFFICIAL_TELEGRAM_VERSION_NAME', '"' + APP_VERSION_NAME_REAL + '"'
+
         // Google Console: https://console.cloud.google.com/google/maps-apis/credentials
-        resValue 'string', 'MAPS_V2_API', localProperties.getProperty("MAPS_V2_API")
+        var mapsKey = APP_PACKAGE.contains("org.telegram.messenger") ? vanillaMapsKey : localProperties.getProperty("MAPS_V2_API");
+        resValue 'string', 'MAPS_V2_API', mapsKey
 
         vectorDrawables.generatedDensities = ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi']
         multiDexEnabled = true
@@ -120,9 +134,13 @@ android {
         externalNativeBuild {
             cmake {
                 version = '4.0.0+'
-                arguments '-DANDROID_PLATFORM=android-23' //, '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+                arguments '-DANDROID_PLATFORM=android-23'
             }
         }
+    }
+
+    ksp {
+        arg("room.schemaLocation", "$projectDir/schemas")
     }
 
     androidResources {
@@ -256,6 +274,24 @@ android {
             ext.abiVersionCode = 9
             ext.abiName = 'universal'
         }
+
+        fcm {
+            dimension "minApi"
+            ndk.abiFilters "armeabi-v7a", "arm64-v8a"
+            sourceSets.release.manifest.srcFile 'config/release/AndroidManifest.xml'
+            ext.abiVersionCode = 9
+            applicationId = "org.telegram.messenger"
+            resValue 'string', 'MAPS_V2_API', vanillaMapsKey
+        }
+
+        fcmweb {
+            dimension "minApi"
+            ndk.abiFilters "armeabi-v7a", "arm64-v8a"
+            sourceSets.release.manifest.srcFile 'config/release/AndroidManifest.xml'
+            ext.abiVersionCode = 9
+            applicationId = "org.telegram.messenger.web"
+            resValue 'string', 'MAPS_V2_API', vanillaMapsKey
+        }
     }
 
     buildFeatures {
@@ -266,9 +302,6 @@ android {
     }
     bundle.language.enableSplit false
     dependenciesInfo.includeInApk false
-    testOptions {
-        unitTests.returnDefaultValues = true
-    }
 }
 
 androidComponents {
@@ -298,9 +331,10 @@ androidComponents {
         def abi = abiConfig.containsKey(apiFlavorName) ? abiConfig[apiFlavorName][2] : 'universal'
         def abiVersionCode = abiConfig.containsKey(apiFlavorName) ? abiConfig[apiFlavorName][1] : 9
         def baseVersionCode = android.defaultConfig.versionCode
+        def abiSegment = universalAbiFlavors.contains(apiFlavorName) ? "" : "${abi}-"
 
         variant.outputs.each { output ->
-            output.outputFileName.set("NotRusted-${appTypeFlavorName}-${buildTypePrefix}${abi}-${formattedDate}.apk")
+            output.outputFileName.set("NotRusted-${appTypeFlavorName}-${buildTypePrefix}${abiSegment}${formattedDate}.apk")
             output.versionCode.set(baseVersionCode * (isPmBuild == "true" ? 100 : 10) + abiVersionCode)
         }
     }
@@ -317,15 +351,17 @@ repositories {
 }
 
 dependencies {
-    implementation "org.jetbrains.kotlin:kotlin-stdlib:2.3.20"
+    testImplementation 'junit:junit:4.13.2'
+    implementation "org.jetbrains.kotlin:kotlin-stdlib:2.3.21"
     implementation "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0"
     implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0"
-    implementation 'androidx.core:core-ktx:1.19.1'
+    implementation 'androidx.core:core-ktx:1.20.0'
     implementation 'androidx.annotation:annotation-jvm:1.11.0'
 
     implementation 'com.google.android.material:material:1.14.0'
     implementation 'androidx.palette:palette-ktx:1.1.0'
     implementation 'androidx.dynamicanimation:dynamicanimation-ktx:1.1.0'
+    implementation 'androidx.collection:collection:1.7.0'
     implementation 'androidx.interpolator:interpolator:1.0.0'
     implementation 'androidx.webkit:webkit:1.18.0'
     implementation "androidx.sharetarget:sharetarget:1.2.0"
@@ -335,11 +371,12 @@ dependencies {
     implementation "androidx.camera:camera-core:${camerax_version}"
     implementation "androidx.camera:camera-camera2:${camerax_version}"
     implementation "androidx.camera:camera-lifecycle:${camerax_version}"
-    implementation "androidx.mediarouter:mediarouter:1.9.0"
+    implementation "androidx.mediarouter:mediarouter:1.9.1"
     implementation 'androidx.exifinterface:exifinterface:1.4.2'
+    implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.2.0'
     implementation 'androidx.biometric:biometric:1.1.0'
-    implementation 'androidx.car.app:app:1.4.0'
-    implementation 'androidx.car.app:app-projected:1.4.0'
+    implementation 'androidx.car.app:app:1.8.0'
+    implementation 'androidx.car.app:app-projected:1.8.0'
     implementation 'com.google.android.gms:play-services-wearable:18.0.0'
     implementation 'com.googlecode.mp4parser:isoparser:1.0.6'
 
@@ -357,7 +394,7 @@ dependencies {
     implementation 'com.google.android.gms:play-services-location:21.4.0'
     implementation 'com.google.android.gms:play-services-wallet:19.2.1'
     implementation 'com.google.android.gms:play-services-cast-framework:22.3.1'
-    implementation 'com.google.zxing:core:3.5.4'
+    implementation 'com.google.zxing:core:3.6.0'
     implementation 'com.neovisionaries:nv-websocket-client:2.14'
     implementation 'com.google.android.recaptcha:recaptcha:18.9.2'
 
@@ -376,14 +413,13 @@ dependencies {
     implementation 'androidx.room:room-runtime:2.8.5'
     implementation "androidx.room:room-ktx:2.8.5"
     ksp 'androidx.room:room-compiler:2.8.5'
+    ksp project(':ayugram-dao-lock')
 
     implementation 'com.stripe:stripe-android:2.0.2'
-    implementation 'com.android.billingclient:billing:8.0.0'
-    implementation 'com.alphacephei:vosk-android:0.3.75'
-    fullImplementation("com.exteragram.hook:hook-core:1.0.0")
-    fullImplementation("com.exteragram.hook.thirdparty:lsplant:6.4-extera.8")
+    fullImplementation("com.exteragram.hook:hook-core:1.0.3")
+    fullImplementation("com.exteragram.hook.thirdparty:lsplant:6.4-extera.11")
     fullImplementation("com.bytedance.android:shadowhook:2.0.1")
-    fullImplementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
+    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.2")
 
     implementation ('com.google.guava:guava:33.8.0-android') {
         exclude group: 'com.google.code.findbugs', module: 'jsr305'
@@ -408,28 +444,67 @@ dependencies {
         exclude group: 'ru.noties', module: 'jlatexmath-android'
     }
 
-    api project(":TMessagesProj_Modules:media3:media-lib-exoplayer")
-    api project(":TMessagesProj_Modules:media3:media-lib-exoplayer-dash")
-    api project(":TMessagesProj_Modules:media3:media-lib-exoplayer-hls")
-    api project(":TMessagesProj_Modules:media3:media-lib-decoder-ffmpeg")
-    api project(":TMessagesProj_Modules:media3:media-lib-session")
-    api project(':jlatexmath')
+    // Built from TMessagesProj_Modules/media (included build, see settings.gradle).
+    def media3Version = '1.11.1'
+    api "androidx.media3:media3-exoplayer:$media3Version"
+    api "androidx.media3:media3-exoplayer-dash:$media3Version"
+    api "androidx.media3:media3-exoplayer-hls:$media3Version"
+    api "androidx.media3:media3-decoder-ffmpeg:$media3Version"
+    api "androidx.media3:media3-session:$media3Version"
+    api "androidx.media3:media3-effect:$media3Version"
+    api "androidx.media3:media3-transformer:$media3Version"
+    api project(':TMessagesProj_Modules:jlatexmath')
+    api project(':TMessagesProj_Modules:webrtc')
 
     fullImplementation 'com.linkedin.dexmaker:dexmaker:2.28.6'
-    fullImplementation 'org.mvel:mvel2:2.5.4.Final'
+    fullImplementation 'org.mvel:mvel2:2.6.0.Final'
 
     implementation "io.github.immat0x1:simplifiles:0.1.6"
 
-    compileOnly 'org.checkerframework:checker-qual:4.4.0'
-    testImplementation 'junit:junit:4.13.2'
+    compileOnly 'org.checkerframework:checker-qual:4.5.0'
 
     constraints {
-        implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk7:2.3.20") { because("part of kotlin-stdlib") }
-        implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk8:2.3.20") { because("part of kotlin-stdlib") }
+        implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk7:2.3.21") { because("part of kotlin-stdlib") }
+        implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk8:2.3.21") { because("part of kotlin-stdlib") }
     }
 
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.1.5'
     baselineProfile(project(":baselineprofile"))
+}
+
+def outputVariantsDir = layout.buildDirectory.dir("variants")
+
+def registerVariantCopyTask = { String taskName, String assembleTaskName, String outputPath, String prefix, Closure<String> renameApk ->
+    tasks.register(taskName, Copy) {
+        dependsOn(assembleTaskName)
+        from(layout.buildDirectory.dir(outputPath)) {
+            include("*.apk")
+            rename { filename ->
+                prefix + renameApk(filename)
+            }
+        }
+        into(outputVariantsDir)
+    }
+}
+
+def releaseApkName = { String filename -> filename }
+
+registerVariantCopyTask("buildVanilla", "assembleFullAfatRelease", "outputs/apk/fullAfat/release", "vanilla-", releaseApkName)
+registerVariantCopyTask("buildLiteVanilla", "assembleLiteAfatRelease", "outputs/apk/liteAfat/release", "vanilla-", releaseApkName)
+registerVariantCopyTask("buildFcm", "assembleFullFcmRelease", "outputs/apk/fullFcm/release", "fcm-", releaseApkName)
+registerVariantCopyTask("buildLiteFcm", "assembleLiteFcmRelease", "outputs/apk/liteFcm/release", "fcm-", releaseApkName)
+registerVariantCopyTask("buildFcmWeb", "assembleFullFcmwebRelease", "outputs/apk/fullFcmweb/release", "fcmweb-", releaseApkName)
+registerVariantCopyTask("buildLiteFcmWeb", "assembleLiteFcmwebRelease", "outputs/apk/liteFcmweb/release", "fcmweb-", releaseApkName)
+
+tasks.register("buildAllVariants") {
+    dependsOn(
+            "buildVanilla",
+            "buildLiteVanilla",
+            "buildFcm",
+            "buildLiteFcm",
+            "buildFcmWeb",
+            "buildLiteFcmWeb"
+    )
 }
 
 androidComponents {
@@ -442,55 +517,5 @@ androidComponents {
                 variant.packaging.jniLibs.excludes.add("**/${abi}/**")
             }
         }
-    }
-}
-
-tasks.register('buildTgWsProxyArm64', Exec) {
-    group = 'build'
-    description = 'Builds native tgwsproxy Rust crate for arm64-v8a via cargo-ndk'
-
-    def crateDir = file("${rootDir}/native/tgwsproxy")
-    def cargoManifest = file("${rootDir}/native/tgwsproxy/Cargo.toml")
-    def jniLibsOut = file("${projectDir}/jniLibs")
-    def isWindows = System.getProperty('os.name').toLowerCase().contains('win')
-    def userProfile = System.getenv('USERPROFILE') ?: System.getProperty('user.home')
-    def cargoHomeBin = new File(userProfile, '.cargo/bin')
-    def cargoExe = new File(cargoHomeBin, isWindows ? 'cargo.exe' : 'cargo')
-    def cargoCmd = cargoExe.exists() ? cargoExe.absolutePath : 'cargo'
-
-    def ndkDirProvider = androidComponents.sdkComponents.ndkDirectory
-    def ndkVersionStr = android.ndkVersion
-
-    workingDir crateDir
-    inputs.file(cargoManifest)
-    inputs.file(file("${rootDir}/native/tgwsproxy/Cargo.lock"))
-    inputs.dir(file("${rootDir}/native/tgwsproxy/src"))
-    outputs.file(file("${jniLibsOut}/arm64-v8a/libtgwsproxy.so"))
-
-    doFirst {
-        jniLibsOut.mkdirs()
-        def ndkDir = ndkDirProvider.orNull?.asFile?.absolutePath
-                ?: System.getenv('ANDROID_NDK_HOME')
-                ?: {
-                    def sdk = System.getenv('ANDROID_HOME') ?: System.getenv('ANDROID_SDK_ROOT')
-                    sdk ? new File(sdk, "ndk/${ndkVersionStr}").absolutePath : null
-                }()
-        if (ndkDir == null || !new File(ndkDir).exists()) {
-            throw new GradleException("Android NDK directory not found (resolved: ${ndkDir})")
-        }
-        environment 'ANDROID_NDK_HOME', ndkDir
-        def curPath = System.getenv('PATH') ?: ''
-        if (cargoHomeBin.exists() && !curPath.contains(cargoHomeBin.absolutePath)) {
-            environment 'PATH', "${cargoHomeBin.absolutePath}${File.pathSeparator}${curPath}"
-        }
-    }
-
-    commandLine cargoCmd, 'ndk', '-t', 'arm64-v8a', '-o', jniLibsOut.absolutePath,
-            'build', '--release', '--manifest-path', cargoManifest.absolutePath
-}
-
-tasks.configureEach { task ->
-    if ((task.name ==~ /merge.*Arm64.*JniLibFolders/) || (task.name ==~ /merge.*Afat.*JniLibFolders/)) {
-        task.dependsOn(tasks.named('buildTgWsProxyArm64'))
     }
 }

@@ -5,7 +5,12 @@ import android.app.Activity;
 import com.google.android.recaptcha.Recaptcha;
 import com.google.android.recaptcha.RecaptchaAction;
 
+import com.radolyn.ayugram.AyuInfra;
+import com.radolyn.ayugram.utils.fcm.AyuApplication;
+import com.radolyn.ayugram.utils.fcm.CloudMessagingUtils;
 import org.telegram.tgnet.ConnectionsManager;
+
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class CaptchaController {
 
@@ -40,10 +45,21 @@ public class CaptchaController {
             return;
         }
 
-        Recaptcha.getTasksClient(activity.getApplication(), key_id)
+        final AtomicBoolean completed = new AtomicBoolean();
+
+        Utilities.globalQueue.postRunnable(() -> {
+            if (completed.compareAndSet(false, true)) {
+                FileLog.e("CaptchaController: timeout after 7 seconds");
+                finalRequest.done("RECAPTCHA_FAILED_TOKEN_NULL");
+            }
+        }, 7000);
+
+        var isFCM = CloudMessagingUtils.spoofingNeeded();
+        Recaptcha.getTasksClient(isFCM ? activity.getApplication() : new AyuApplication(activity.getApplication()), key_id)
             .addOnSuccessListener(client -> {
                 client.executeTask(getAction(action))
                     .addOnSuccessListener(token -> {
+                        if (!completed.compareAndSet(false, true)) return;
                         if (BuildVars.LOGS_ENABLED) {
                             final String tokenPreview = token == null
                                 ? "null"
@@ -52,6 +68,8 @@ public class CaptchaController {
                             FileLog.d("CaptchaController: got token for account=" + currentAccount
                                 + ", request=" + requestToken
                                 + ", generation=" + generation
+                                + ", action=" + action
+                                + ", key_id=" + key_id
                                 + ", token=" + tokenPreview
                                 + ", length=" + (token == null ? 0 : token.length()));
                         }
@@ -63,11 +81,13 @@ public class CaptchaController {
                         }
                     })
                     .addOnFailureListener(e -> {
+                        if (!completed.compareAndSet(false, true)) return;
                         FileLog.e("CaptchaController: executeTask failure", e);
                         finalRequest.done("RECAPTCHA_FAILED_TASK_EXCEPTION_" + formatException(e));
                     });
             })
             .addOnFailureListener(e -> {
+                if (!completed.compareAndSet(false, true)) return;
                 FileLog.e("CaptchaController: getTasksClient failure", e);
                 finalRequest.done("RECAPTCHA_FAILED_GETCLIENT_EXCEPTION_" + formatException(e));
             });

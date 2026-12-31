@@ -23,6 +23,8 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.exteragram.messenger.ExteraConfig;
+
+import com.radolyn.ayugram.preferences.components.PeerCell;
 import com.exteragram.messenger.plugins.models.TextSetting;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
@@ -34,6 +36,7 @@ import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_stats;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Business.BusinessLinksActivity;
@@ -69,6 +72,8 @@ import java.util.ArrayList;
 import me.vkryl.core.BitwiseUtils;
 
 public class UniversalAdapter extends AdapterWithDiffUtils {
+
+    public static final int VIEW_TYPE_AYU_PEER_CELL = 150;
 
     public static final int VIEW_TYPE_VIEWPORT_CUSTOM = -5;
     public static final int VIEW_TYPE_CUSTOM_SHADOW = -4;
@@ -135,6 +140,7 @@ public class UniversalAdapter extends AdapterWithDiffUtils {
     private final int classGuid;
     private final boolean dialog;
     private boolean applyBackground = true;
+    private int backgroundKey = -1;
     private boolean compactTextCells;
     protected Utilities.Callback2<ArrayList<UItem>, UniversalAdapter> fillItems;
     private final Theme.ResourcesProvider resourcesProvider;
@@ -177,6 +183,14 @@ public class UniversalAdapter extends AdapterWithDiffUtils {
 
     public void setApplyBackground(boolean applyBackground) {
         this.applyBackground = applyBackground;
+    }
+
+    public void setBackgroundKey(int backgroundKey) {
+        this.backgroundKey = backgroundKey;
+    }
+
+    private int getBackgroundKey() {
+        return backgroundKey >= 0 ? backgroundKey : dialog ? Theme.key_dialogBackground : Theme.key_windowBackgroundWhite;
     }
 
     private static class Section {
@@ -314,7 +328,7 @@ public class UniversalAdapter extends AdapterWithDiffUtils {
         for (int i = 0; i < whiteSections.size(); ++i) {
             Section section = whiteSections.get(i);
             if (section.end < 0) continue;
-            listView.drawSectionBackground(canvas, section.start, section.end, getThemedColor(dialog ? Theme.key_dialogBackground : Theme.key_windowBackgroundWhite));
+            listView.drawSectionBackground(canvas, section.start, section.end, getThemedColor(getBackgroundKey()));
         }
     }
 
@@ -416,6 +430,7 @@ public class UniversalAdapter extends AdapterWithDiffUtils {
             case VIEW_TYPE_SWITCH:
             case VIEW_TYPE_EXPANDABLE_SWITCH:
             case VIEW_TYPE_TEXT_SETTINGS:
+            case VIEW_TYPE_AYU_PEER_CELL:
                 return true;
         }
         return false;
@@ -425,7 +440,7 @@ public class UniversalAdapter extends AdapterWithDiffUtils {
     @Override
     public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
         View view;
-        final int key_background = dialog ? Theme.key_dialogBackground : Theme.key_windowBackgroundWhite;
+        final int key_background = getBackgroundKey();
         if (viewType >= UItem.factoryViewTypeStartsWith) {
             UItem.UItemFactory<?> factory = UItem.findFactory(viewType);
             if (factory != null) {
@@ -480,6 +495,9 @@ public class UniversalAdapter extends AdapterWithDiffUtils {
                 break;
             case VIEW_TYPE_RADIO_2:
                 view = new RadioButtonCell(context);
+                break;
+            case VIEW_TYPE_AYU_PEER_CELL:
+                view = new PeerCell(context);
                 break;
             case VIEW_TYPE_TEXT_CHECK:
             case VIEW_TYPE_ICON_TEXT_CHECK:
@@ -781,6 +799,8 @@ public class UniversalAdapter extends AdapterWithDiffUtils {
                     cell.setColors(Theme.key_windowBackgroundWhiteBlueText4, Theme.key_windowBackgroundWhiteBlueText4);
                 } else if (item.red) {
                     cell.setColors(Theme.key_text_RedBold, Theme.key_text_RedRegular);
+                } else if (item.gray) {
+                    cell.setColors(Theme.key_windowBackgroundWhiteGrayIcon, Theme.key_windowBackgroundWhiteGrayText2);
                 } else {
                     cell.setColors(Theme.key_windowBackgroundWhiteGrayIcon, Theme.key_windowBackgroundWhiteBlackText);
                 }
@@ -965,7 +985,7 @@ public class UniversalAdapter extends AdapterWithDiffUtils {
                 if (item.transparent) {
                     frameLayout2.setBackgroundColor(0);
                 } else {
-                    frameLayout2.setBackgroundColor(getThemedColor(dialog ? Theme.key_dialogBackground : Theme.key_windowBackgroundWhite));
+                    frameLayout2.setBackgroundColor(getThemedColor(getBackgroundKey()));
                 }
                 if (frameLayout2.getChildCount() != (item.view == null ? 0 : 1) || frameLayout2.getChildAt(0) != item.view) {
                     frameLayout2.removeAllViews();
@@ -1063,7 +1083,7 @@ public class UniversalAdapter extends AdapterWithDiffUtils {
                 break;
             case VIEW_TYPE_RADIO_USER:
                 StoryPrivacyBottomSheet.UserCell userCell1 = (StoryPrivacyBottomSheet.UserCell) holder.itemView;
-                final boolean animated = userCell1.dialogId == (item.object instanceof TLRPC.User ? ((TLRPC.User) item.object).id : (item.object instanceof TLRPC.Chat ? -((TLRPC.Chat) item.object).id : 0));
+                final boolean animated = userCell1.dialogId == (item.object instanceof TLGen_User ? ((TLGen_User) item.object).id : (item.object instanceof TLGen_Chat ? -((TLGen_Chat) item.object).id : 0));
                 userCell1.setIsSendAs(false, true);
                 userCell1.set(item.object);
                 userCell1.checkBox.setVisibility(View.GONE);
@@ -1106,25 +1126,25 @@ public class UniversalAdapter extends AdapterWithDiffUtils {
                 ProfileSearchCell profileCell = (ProfileSearchCell) holder.itemView;
                 Object object = item.object;
                 CharSequence s = "";
-                if (item.accent && object instanceof TLRPC.User && ((TLRPC.User) object).bot_active_users != 0) { // show bot mau
-                    TLRPC.User user = (TLRPC.User) object;
+                if (item.accent && object instanceof TLGen_User && ((TLGen_User) object).bot_active_users != 0) { // show bot mau
+                    TLGen_User user = (TLGen_User) object;
                     if (user.bot_active_users != 0) {
                         s = LocaleController.formatPluralStringSpaced("BotUsers", user.bot_active_users);
                     }
                 } else if (item.withUsername) {
                     String username = null;
-                    if (object instanceof TLRPC.User) {
-                        username = UserObject.getPublicUsername((TLRPC.User) object);
-                    } else if (object instanceof TLRPC.Chat) {
-                        username = ChatObject.getPublicUsername((TLRPC.Chat) object);
+                    if (object instanceof TLGen_User) {
+                        username = UserObject.getPublicUsername((TLGen_User) object);
+                    } else if (object instanceof TLGen_Chat) {
+                        username = ChatObject.getPublicUsername((TLGen_Chat) object);
                     }
                     if (username != null) {
                         s += "@" + username;
                     }
                 }
                 String title = "";
-                if (object instanceof TLRPC.Chat) {
-                    TLRPC.Chat chat = (TLRPC.Chat) object;
+                if (object instanceof TLGen_Chat) {
+                    TLGen_Chat chat = (TLGen_Chat) object;
                     if (chat.participants_count != 0) {
                         String membersString;
                         if (ChatObject.isChannel(chat) && !chat.megagroup) {
@@ -1141,8 +1161,8 @@ public class UniversalAdapter extends AdapterWithDiffUtils {
                         }
                     }
                     title = chat.title;
-                } else if (object instanceof TLRPC.User) {
-                    TLRPC.User user = (TLRPC.User) object;
+                } else if (object instanceof TLGen_User) {
+                    TLGen_User user = (TLGen_User) object;
                     // add status text
                     title = UserObject.getUserName(user);
                 }
@@ -1222,6 +1242,11 @@ public class UniversalAdapter extends AdapterWithDiffUtils {
                     }
                 }
                 break;
+            case VIEW_TYPE_AYU_PEER_CELL:
+                var peerCell = (PeerCell) holder.itemView;
+                peerCell.setPeer(item.dialogId, item.text, item.subtext);
+                peerCell.needDivider = divider;
+                break;
         }
         if (item.bind != null) {
             item.bind.run(holder.itemView);
@@ -1290,8 +1315,7 @@ public class UniversalAdapter extends AdapterWithDiffUtils {
                 final Object tag = holder.itemView.getTag(R.id.theme_generation);
                 final int generation = ThemeBind.generation();
                 if (!(tag instanceof Integer) || (Integer) tag != generation) {
-                    final int key_background = dialog ? Theme.key_dialogBackground : Theme.key_windowBackgroundWhite;
-                    holder.itemView.setBackgroundColor(getThemedColor(key_background));
+                    holder.itemView.setBackgroundColor(getThemedColor(getBackgroundKey()));
                     holder.itemView.setTag(R.id.theme_generation, generation);
                 }
             }
@@ -1352,7 +1376,8 @@ public class UniversalAdapter extends AdapterWithDiffUtils {
                 viewType == VIEW_TYPE_ROUND_GROUP_CHECKBOX ||
                 viewType == VIEW_TYPE_SWITCH ||
                 viewType == VIEW_TYPE_EXPANDABLE_SWITCH ||
-                viewType == VIEW_TYPE_SHADOW_COLLAPSE_BUTTON
+                viewType == VIEW_TYPE_SHADOW_COLLAPSE_BUTTON ||
+                viewType == VIEW_TYPE_AYU_PEER_CELL
             );
         }
         return clickable && (item == null || item.enabled);

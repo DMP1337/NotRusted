@@ -17,19 +17,18 @@ import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
-import com.radolyn.ayugram.AyuConfig;
-import com.radolyn.ayugram.filters.ReactionFilter;
-import com.radolyn.ayugram.utils.LastSeenHelper;
-
+import com.exteragram.messenger.messagemenu.ui.MenuUserListWidthHelper;
+import com.radolyn.ayugram.controllers.AyuFilterController;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
-import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Cells.EmptyCell;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.ReactedUserHolderView;
 import org.telegram.ui.Components.Reactions.ReactionsLayoutInBubble;
@@ -47,6 +46,7 @@ public class ReactedUsersListView extends FrameLayout {
 
     private final static int USER_VIEW_TYPE = 0;
     private final static int CUSTOM_EMOJI_VIEW_TYPE = 1;
+    private final static int AYUGRAM_NULL = 666;
 
     private int predictiveCount;
     private int currentAccount;
@@ -58,8 +58,8 @@ public class ReactedUsersListView extends FrameLayout {
 
     private FlickerLoadingView loadingView;
 
-    private List<TLRPC.MessagePeerReaction> userReactions = new ArrayList<>();
-    private LongSparseArray<ArrayList<TLRPC.MessagePeerReaction>> peerReactionMap = new LongSparseArray<>();
+    private List<TLGen_MessagePeerReaction> userReactions = new ArrayList<>();
+    private LongSparseArray<ArrayList<TLGen_MessagePeerReaction>> peerReactionMap = new LongSparseArray<>();
     private String offset;
     public boolean isLoading, isLoaded, canLoadMore = true;
     private boolean onlySeenNow;
@@ -69,9 +69,10 @@ public class ReactedUsersListView extends FrameLayout {
     private OnProfileSelectedListener onProfileSelectedLongListener;
     private OnCustomEmojiSelectedListener onCustomEmojiSelectedListener;
     ArrayList<ReactionsLayoutInBubble.VisibleReaction> customReactionsEmoji = new ArrayList<>();
-    ArrayList<TLRPC.InputStickerSet> customEmojiStickerSets = new ArrayList<>();
+    ArrayList<TLGen_InputStickerSet> customEmojiStickerSets = new ArrayList<>();
     MessageContainsEmojiButton messageContainsEmojiButton;
     Theme.ResourcesProvider resourcesProvider;
+    private int bottomPadding;
 
     private boolean showReactionPreview;
 
@@ -96,8 +97,8 @@ public class ReactedUsersListView extends FrameLayout {
         final LinearLayoutManager llm = new LinearLayoutManager(context);
         listView.setLayoutManager(llm);
         if (addPadding) {
-            listView.setPadding(0, 0, 0, AndroidUtilities.dp(8));
-            listView.setClipToPadding(false);
+            bottomPadding = AndroidUtilities.dp(8);
+            updateListBottomPadding();
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             listView.setVerticalScrollbarThumbDrawable(new ColorDrawable(Theme.getColor(Theme.key_listSelector)));
@@ -111,6 +112,11 @@ public class ReactedUsersListView extends FrameLayout {
                 switch (viewType) {
                     case USER_VIEW_TYPE:
                         view = new ReactedUserHolderView(ReactedUserHolderView.STYLE_DEFAULT, currentAccount, context, resourcesProvider, true, showReactionPreview);
+                        break;
+                    case AYUGRAM_NULL:
+                        var emptyView = new EmptyCell(context);
+                        emptyView.setHeight(1);
+                        view = emptyView;
                         break;
                     default:
                     case CUSTOM_EMOJI_VIEW_TYPE:
@@ -144,12 +150,17 @@ public class ReactedUsersListView extends FrameLayout {
 
             @Override
             public int getItemCount() {
-                return userReactions.size() + (!customReactionsEmoji.isEmpty() && !MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() ? 1 : 0);
+                return userReactions.size() + (messageContainsEmojiButton != null ? 1 : 0);
             }
 
             @Override
             public int getItemViewType(int position) {
                 if (position < userReactions.size()) {
+                    var reaction = userReactions.get(position);
+                    if (AyuFilterController.getInstance(currentAccount).isBlocked(MessageObject.getPeerId(reaction.peer_id))) {
+                        return AYUGRAM_NULL;
+                    }
+
                     return USER_VIEW_TYPE;
                 }
                 return CUSTOM_EMOJI_VIEW_TYPE;
@@ -191,7 +202,7 @@ public class ReactedUsersListView extends FrameLayout {
         loadingView = new FlickerLoadingView(context, resourcesProvider) {
             @Override
             public int getAdditionalHeight() {
-                return !customReactionsEmoji.isEmpty() && messageContainsEmojiButton != null ? messageContainsEmojiButton.getMeasuredHeight() + AndroidUtilities.dp(8) : 0;
+                return messageContainsEmojiButton != null ? messageContainsEmojiButton.getMeasuredHeight() + AndroidUtilities.dp(8) : 0;
             }
         };
         loadingView.setColors(Theme.key_actionBarDefaultSubmenuBackground, Theme.key_listSelector, -1);
@@ -204,20 +215,20 @@ public class ReactedUsersListView extends FrameLayout {
             customReactionsEmoji.add(ReactionsLayoutInBubble.VisibleReaction.fromTL(filter));
             updateCustomReactionsButton();
         }
-        loadingView.setViewType(customReactionsEmoji.isEmpty() ? FlickerLoadingView.REACTED_TYPE : FlickerLoadingView.REACTED_TYPE_WITH_EMOJI_HINT);
+        loadingView.setViewType(messageContainsEmojiButton == null ? FlickerLoadingView.REACTED_TYPE : FlickerLoadingView.REACTED_TYPE_WITH_EMOJI_HINT);
     }
 
     @SuppressLint("NotifyDataSetChanged")
     public ReactedUsersListView setSeenUsers(List<ReactedHeaderView.UserSeen> users) {
+        if (filter != null) {
+            return this;
+        }
         if (userReactions != null && !userReactions.isEmpty()) {
             for (ReactedHeaderView.UserSeen p : users) {
-                if (p == null || ReactionFilter.isBlockedPeer(currentAccount, message.getDialogId(), p.dialogId)) {
-                    continue;
-                }
                 TLObject user = p.user;
                 if (user != null && p.date > 0) {
                     for (int i = 0; i < userReactions.size(); ++i) {
-                        TLRPC.MessagePeerReaction react = userReactions.get(i);
+                        TLGen_MessagePeerReaction react = userReactions.get(i);
                         if (react != null && react.date <= 0 && MessageObject.getPeerId(react.peer_id) == p.dialogId) {
                             react.date = p.date;
                             react.dateIsSeen = true;
@@ -227,23 +238,20 @@ public class ReactedUsersListView extends FrameLayout {
                 }
             }
         }
-        List<TLRPC.TL_messagePeerReaction> nr = new ArrayList<>(users.size());
+        List<TLGen_MessagePeerReaction> nr = new ArrayList<>(users.size());
         for (ReactedHeaderView.UserSeen p : users) {
-            if (p == null || ReactionFilter.isBlockedPeer(currentAccount, message.getDialogId(), p.dialogId)) {
-                continue;
-            }
-            ArrayList<TLRPC.MessagePeerReaction> userReactions = peerReactionMap.get(p.dialogId);
+            ArrayList<TLGen_MessagePeerReaction> userReactions = peerReactionMap.get(p.dialogId);
             if (userReactions != null) {
                continue;
             }
-            TLRPC.TL_messagePeerReaction r = new TLRPC.TL_messagePeerReaction();
+            TLGen_MessagePeerReaction r = new TLGen_MessagePeerReaction_messagePeerReaction();
             r.reaction = null;
-            if (p.user instanceof TLRPC.User) {
-                r.peer_id = new TLRPC.TL_peerUser();
-                r.peer_id.user_id = ((TLRPC.User) p.user).id;
-            } else  if (p.user instanceof TLRPC.Chat) {
-                r.peer_id = new TLRPC.TL_peerChat();
-                r.peer_id.chat_id = ((TLRPC.Chat) p.user).id;
+            if (p.user instanceof TLGen_User) {
+                r.peer_id = new TLGen_Peer_peerUser();
+                r.peer_id.user_id = ((TLGen_User) p.user).id;
+            } else  if (p.user instanceof TLGen_Chat) {
+                r.peer_id = new TLGen_Peer_peerChat();
+                r.peer_id.chat_id = ((TLGen_Chat) p.user).id;
             }
             r.date = p.date;
             r.dateIsSeen = true;
@@ -260,6 +268,9 @@ public class ReactedUsersListView extends FrameLayout {
 
         adapter.notifyDataSetChanged();
         updateHeight();
+        if (getParent() instanceof ContainerLinerLayout) {
+            getParent().requestLayout();
+        }
         return this;
     }
 
@@ -276,50 +287,45 @@ public class ReactedUsersListView extends FrameLayout {
         isLoading = true;
 
         MessagesController ctrl = MessagesController.getInstance(currentAccount);
-        TLRPC.TL_messages_getMessageReactionsList getList = new TLRPC.TL_messages_getMessageReactionsList();
+        TLMethod_messages_getMessageReactionsList getList = new TLMethod_messages_getMessageReactionsList();
         getList.peer = ctrl.getInputPeer(message.getDialogId());
         getList.id = message.getId();
         getList.limit = getLoadCount();
         getList.reaction = filter;
         getList.offset = offset;
-        if (filter != null)
-            getList.flags |= 1;
-        if (offset != null)
-            getList.flags |= 2;
         ConnectionsManager.getInstance(currentAccount).sendRequest(getList, (response, error) -> {
             AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).doOnIdle(() -> {
-                if (response instanceof TLRPC.TL_messages_messageReactionsList) {
-                    TLRPC.TL_messages_messageReactionsList res = (TLRPC.TL_messages_messageReactionsList) response;
+                if (response instanceof TLGen_messages_MessageReactionsList) {
+                    TLGen_messages_MessageReactionsList res = (TLGen_messages_MessageReactionsList) response;
                     MessagesController.getInstance(currentAccount).putUsers(res.users, false);
                     MessagesController.getInstance(currentAccount).putChats(res.chats, false);
-                    if (AyuConfig.getSaveLocalLastSeen()) {
-                        LastSeenHelper.saveLastSeenFromPeerReactions(res.reactions, UserConfig.getInstance(currentAccount).getClientUserId());
-                    }
 
                     HashSet<ReactionsLayoutInBubble.VisibleReaction> visibleCustomEmojiReactions = new HashSet<>();
                     for (int i = 0; i < res.reactions.size(); i++) {
-                        TLRPC.MessagePeerReaction reaction = res.reactions.get(i);
-                        if (reaction != null && ReactionFilter.isBlockedPeer(currentAccount, message.getDialogId(), MessageObject.getPeerId(reaction.peer_id))) {
-                            continue;
-                        }
-                        userReactions.add(reaction);
+                        TLGen_MessagePeerReaction reaction = res.reactions.get(i);
                         long peerId = MessageObject.getPeerId(reaction.peer_id);
-                        ArrayList<TLRPC.MessagePeerReaction> currentUserReactions = peerReactionMap.get(peerId);
+                        ArrayList<TLGen_MessagePeerReaction> currentUserReactions = peerReactionMap.get(peerId);
                         if (currentUserReactions == null) {
                             currentUserReactions = new ArrayList<>();
                         }
                         for (int k = 0; k < currentUserReactions.size(); k++) {
-                            if (currentUserReactions.get(k).reaction == null) {
+                            TLGen_MessagePeerReaction seen = currentUserReactions.get(k);
+                            if (seen.reaction == null) {
+                                if (reaction.date <= 0 && seen.date > 0) {
+                                    reaction.date = seen.date;
+                                    reaction.dateIsSeen = true;
+                                }
+                                userReactions.remove(seen);
                                 currentUserReactions.remove(k);
-                                k--;
+                                break;
                             }
                         }
-
 
                         ReactionsLayoutInBubble.VisibleReaction visibleReaction = ReactionsLayoutInBubble.VisibleReaction.fromTL(reaction.reaction);
                         if (visibleReaction.documentId != 0) {
                             visibleCustomEmojiReactions.add(visibleReaction);
                         }
+                        userReactions.add(reaction);
                         currentUserReactions.add(reaction);
                         peerReactionMap.put(peerId, currentUserReactions);
                     }
@@ -333,6 +339,9 @@ public class ReactedUsersListView extends FrameLayout {
                     Collections.sort(userReactions, Comparator.comparingInt(o -> o.date <= 0 || o.reaction != null ? Integer.MIN_VALUE : -o.date));
 
                     adapter.notifyDataSetChanged();
+                    if (getParent() instanceof ContainerLinerLayout) {
+                        getParent().requestLayout();
+                    }
 
                     if (!isLoaded) {
                         ValueAnimator anim = ValueAnimator.ofFloat(0, 1).setDuration(150);
@@ -357,11 +366,6 @@ public class ReactedUsersListView extends FrameLayout {
                     offset = res.next_offset;
                     if (offset == null)
                         canLoadMore = false;
-                    if (userReactions.size() < VISIBLE_ITEMS && canLoadMore && !res.reactions.isEmpty() && ReactionFilter.shouldFilter(currentAccount, message.getDialogId())) {
-                        isLoading = false;
-                        load();
-                        return;
-                    }
                     isLoading = false;
                 } else {
                     isLoading = false;
@@ -372,21 +376,24 @@ public class ReactedUsersListView extends FrameLayout {
 
     private void updateCustomReactionsButton() {
         customEmojiStickerSets.clear();
-        ArrayList<TLRPC.InputStickerSet> sets = new ArrayList<>();
+        ArrayList<TLGen_InputStickerSet> sets = new ArrayList<>();
         HashSet<Long> setIds = new HashSet<>();
         for (int i = 0; i < customReactionsEmoji.size(); i++) {
-            TLRPC.InputStickerSet stickerSet = MessageObject.getInputStickerSet(AnimatedEmojiDrawable.findDocument(currentAccount, customReactionsEmoji.get(i).documentId));
+            TLGen_InputStickerSet stickerSet = MessageObject.getInputStickerSet(AnimatedEmojiDrawable.findDocument(currentAccount, customReactionsEmoji.get(i).documentId));
             if (stickerSet != null && !setIds.contains(stickerSet.id)) {
                 sets.add(stickerSet);
                 setIds.add(stickerSet.id);
             }
         }
-        if (MessagesController.getInstance(currentAccount).premiumFeaturesBlocked()) {
+        if (sets.isEmpty() || MessagesController.getInstance(currentAccount).premiumFeaturesBlocked()) {
+            messageContainsEmojiButton = null;
+            updateListBottomPadding();
             return;
         }
         customEmojiStickerSets.addAll(sets);
         messageContainsEmojiButton = new MessageContainsEmojiButton(currentAccount, getContext(), resourcesProvider, sets, MessageContainsEmojiButton.REACTIONS_TYPE);
         messageContainsEmojiButton.checkWidth = false;
+        updateListBottomPadding();
     }
 
     private void updateHeight() {
@@ -396,7 +403,7 @@ public class ReactedUsersListView extends FrameLayout {
             if (count == 0) {
                 count = predictiveCount;
             }
-            int measuredHeight = AndroidUtilities.dp(ITEM_HEIGHT_DP * count);
+            int measuredHeight = AndroidUtilities.dp(ITEM_HEIGHT_DP * count) + listView.getPaddingBottom();
             if (messageContainsEmojiButton != null) {
                 measuredHeight += messageContainsEmojiButton.getMeasuredHeight() + AndroidUtilities.dp(8);
             }
@@ -428,16 +435,30 @@ public class ReactedUsersListView extends FrameLayout {
         return this;
     }
 
+    public ReactedUsersListView setBottomPadding(int padding) {
+        bottomPadding = padding;
+        updateListBottomPadding();
+        return this;
+    }
+
+    private void updateListBottomPadding() {
+        final int padding = messageContainsEmojiButton != null ? 0 : bottomPadding;
+        if (listView.getPaddingBottom() != padding) {
+            listView.setPadding(listView.getPaddingLeft(), listView.getPaddingTop(), listView.getPaddingRight(), padding);
+            listView.setClipToPadding(padding == 0);
+        }
+    }
+
     public interface OnHeightChangedListener {
         void onHeightChanged(ReactedUsersListView view, int newHeight);
     }
 
     public interface OnProfileSelectedListener {
-        void onProfileSelected(ReactedUsersListView view, long userId, TLRPC.MessagePeerReaction messagePeerReaction);
+        void onProfileSelected(ReactedUsersListView view, long userId, TLGen_MessagePeerReaction messagePeerReaction);
     }
 
     public interface OnCustomEmojiSelectedListener {
-        void showCustomEmojiAlert(ReactedUsersListView reactedUsersListView, ArrayList<TLRPC.InputStickerSet> stickerSets);
+        void showCustomEmojiAlert(ReactedUsersListView reactedUsersListView, ArrayList<TLGen_InputStickerSet> stickerSets);
     }
 
     public void setPredictiveCount(int predictiveCount) {
@@ -457,11 +478,16 @@ public class ReactedUsersListView extends FrameLayout {
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
             int maxWidth = 0;
             RecyclerListView listView = null;
+            int cap = MeasureSpec.getSize(widthMeasureSpec);
+            cap = cap > 0 ? Math.min(cap, AndroidUtilities.dp(280)) : AndroidUtilities.dp(280);
             if (!hasHeader) {
                 for (int k = 0; k < getChildCount(); k++) {
                     if (getChildAt(k) instanceof ReactedUsersListView) {
-                        listView = ((ReactedUsersListView) getChildAt(k)).listView;
-                        if (listView.getAdapter().getItemCount() == listView.getChildCount()) {
+                        ReactedUsersListView reactedView = (ReactedUsersListView) getChildAt(k);
+                        listView = reactedView.listView;
+                        maxWidth = Math.max(maxWidth, MenuUserListWidthHelper.measureReactedListWidth(
+                                reactedView.currentAccount, cap, reactedView.userReactions, reactedView.showReactionPreview));
+                        if (maxWidth == 0 && listView.getAdapter().getItemCount() == listView.getChildCount()) {
                             int count = listView.getChildCount();
                             for (int i = 0; i < count; i++) {
                                 listView.getChildAt(i).measure(MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(1000), MeasureSpec.UNSPECIFIED), heightMeasureSpec);
@@ -474,19 +500,7 @@ public class ReactedUsersListView extends FrameLayout {
                     }
                 }
             }
-            int size = MeasureSpec.getSize(widthMeasureSpec);
-            if (size < AndroidUtilities.dp(240)) {
-                size = AndroidUtilities.dp(240);
-            }
-            if (size > AndroidUtilities.dp(280)) {
-                size = AndroidUtilities.dp(280);
-            }
-            if (size < 0) {
-                size = 0;
-            }
-            if (maxWidth != 0 && maxWidth < size) {
-                size = maxWidth;
-            }
+            int size = MenuUserListWidthHelper.resolveReactedContainerWidth(widthMeasureSpec, hasHeader, maxWidth);
             if (listView != null) {
                 for (int i = 0; i < listView.getChildCount(); i++) {
                     listView.getChildAt(i).measure(MeasureSpec.makeMeasureSpec(size, MeasureSpec.EXACTLY), heightMeasureSpec);

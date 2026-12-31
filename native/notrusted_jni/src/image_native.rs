@@ -2343,3 +2343,125 @@ pub unsafe extern "system" fn Java_org_telegram_messenger_Utilities_drawReplyLin
     AndroidBitmap_unlockPixels(raw_env, bitmap.as_raw());
     JNI_TRUE
 }
+
+pub fn apply_multiply_rgba(
+    src: &[u8],
+    dst: &mut [u8],
+    width: u32,
+    height: u32,
+    in_stride: u32,
+    out_stride: u32,
+    factor: f32,
+) {
+    let f = factor.clamp(0.0, 1.0);
+    let mut lut = [0u8; 256];
+    for (i, slot) in lut.iter_mut().enumerate() {
+        *slot = (i as f32 * f + 0.5).min(255.0) as u8;
+    }
+    let w = width as usize;
+    let in_s = in_stride as usize;
+    let out_s = out_stride as usize;
+    for y in 0..height as usize {
+        let s_row = &src[y * in_s..y * in_s + w * 4];
+        let d_row = &mut dst[y * out_s..y * out_s + w * 4];
+        for x in 0..w {
+            let off = x * 4;
+            d_row[off] = lut[s_row[off] as usize];
+            d_row[off + 1] = lut[s_row[off + 1] as usize];
+            d_row[off + 2] = lut[s_row[off + 2] as usize];
+            d_row[off + 3] = 0xFF;
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_org_telegram_messenger_Utilities_applyMultiply<'local>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    input_bitmap: JObject<'local>,
+    output_bitmap: JObject<'local>,
+    factor: jni::sys::jfloat,
+) -> jboolean {
+    if input_bitmap.is_null()
+        || output_bitmap.is_null()
+        || env.is_same_object(&input_bitmap, &output_bitmap).unwrap_or(false)
+    {
+        return JNI_FALSE;
+    }
+    let raw_env = env.get_raw();
+    let mut in_info = AndroidBitmapInfo::default();
+    let mut out_info = AndroidBitmapInfo::default();
+    if AndroidBitmap_getInfo(raw_env, input_bitmap.as_raw(), &mut in_info)
+        != ANDROID_BITMAP_RESULT_SUCCESS
+        || AndroidBitmap_getInfo(raw_env, output_bitmap.as_raw(), &mut out_info)
+            != ANDROID_BITMAP_RESULT_SUCCESS
+    {
+        return JNI_FALSE;
+    }
+    if in_info.width != out_info.width
+        || in_info.height != out_info.height
+        || in_info.format != ANDROID_BITMAP_FORMAT_RGBA_8888
+        || out_info.format != ANDROID_BITMAP_FORMAT_RGBA_8888
+        || in_info.width == 0
+        || in_info.height == 0
+        || in_info.stride < in_info.width * 4
+        || out_info.stride < out_info.width * 4
+    {
+        return JNI_FALSE;
+    }
+
+    let mut in_ptr: *mut c_void = std::ptr::null_mut();
+    let mut out_ptr: *mut c_void = std::ptr::null_mut();
+    if AndroidBitmap_lockPixels(raw_env, input_bitmap.as_raw(), &mut in_ptr)
+        != ANDROID_BITMAP_RESULT_SUCCESS
+        || in_ptr.is_null()
+    {
+        return JNI_FALSE;
+    }
+    if AndroidBitmap_lockPixels(raw_env, output_bitmap.as_raw(), &mut out_ptr)
+        != ANDROID_BITMAP_RESULT_SUCCESS
+        || out_ptr.is_null()
+    {
+        AndroidBitmap_unlockPixels(raw_env, input_bitmap.as_raw());
+        return JNI_FALSE;
+    }
+
+    let in_slice = std::slice::from_raw_parts(
+        in_ptr as *const u8,
+        (in_info.height * in_info.stride) as usize,
+    );
+    let out_slice = std::slice::from_raw_parts_mut(
+        out_ptr as *mut u8,
+        (out_info.height * out_info.stride) as usize,
+    );
+    apply_multiply_rgba(
+        in_slice,
+        out_slice,
+        in_info.width,
+        in_info.height,
+        in_info.stride,
+        out_info.stride,
+        factor,
+    );
+
+    AndroidBitmap_unlockPixels(raw_env, output_bitmap.as_raw());
+    AndroidBitmap_unlockPixels(raw_env, input_bitmap.as_raw());
+    JNI_TRUE
+}
+
+#[cfg(test)]
+mod apply_multiply_tests {
+    use super::apply_multiply_rgba;
+
+    #[test]
+    fn test_apply_multiply_clamps_and_sets_opaque_alpha() {
+        let src = [200u8, 100, 10, 42, 255, 0, 50, 0];
+        let mut dst = [0u8; 8];
+        apply_multiply_rgba(&src, &mut dst, 2, 1, 8, 8, 0.5);
+        assert_eq!(dst, [100, 50, 5, 255, 128, 0, 25, 255]);
+        apply_multiply_rgba(&src, &mut dst, 2, 1, 8, 8, 2.0);
+        assert_eq!(dst, [200, 100, 10, 255, 255, 0, 50, 255]);
+        apply_multiply_rgba(&src, &mut dst, 2, 1, 8, 8, -1.0);
+        assert_eq!(dst, [0, 0, 0, 255, 0, 0, 0, 255]);
+    }
+}

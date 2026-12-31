@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 26,
-    "identityHash": "7f649e4fe5c484d5efde9f2e0c89fa0a",
+    "identityHash": "1a489c1b25dbc66a5e5d9e38c23277c5",
     "entities": [
       {
         "tableName": "EditedMessage",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`fakeId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `userId` INTEGER NOT NULL, `dialogId` INTEGER NOT NULL, `groupedId` INTEGER NOT NULL, `peerId` INTEGER NOT NULL, `fromId` INTEGER NOT NULL, `topicId` INTEGER NOT NULL, `messageId` INTEGER NOT NULL, `date` INTEGER NOT NULL, `flags` INTEGER NOT NULL, `editDate` INTEGER NOT NULL, `views` INTEGER NOT NULL, `forwards` INTEGER NOT NULL, `fwdFlags` INTEGER NOT NULL, `fwdFromId` INTEGER NOT NULL, `fwdName` TEXT, `fwdDate` INTEGER NOT NULL, `fwdPostAuthor` TEXT, `replyFlags` INTEGER NOT NULL, `replyMessageId` INTEGER NOT NULL, `replyPeerId` INTEGER NOT NULL, `replyTopId` INTEGER NOT NULL, `replyForumTopic` INTEGER NOT NULL, `replyQuote` INTEGER NOT NULL, `replyQuoteText` TEXT, `replyQuoteEntities` BLOB, `replyFromSerialized` BLOB, `entityCreateDate` INTEGER NOT NULL, `text` TEXT, `textEntities` BLOB, `mediaPath` TEXT, `hqThumbPath` TEXT, `documentType` INTEGER NOT NULL, `documentSerialized` BLOB, `thumbsSerialized` BLOB, `documentAttributesSerialized` BLOB, `mimeType` TEXT, `replyMarkupSerialized` BLOB)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`fakeId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `userId` INTEGER NOT NULL, `dialogId` INTEGER NOT NULL, `groupedId` INTEGER NOT NULL, `peerId` INTEGER NOT NULL, `fromId` INTEGER NOT NULL, `topicId` INTEGER NOT NULL, `messageId` INTEGER NOT NULL, `date` INTEGER NOT NULL, `flags` INTEGER NOT NULL, `editDate` INTEGER NOT NULL, `views` INTEGER NOT NULL, `fwdFlags` INTEGER NOT NULL, `fwdFromId` INTEGER NOT NULL, `fwdName` TEXT, `fwdDate` INTEGER NOT NULL, `fwdPostAuthor` TEXT, `replyFlags` INTEGER NOT NULL, `replyMessageId` INTEGER NOT NULL, `replyPeerId` INTEGER NOT NULL, `replyTopId` INTEGER NOT NULL, `replyForumTopic` INTEGER NOT NULL, `replySerialized` BLOB, `entityCreateDate` INTEGER NOT NULL, `text` TEXT, `textEntities` BLOB, `mediaPath` TEXT, `hqThumbPath` TEXT, `documentType` INTEGER NOT NULL, `documentSerialized` BLOB, `thumbsSerialized` BLOB, `documentAttributesSerialized` BLOB, `mimeType` TEXT)",
         "fields": [
           {
             "fieldPath": "fakeId",
@@ -81,12 +81,6 @@
             "notNull": true
           },
           {
-            "fieldPath": "forwards",
-            "columnName": "forwards",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
             "fieldPath": "fwdFlags",
             "columnName": "fwdFlags",
             "affinity": "INTEGER",
@@ -101,7 +95,8 @@
           {
             "fieldPath": "fwdName",
             "columnName": "fwdName",
-            "affinity": "TEXT"
+            "affinity": "TEXT",
+            "notNull": false
           },
           {
             "fieldPath": "fwdDate",
@@ -112,7 +107,8 @@
           {
             "fieldPath": "fwdPostAuthor",
             "columnName": "fwdPostAuthor",
-            "affinity": "TEXT"
+            "affinity": "TEXT",
+            "notNull": false
           },
           {
             "fieldPath": "replyFlags",
@@ -145,25 +141,10 @@
             "notNull": true
           },
           {
-            "fieldPath": "replyQuote",
-            "columnName": "replyQuote",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "replyQuoteText",
-            "columnName": "replyQuoteText",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "replyQuoteEntities",
-            "columnName": "replyQuoteEntities",
-            "affinity": "BLOB"
-          },
-          {
-            "fieldPath": "replyFromSerialized",
-            "columnName": "replyFromSerialized",
-            "affinity": "BLOB"
+            "fieldPath": "replySerialized",
+            "columnName": "replySerialized",
+            "affinity": "BLOB",
+            "notNull": false
           },
           {
             "fieldPath": "entityCreateDate",
@@ -174,22 +155,26 @@
           {
             "fieldPath": "text",
             "columnName": "text",
-            "affinity": "TEXT"
+            "affinity": "TEXT",
+            "notNull": false
           },
           {
             "fieldPath": "textEntities",
             "columnName": "textEntities",
-            "affinity": "BLOB"
+            "affinity": "BLOB",
+            "notNull": false
           },
           {
             "fieldPath": "mediaPath",
             "columnName": "mediaPath",
-            "affinity": "TEXT"
+            "affinity": "TEXT",
+            "notNull": false
           },
           {
             "fieldPath": "hqThumbPath",
             "columnName": "hqThumbPath",
-            "affinity": "TEXT"
+            "affinity": "TEXT",
+            "notNull": false
           },
           {
             "fieldPath": "documentType",
@@ -200,27 +185,26 @@
           {
             "fieldPath": "documentSerialized",
             "columnName": "documentSerialized",
-            "affinity": "BLOB"
+            "affinity": "BLOB",
+            "notNull": false
           },
           {
             "fieldPath": "thumbsSerialized",
             "columnName": "thumbsSerialized",
-            "affinity": "BLOB"
+            "affinity": "BLOB",
+            "notNull": false
           },
           {
             "fieldPath": "documentAttributesSerialized",
             "columnName": "documentAttributesSerialized",
-            "affinity": "BLOB"
+            "affinity": "BLOB",
+            "notNull": false
           },
           {
             "fieldPath": "mimeType",
             "columnName": "mimeType",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "replyMarkupSerialized",
-            "columnName": "replyMarkupSerialized",
-            "affinity": "BLOB"
+            "affinity": "TEXT",
+            "notNull": false
           }
         ],
         "primaryKey": {
@@ -229,44 +213,12 @@
             "fakeId"
           ]
         },
-        "indices": [
-          {
-            "name": "index_EditedMessage_userId_dialogId_messageId_entityCreateDate",
-            "unique": false,
-            "columnNames": [
-              "userId",
-              "dialogId",
-              "messageId",
-              "entityCreateDate"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_EditedMessage_userId_dialogId_messageId_entityCreateDate` ON `${TABLE_NAME}` (`userId`, `dialogId`, `messageId`, `entityCreateDate`)"
-          },
-          {
-            "name": "index_EditedMessage_userId_entityCreateDate",
-            "unique": false,
-            "columnNames": [
-              "userId",
-              "entityCreateDate"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_EditedMessage_userId_entityCreateDate` ON `${TABLE_NAME}` (`userId`, `entityCreateDate`)"
-          },
-          {
-            "name": "index_EditedMessage_dialogId_messageId",
-            "unique": false,
-            "columnNames": [
-              "dialogId",
-              "messageId"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_EditedMessage_dialogId_messageId` ON `${TABLE_NAME}` (`dialogId`, `messageId`)"
-          }
-        ]
+        "indices": [],
+        "foreignKeys": []
       },
       {
         "tableName": "DeletedMessage",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`fakeId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `userId` INTEGER NOT NULL, `dialogId` INTEGER NOT NULL, `groupedId` INTEGER NOT NULL, `peerId` INTEGER NOT NULL, `fromId` INTEGER NOT NULL, `topicId` INTEGER NOT NULL, `messageId` INTEGER NOT NULL, `date` INTEGER NOT NULL, `flags` INTEGER NOT NULL, `editDate` INTEGER NOT NULL, `views` INTEGER NOT NULL, `forwards` INTEGER NOT NULL, `fwdFlags` INTEGER NOT NULL, `fwdFromId` INTEGER NOT NULL, `fwdName` TEXT, `fwdDate` INTEGER NOT NULL, `fwdPostAuthor` TEXT, `replyFlags` INTEGER NOT NULL, `replyMessageId` INTEGER NOT NULL, `replyPeerId` INTEGER NOT NULL, `replyTopId` INTEGER NOT NULL, `replyForumTopic` INTEGER NOT NULL, `replyQuote` INTEGER NOT NULL, `replyQuoteText` TEXT, `replyQuoteEntities` BLOB, `replyFromSerialized` BLOB, `entityCreateDate` INTEGER NOT NULL, `text` TEXT, `textEntities` BLOB, `mediaPath` TEXT, `hqThumbPath` TEXT, `documentType` INTEGER NOT NULL, `documentSerialized` BLOB, `thumbsSerialized` BLOB, `documentAttributesSerialized` BLOB, `mimeType` TEXT, `replyMarkupSerialized` BLOB)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`fakeId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `userId` INTEGER NOT NULL, `dialogId` INTEGER NOT NULL, `groupedId` INTEGER NOT NULL, `peerId` INTEGER NOT NULL, `fromId` INTEGER NOT NULL, `topicId` INTEGER NOT NULL, `messageId` INTEGER NOT NULL, `date` INTEGER NOT NULL, `flags` INTEGER NOT NULL, `editDate` INTEGER NOT NULL, `views` INTEGER NOT NULL, `fwdFlags` INTEGER NOT NULL, `fwdFromId` INTEGER NOT NULL, `fwdName` TEXT, `fwdDate` INTEGER NOT NULL, `fwdPostAuthor` TEXT, `replyFlags` INTEGER NOT NULL, `replyMessageId` INTEGER NOT NULL, `replyPeerId` INTEGER NOT NULL, `replyTopId` INTEGER NOT NULL, `replyForumTopic` INTEGER NOT NULL, `replySerialized` BLOB, `entityCreateDate` INTEGER NOT NULL, `text` TEXT, `textEntities` BLOB, `mediaPath` TEXT, `hqThumbPath` TEXT, `documentType` INTEGER NOT NULL, `documentSerialized` BLOB, `thumbsSerialized` BLOB, `documentAttributesSerialized` BLOB, `mimeType` TEXT)",
         "fields": [
           {
             "fieldPath": "fakeId",
@@ -341,12 +293,6 @@
             "notNull": true
           },
           {
-            "fieldPath": "forwards",
-            "columnName": "forwards",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
             "fieldPath": "fwdFlags",
             "columnName": "fwdFlags",
             "affinity": "INTEGER",
@@ -361,7 +307,8 @@
           {
             "fieldPath": "fwdName",
             "columnName": "fwdName",
-            "affinity": "TEXT"
+            "affinity": "TEXT",
+            "notNull": false
           },
           {
             "fieldPath": "fwdDate",
@@ -372,7 +319,8 @@
           {
             "fieldPath": "fwdPostAuthor",
             "columnName": "fwdPostAuthor",
-            "affinity": "TEXT"
+            "affinity": "TEXT",
+            "notNull": false
           },
           {
             "fieldPath": "replyFlags",
@@ -405,25 +353,10 @@
             "notNull": true
           },
           {
-            "fieldPath": "replyQuote",
-            "columnName": "replyQuote",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "replyQuoteText",
-            "columnName": "replyQuoteText",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "replyQuoteEntities",
-            "columnName": "replyQuoteEntities",
-            "affinity": "BLOB"
-          },
-          {
-            "fieldPath": "replyFromSerialized",
-            "columnName": "replyFromSerialized",
-            "affinity": "BLOB"
+            "fieldPath": "replySerialized",
+            "columnName": "replySerialized",
+            "affinity": "BLOB",
+            "notNull": false
           },
           {
             "fieldPath": "entityCreateDate",
@@ -434,22 +367,26 @@
           {
             "fieldPath": "text",
             "columnName": "text",
-            "affinity": "TEXT"
+            "affinity": "TEXT",
+            "notNull": false
           },
           {
             "fieldPath": "textEntities",
             "columnName": "textEntities",
-            "affinity": "BLOB"
+            "affinity": "BLOB",
+            "notNull": false
           },
           {
             "fieldPath": "mediaPath",
             "columnName": "mediaPath",
-            "affinity": "TEXT"
+            "affinity": "TEXT",
+            "notNull": false
           },
           {
             "fieldPath": "hqThumbPath",
             "columnName": "hqThumbPath",
-            "affinity": "TEXT"
+            "affinity": "TEXT",
+            "notNull": false
           },
           {
             "fieldPath": "documentType",
@@ -460,27 +397,26 @@
           {
             "fieldPath": "documentSerialized",
             "columnName": "documentSerialized",
-            "affinity": "BLOB"
+            "affinity": "BLOB",
+            "notNull": false
           },
           {
             "fieldPath": "thumbsSerialized",
             "columnName": "thumbsSerialized",
-            "affinity": "BLOB"
+            "affinity": "BLOB",
+            "notNull": false
           },
           {
             "fieldPath": "documentAttributesSerialized",
             "columnName": "documentAttributesSerialized",
-            "affinity": "BLOB"
+            "affinity": "BLOB",
+            "notNull": false
           },
           {
             "fieldPath": "mimeType",
             "columnName": "mimeType",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "replyMarkupSerialized",
-            "columnName": "replyMarkupSerialized",
-            "affinity": "BLOB"
+            "affinity": "TEXT",
+            "notNull": false
           }
         ],
         "primaryKey": {
@@ -489,64 +425,8 @@
             "fakeId"
           ]
         },
-        "indices": [
-          {
-            "name": "index_DeletedMessage_userId_dialogId_messageId",
-            "unique": false,
-            "columnNames": [
-              "userId",
-              "dialogId",
-              "messageId"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_DeletedMessage_userId_dialogId_messageId` ON `${TABLE_NAME}` (`userId`, `dialogId`, `messageId`)"
-          },
-          {
-            "name": "index_DeletedMessage_userId_dialogId_topicId_messageId",
-            "unique": false,
-            "columnNames": [
-              "userId",
-              "dialogId",
-              "topicId",
-              "messageId"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_DeletedMessage_userId_dialogId_topicId_messageId` ON `${TABLE_NAME}` (`userId`, `dialogId`, `topicId`, `messageId`)"
-          },
-          {
-            "name": "index_DeletedMessage_userId_dialogId_replyMessageId_messageId",
-            "unique": false,
-            "columnNames": [
-              "userId",
-              "dialogId",
-              "replyMessageId",
-              "messageId"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_DeletedMessage_userId_dialogId_replyMessageId_messageId` ON `${TABLE_NAME}` (`userId`, `dialogId`, `replyMessageId`, `messageId`)"
-          },
-          {
-            "name": "index_DeletedMessage_userId_dialogId_groupedId_messageId",
-            "unique": false,
-            "columnNames": [
-              "userId",
-              "dialogId",
-              "groupedId",
-              "messageId"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_DeletedMessage_userId_dialogId_groupedId_messageId` ON `${TABLE_NAME}` (`userId`, `dialogId`, `groupedId`, `messageId`)"
-          },
-          {
-            "name": "index_DeletedMessage_dialogId",
-            "unique": false,
-            "columnNames": [
-              "dialogId"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_DeletedMessage_dialogId` ON `${TABLE_NAME}` (`dialogId`)"
-          }
-        ]
+        "indices": [],
+        "foreignKeys": []
       },
       {
         "tableName": "DeletedMessageReaction",
@@ -567,7 +447,8 @@
           {
             "fieldPath": "emoticon",
             "columnName": "emoticon",
-            "affinity": "TEXT"
+            "affinity": "TEXT",
+            "notNull": false
           },
           {
             "fieldPath": "documentId",
@@ -600,22 +481,19 @@
             "fakeReactionId"
           ]
         },
-        "indices": [
-          {
-            "name": "index_DeletedMessageReaction_deletedMessageId",
-            "unique": false,
-            "columnNames": [
-              "deletedMessageId"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_DeletedMessageReaction_deletedMessageId` ON `${TABLE_NAME}` (`deletedMessageId`)"
-          }
-        ]
+        "indices": [],
+        "foreignKeys": []
       },
       {
-        "tableName": "LastSeenEntity",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`userId` INTEGER NOT NULL, `lastSeen` INTEGER NOT NULL, PRIMARY KEY(`userId`))",
+        "tableName": "DeletedDialog",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`fakeId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `userId` INTEGER NOT NULL, `dialogId` INTEGER NOT NULL, `peerId` INTEGER NOT NULL, `topMessage` INTEGER NOT NULL, `lastMessageDate` INTEGER NOT NULL, `flags` INTEGER NOT NULL, `entityCreateDate` INTEGER NOT NULL)",
         "fields": [
+          {
+            "fieldPath": "fakeId",
+            "columnName": "fakeId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
           {
             "fieldPath": "userId",
             "columnName": "userId",
@@ -623,23 +501,132 @@
             "notNull": true
           },
           {
-            "fieldPath": "lastSeen",
-            "columnName": "lastSeen",
+            "fieldPath": "dialogId",
+            "columnName": "dialogId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "peerId",
+            "columnName": "peerId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "topMessage",
+            "columnName": "topMessage",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastMessageDate",
+            "columnName": "lastMessageDate",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "flags",
+            "columnName": "flags",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "entityCreateDate",
+            "columnName": "entityCreateDate",
             "affinity": "INTEGER",
             "notNull": true
           }
         ],
         "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "fakeId"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "RegexFilter",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` BLOB NOT NULL, `text` TEXT, `enabled` INTEGER NOT NULL, `caseInsensitive` INTEGER NOT NULL, `dialogId` INTEGER, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "text",
+            "columnName": "text",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "enabled",
+            "columnName": "enabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "caseInsensitive",
+            "columnName": "caseInsensitive",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dialogId",
+            "columnName": "dialogId",
+            "affinity": "INTEGER",
+            "notNull": false
+          }
+        ],
+        "primaryKey": {
           "autoGenerate": false,
           "columnNames": [
-            "userId"
+            "id"
           ]
-        }
+        },
+        "indices": [],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "RegexFilterGlobalExclusion",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`fakeId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `dialogId` INTEGER NOT NULL, `filterId` BLOB)",
+        "fields": [
+          {
+            "fieldPath": "fakeId",
+            "columnName": "fakeId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dialogId",
+            "columnName": "dialogId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "filterId",
+            "columnName": "filterId",
+            "affinity": "BLOB",
+            "notNull": false
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "fakeId"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": []
       }
     ],
+    "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '7f649e4fe5c484d5efde9f2e0c89fa0a')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '1a489c1b25dbc66a5e5d9e38c23277c5')"
     ]
   }
 }

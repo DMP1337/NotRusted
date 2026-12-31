@@ -54,31 +54,31 @@ class PyMethodReplacement : XC_MethodReplacement, AutoCloseable {
     }
 
     override fun replaceHookedMethod(param: MethodHookParam): Any? {
-        val controller = PluginsController.getInstance()
-        if (disabled || !controller.isPluginActive(pluginId)) {
-            return try {
-                XposedBridge.invokeOriginalMethod(param.method, param.thisObject, param.args)
-            } catch (e: InvocationTargetException) {
-                throw e.targetException ?: e
-            }
+        if (disabled || !PluginsController.getInstance().isPluginActive(pluginId)) {
+            return invokeOriginal(param)
         }
 
         var pyResult: PyObject? = null
         var javaResult: Any? = null
-        val watchdog = controller.watchdog
-        watchdog.notePluginEnter(pluginId)
         return try {
             pyResult = replaceHook.call(param)
             javaResult = pyResult?.toJava(Any::class.java)
             javaResult
         } catch (t: Throwable) {
             handleHookError(t)
-            null
+            invokeOriginal(param)
         } finally {
-            watchdog.notePluginExit(pluginId)
             if (!PyObjectUtils.isSharedValue(javaResult)) {
                 PyObjectUtils.closeSafely(pyResult)
             }
+        }
+    }
+
+    private fun invokeOriginal(param: MethodHookParam): Any? {
+        return try {
+            XposedBridge.invokeOriginalMethod(param.method, param.thisObject, param.args)
+        } catch (e: InvocationTargetException) {
+            throw e.targetException ?: e
         }
     }
 
@@ -95,10 +95,6 @@ class PyMethodReplacement : XC_MethodReplacement, AutoCloseable {
         if (t is PyException && t.message != null && t.message!!.contains("closed")) {
             disabled = true
             FileLog.e("Attempted to call a closed PyObject callback in $pluginId")
-            return
-        }
-        if (t is SecurityException || (t is PyException && t.message?.startsWith("PermissionError:") == true)) {
-            FileLog.w("Plugin '$pluginId' permission denied in replaceHookedMethod: ${t.message}")
             return
         }
         FileLog.e("Plugin '$pluginId' crashed in replaceHookedMethod: ${t.message}", t)

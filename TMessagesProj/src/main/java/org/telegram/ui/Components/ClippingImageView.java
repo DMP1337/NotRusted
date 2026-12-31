@@ -20,6 +20,7 @@ import android.graphics.Shader;
 import androidx.annotation.Keep;
 import android.view.View;
 
+import com.radolyn.ayugram.AyuConfig;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageReceiver;
@@ -121,6 +122,11 @@ public class ClippingImageView extends View {
         }
         if (fade) {
             setAlpha(in ? progress : 1 - progress);
+        }
+        if (AyuConfig.getSemiTransparentDeletedMessages()) {
+            if (animationValues[0].length > 13) {
+                setAlpha(animationValues[0][13] + (animationValues[1][13] - animationValues[0][13]) * animationProgress);
+            }
         }
         invalidate();
     }

@@ -149,11 +149,14 @@ import com.android.internal.telephony.ITelephony;
 import com.google.android.gms.auth.api.phone.SmsRetriever;
 import com.google.android.gms.auth.api.phone.SmsRetrieverClient;
 import com.google.android.gms.tasks.Task;
+import com.radolyn.ayugram.AyuConstants;
 
 import com.exteragram.messenger.DividerStyle;
 import com.exteragram.messenger.ExteraConfig;
+import com.exteragram.messenger.FontMode;
 import com.exteragram.messenger.pdf.ui.PdfViewerActivity;
 import com.exteragram.messenger.proxy.ProxyController;
+import com.exteragram.messenger.utils.system.SystemUtils;
 import com.exteragram.messenger.utils.ui.FontUtils;
 import com.exteragram.messenger.utils.ui.TabletSplitUiHelper;
 
@@ -165,6 +168,7 @@ import org.telegram.messenger.utils.DebugRecordingCanvas;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
@@ -183,8 +187,7 @@ import org.telegram.ui.Components.ForegroundColorSpanThemable;
 import org.telegram.ui.Components.ForegroundDetector;
 import org.telegram.ui.Components.HideViewAfterAnimation;
 import org.telegram.ui.Components.LayoutHelper;
-import org.telegram.ui.Components.MotionBackgroundDrawable;
-import org.telegram.ui.Components.PipRoundVideoView;
+import org.telegram.utils.wallpaper.drawable.MotionBackgroundDrawable;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.ShareAlert;
 import org.telegram.ui.Components.TableView;
@@ -200,6 +203,7 @@ import org.telegram.ui.Stories.StoryMediaAreasView;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 import org.telegram.ui.ThemePreviewActivity;
 import org.telegram.ui.WallpapersListActivity;
+import org.telegram.utils.pip.PipCoordinator;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -275,7 +279,7 @@ public class AndroidUtilities {
 
     public static Typeface bold() {
         if (mediumTypeface == null) {
-            if (SharedConfig.useSystemBoldFont && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            if (SharedConfig.useSystemBoldFont && ExteraConfig.getFontMode() == FontMode.BUILT_IN && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 mediumTypeface = FontUtils.getSystemTypeface(TYPEFACE_ROBOTO_MEDIUM);
             } else {
                 mediumTypeface = getTypeface(TYPEFACE_ROBOTO_MEDIUM);
@@ -519,7 +523,7 @@ public class AndroidUtilities {
                     }
                     sub = str.subSequence(charOf, str.length());
                 }
-                return SpannableStringBuilder.valueOf("...").append(sub);
+                return SpannableStringBuilder.valueOf("\u2026").append(sub);
             }
         } catch (Exception e) {
             FileLog.e(e);
@@ -968,7 +972,7 @@ public class AndroidUtilities {
                     String contactUri = intent.getStringExtra("com.google.android.voicesearch.extra.RECIPIENT_CONTACT_URI");
                     String id = intent.getStringExtra("com.google.android.voicesearch.extra.RECIPIENT_CONTACT_CHAT_ID");
                     long uid = Long.parseLong(id);
-                    TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(uid);
+                    TLGen_User user = MessagesController.getInstance(currentAccount).getUser(uid);
                     if (user == null) {
                         user = MessagesStorage.getInstance(currentAccount).getUserSync(uid);
                         if (user != null) {
@@ -1132,6 +1136,23 @@ public class AndroidUtilities {
         return AndroidUtilities.computePerceivedBrightness(color) < 0.721f;
     }
 
+    private static volatile android.os.Handler pixelCopyHandler;
+
+    private static android.os.Handler getPixelCopyHandler() {
+        android.os.Handler handler = pixelCopyHandler;
+        if (handler == null) {
+            synchronized (AndroidUtilities.class) {
+                handler = pixelCopyHandler;
+                if (handler == null) {
+                    android.os.HandlerThread thread = new android.os.HandlerThread("pixelCopyThread");
+                    thread.start();
+                    handler = pixelCopyHandler = new android.os.Handler(thread.getLooper());
+                }
+            }
+        }
+        return handler;
+    }
+
     @RequiresApi(api = Build.VERSION_CODES.N)
     public static void getBitmapFromSurface(SurfaceView surfaceView, Bitmap surfaceBitmap) {
         if (surfaceView == null || !surfaceView.getHolder().getSurface().isValid()) {
@@ -1140,9 +1161,9 @@ public class AndroidUtilities {
         CountDownLatch countDownLatch = new CountDownLatch(1);
         PixelCopy.request(surfaceView, surfaceBitmap, copyResult -> {
             countDownLatch.countDown();
-        }, Utilities.searchQueue.getHandlerSync());
+        }, getPixelCopyHandler());
         try {
-            countDownLatch.await();
+            countDownLatch.await(1, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             e.printStackTrace();
         }
@@ -1166,9 +1187,9 @@ public class AndroidUtilities {
         CountDownLatch countDownLatch = new CountDownLatch(1);
         PixelCopy.request(surface, surfaceBitmap, copyResult -> {
             countDownLatch.countDown();
-        }, Utilities.searchQueue.getHandlerSync());
+        }, getPixelCopyHandler());
         try {
-            countDownLatch.await();
+            countDownLatch.await(1, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             e.printStackTrace();
         }
@@ -1187,17 +1208,20 @@ public class AndroidUtilities {
         PixelCopy.request(window, bitmap, copyResult -> {
             success[0] = copyResult == PixelCopy.SUCCESS;
             countDownLatch.countDown();
-        }, Utilities.searchQueue.getHandlerSync());
+        }, getPixelCopyHandler());
+        boolean finished = false;
         try {
-            countDownLatch.await();
+            finished = countDownLatch.await(1, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             e.printStackTrace();
         }
 
-        if (success[0]) {
+        if (finished && success[0]) {
             return bitmap;
         } else {
-            bitmap.recycle();
+            if (finished) {
+                bitmap.recycle();
+            }
             return null;
         }
     }
@@ -2002,7 +2026,35 @@ public class AndroidUtilities {
         if (pathString.endsWith(".attheme")) {
             return false;
         }
-        return pathString.toLowerCase().contains("/data/data/" + ApplicationLoader.applicationContext.getPackageName());
+        return InternalPathGuard.isPrivatePath(pathString, getAppDataRoots());
+    }
+
+    private static volatile List<String> appDataRoots;
+
+    private static List<String> getAppDataRoots() {
+        List<String> roots = appDataRoots;
+        if (roots != null) {
+            return roots;
+        }
+        ArrayList<String> result = new ArrayList<>();
+        String packageName = ApplicationLoader.applicationContext.getPackageName();
+        int userId = android.os.Process.myUid() / 100000;
+        result.add("/data/data/" + packageName);
+        result.add("/data/user/" + userId + "/" + packageName);
+        result.add("/data/user_de/" + userId + "/" + packageName);
+        try {
+            android.content.pm.ApplicationInfo info = ApplicationLoader.applicationContext.getApplicationInfo();
+            if (info.dataDir != null) {
+                result.add(info.dataDir);
+            }
+            if (Build.VERSION.SDK_INT >= 24 && info.deviceProtectedDataDir != null) {
+                result.add(info.deviceProtectedDataDir);
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+        appDataRoots = result;
+        return result;
     }
 
     @SuppressLint("WrongConstant")
@@ -2347,8 +2399,8 @@ public class AndroidUtilities {
         return new byte[0];
     }
 
-    public static ArrayList<TLRPC.User> loadVCardFromStream(Uri uri, int currentAccount, boolean asset, ArrayList<VcardItem> items, String name) {
-        ArrayList<TLRPC.User> result = null;
+    public static ArrayList<TLGen_User> loadVCardFromStream(Uri uri, int currentAccount, boolean asset, ArrayList<VcardItem> items, String name) {
+        ArrayList<TLGen_User> result = null;
         try {
             InputStream stream;
             if (asset) {
@@ -2505,12 +2557,12 @@ public class AndroidUtilities {
                             break;
                         }
                     }
-                    TLRPC.User user = new TLRPC.TL_userContact_old2();
+                    TLGen_User user = new TLRPC.TL_userContact_old2();
                     user.phone = phoneToUse;
                     user.first_name = vcardData.name;
                     user.last_name = "";
                     user.id = 0;
-                    TLRPC.RestrictionReason reason = new TLRPC.RestrictionReason();
+                    TLGen_RestrictionReason reason = new TLGen_RestrictionReason();
                     reason.text = vcardData.vcard.toString();
                     reason.platform = "";
                     reason.reason = "";
@@ -2527,11 +2579,7 @@ public class AndroidUtilities {
     public static Typeface getTypeface(String assetPath) {
         return typefaceCache.computeIfAbsent(assetPath, path -> {
             try {
-                if (!ExteraConfig.getUseSystemFonts()) {
-                    return FontUtils.getFontFromAssets(path);
-                }
-                var systemTypeface = FontUtils.getSystemTypeface(path);
-                return systemTypeface != null ? systemTypeface : FontUtils.getFontFromAssets(path);
+                return FontUtils.resolveTypeface(path);
             } catch (Exception e) {
                 FileLog.e("Could not get typeface '" + path + "' because " + e.getMessage());
                 return null;
@@ -2559,6 +2607,7 @@ public class AndroidUtilities {
             waitingForSms = value;
             try {
                 if (waitingForSms) {
+                    SmsReceiver.onRetrieverStart();
                     SmsRetrieverClient client = SmsRetriever.getClient(ApplicationLoader.applicationContext);
                     Task<Void> task = client.startSmsRetriever();
                     task.addOnSuccessListener(aVoid -> {
@@ -2566,9 +2615,11 @@ public class AndroidUtilities {
                             FileLog.d("sms listener registered");
                         }
                     });
+                    task.addOnFailureListener(SmsReceiver::onRetrieverError);
                 }
             } catch (Throwable e) {
                 FileLog.e(e);
+                SmsReceiver.onRetrieverError(e);
             }
         }
     }
@@ -3726,6 +3777,7 @@ public class AndroidUtilities {
             android.content.ClipboardManager clipboard = (android.content.ClipboardManager) ApplicationLoader.applicationContext.getSystemService(Context.CLIPBOARD_SERVICE);
             android.content.ClipData clip = android.content.ClipData.newHtmlText("label", plain, html);
             clipboard.setPrimaryClip(clip);
+            SystemUtils.rememberCopiedHtml(clipboard, plain, html);
             return true;
         } catch (Exception e) {
             FileLog.e(e);
@@ -3738,12 +3790,15 @@ public class AndroidUtilities {
             android.content.ClipboardManager clipboard = (android.content.ClipboardManager) ApplicationLoader.applicationContext.getSystemService(Context.CLIPBOARD_SERVICE);
 
             if (str instanceof Spanned) {
-                android.content.ClipData clip = android.content.ClipData.newHtmlText("label", str, CustomHtml.toHtml((Spanned) str));
+                String html = CustomHtml.toHtml((Spanned) str);
+                android.content.ClipData clip = android.content.ClipData.newHtmlText("label", str, html);
                 clipboard.setPrimaryClip(clip);
+                SystemUtils.rememberCopiedHtml(clipboard, str, html);
                 return true;
             } else {
                 android.content.ClipData clip = android.content.ClipData.newPlainText("label", str);
                 clipboard.setPrimaryClip(clip);
+                SystemUtils.clearCopiedHtml();
                 return true;
             }
         } catch (Exception e) {
@@ -3790,7 +3845,7 @@ public class AndroidUtilities {
         }
         File storageDir = null;
         if (Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState())) {
-            storageDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "exteraGram");
+            storageDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), AyuConstants.APP_NAME);
             if (!storageDir.mkdirs()) {
                 if (!storageDir.exists()) {
                     if (BuildVars.LOGS_ENABLED) {
@@ -5097,8 +5152,8 @@ public class AndroidUtilities {
 
     public static String getWallPaperUrl(Object object) {
         String link;
-        if (object instanceof TLRPC.TL_wallPaper) {
-            TLRPC.TL_wallPaper wallPaper = (TLRPC.TL_wallPaper) object;
+        if (object instanceof TLGen_WallPaper_wallPaper) {
+            TLGen_WallPaper_wallPaper wallPaper = (TLGen_WallPaper_wallPaper) object;
             link = "https://" + MessagesController.getInstance(UserConfig.selectedAccount).linkPrefix + "/bg/" + wallPaper.slug;
             StringBuilder modes = new StringBuilder();
             if (wallPaper.settings != null) {
@@ -5376,40 +5431,6 @@ public class AndroidUtilities {
 
     public static File getSharingDirectory() {
         return new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), "sharing/");
-    }
-
-    public static String getCertificateSHA256Fingerprint() {
-        PackageManager pm = ApplicationLoader.applicationContext.getPackageManager();
-        String packageName = ApplicationLoader.applicationContext.getPackageName();
-        try {
-            PackageInfo packageInfo = pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES);
-            Signature[] signatures = packageInfo.signatures;
-            byte[] cert = signatures[0].toByteArray();
-            InputStream input = new ByteArrayInputStream(cert);
-            CertificateFactory cf = CertificateFactory.getInstance("X509");
-            X509Certificate c = (X509Certificate) cf.generateCertificate(input);
-            return Utilities.bytesToHex(Utilities.computeSHA256(c.getEncoded()));
-        } catch (Throwable ignore) {
-
-        }
-        return "";
-    }
-
-    public static String getCertificateSHA1Fingerprint() {
-        PackageManager pm = ApplicationLoader.applicationContext.getPackageManager();
-        String packageName = ApplicationLoader.applicationContext.getPackageName();
-        try {
-            PackageInfo packageInfo = pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES);
-            Signature[] signatures = packageInfo.signatures;
-            byte[] cert = signatures[0].toByteArray();
-            InputStream input = new ByteArrayInputStream(cert);
-            CertificateFactory cf = CertificateFactory.getInstance("X509");
-            X509Certificate c = (X509Certificate) cf.generateCertificate(input);
-            return Utilities.bytesToHex(Utilities.computeSHA1(c.getEncoded()));
-        } catch (Throwable ignore) {
-
-        }
-        return "";
     }
 
     private static final char[] characters = new char[]{' ', ' ', '!', '"', '#', '%', '&', '\'', '(', ')', '*', ',', '-', '.', '/', ':', ';', '?', '@', '[', '\\', ']', '_', '{', '}', '¡', '§', '«', '¶', '·', '»', '¿', ';', '·', '՚', '՛', '՜', '՝', '՞', '՟', '։', '֊', '־', '׀', '׃', '׆', '׳', '״', '؉', '؊', '،', '؍', '؛', '؞', '؟', '٪', '٫', '٬', '٭', '۔', '܀', '܁', '܂', '܃', '܄', '܅', '܆', '܇', '܈', '܉', '܊', '܋', '܌', '܍', '߷', '߸', '߹', '࠰', '࠱', '࠲', '࠳', '࠴', '࠵', '࠶', '࠷', '࠸', '࠹', '࠺', '࠻', '࠼', '࠽', '࠾', '࡞', '।', '॥', '॰', '৽', '੶', '૰', '౷', '಄', '෴', '๏', '๚', '๛', '༄', '༅', '༆', '༇', '༈', '༉', '༊', '་', '༌', '།', '༎', '༏', '༐', '༑', '༒', '༔', '༺', '༻', '༼', '༽', '྅', '࿐', '࿑', '࿒', '࿓', '࿔', '࿙', '࿚', '၊', '။', '၌', '၍', '၎', '၏', '჻', '፠', '፡', '።', '፣', '፤', '፥', '፦', '፧', '፨', '᐀', '᙮', '᚛', '᚜', '᛫', '᛬', '᛭', '᜵', '᜶', '។', '៕', '៖', '៘', '៙', '៚', '᠀', '᠁', '᠂', '᠃', '᠄', '᠅', '᠆', '᠇', '᠈', '᠉', '᠊', '᥄', '᥅', '᨞', '᨟', '᪠', '᪡', '᪢', '᪣', '᪤', '᪥', '᪦', '᪨', '᪩', '᪪', '᪫', '᪬', '᪭', '᭚', '᭛', '᭜', '᭝', '᭞', '᭟', '᭠', '᯼', '᯽', '᯾', '᯿', '᰻', '᰼', '᰽', '᰾', '᰿', '᱾', '᱿', '᳀', '᳁', '᳂', '᳃', '᳄', '᳅', '᳆', '᳇', '᳓', '‐', '‑', '‒', '–', '—', '―', '‖', '‗', '‘', '’', '‚', '‛', '“', '”', '„', '‟', '†', '‡', '•', '‣', '․', '‥', '…', '‧', '‰', '‱', '′', '″', '‴', '‵', '‶', '‷', '‸', '‹', '›', '※', '‼', '‽', '‾', '‿', '⁀', '⁁', '⁂', '⁃', '⁅', '⁆', '⁇', '⁈', '⁉', '⁊', '⁋', '⁌', '⁍', '⁎', '⁏', '⁐', '⁑', '⁓', '⁔', '⁕', '⁖', '⁗', '⁘', '⁙', '⁚', '⁛', '⁜', '⁝', '⁞', '⁽', '⁾', '₍', '₎', '⌈', '⌉', '⌊', '⌋', '〈', '〉', '❨', '❩', '❪', '❫', '❬', '❭', '❮', '❯', '❰', '❱', '❲', '❳', '❴', '❵', '⟅', '⟆', '⟦', '⟧', '⟨', '⟩', '⟪', '⟫', '⟬', '⟭', '⟮', '⟯', '⦃', '⦄', '⦅', '⦆', '⦇', '⦈', '⦉', '⦊', '⦋', '⦌', '⦍', '⦎', '⦏', '⦐', '⦑', '⦒', '⦓', '⦔', '⦕', '⦖', '⦗', '⦘', '⧘', '⧙', '⧚', '⧛', '⧼', '⧽', '⳹', '⳺', '⳻', '⳼', '⳾', '⳿', '⵰', '⸀', '⸁', '⸂', '⸃', '⸄', '⸅', '⸆', '⸇', '⸈', '⸉', '⸊', '⸋', '⸌', '⸍', '⸎', '⸏', '⸐', '⸑', '⸒', '⸓', '⸔', '⸕', '⸖', '⸗', '⸘', '⸙', '⸚', '⸛', '⸜', '⸝', '⸞', '⸟', '⸠', '⸡', '⸢', '⸣', '⸤', '⸥', '⸦', '⸧', '⸨', '⸩', '⸪', '⸫', '⸬', '⸭', '⸮', '⸰', '⸱', '⸲', '⸳', '⸴', '⸵', '⸶', '⸷', '⸸', '⸹', '⸺', '⸻', '⸼', '⸽', '⸾', '⸿', '⹀', '⹁', '⹂', '⹃', '⹄', '⹅', '⹆', '⹇', '⹈', '⹉', '⹊', '⹋', '⹌', '⹍', '⹎', '⹏', '、', '。', '〃', '〈', '〉', '《', '》', '「', '」', '『', '』', '【', '】', '〔', '〕', '〖', '〗', '〘', '〙', '〚', '〛', '〜', '〝', '〞', '〟', '〰', '〽', '゠', '・', '꓾', '꓿', '꘍', '꘎', '꘏', '꙳', '꙾', '꛲', '꛳', '꛴', '꛵', '꛶', '꛷', '꡴', '꡵', '꡶', '꡷', '꣎', '꣏', '꣸', '꣹', '꣺', '꣼', '꤮', '꤯', '꥟', '꧁', '꧂', '꧃', '꧄', '꧅', '꧆', '꧇', '꧈', '꧉', '꧊', '꧋', '꧌', '꧍', '꧞', '꧟', '꩜', '꩝', '꩞', '꩟', '꫞', '꫟', '꫰', '꫱', '꯫', '﴾', '﴿', '︐', '︑', '︒', '︓', '︔', '︕', '︖', '︗', '︘', '︙', '︰', '︱', '︲', '︳', '︴', '︵', '︶', '︷', '︸', '︹', '︺', '︻', '︼', '︽', '︾', '︿', '﹀', '﹁', '﹂', '﹃', '﹄', '﹅', '﹆', '﹇', '﹈', '﹉', '﹊', '﹋', '﹌', '﹍', '﹎', '﹏', '﹐', '﹑', '﹒', '﹔', '﹕', '﹖', '﹗', '﹘', '﹙', '﹚', '﹛', '﹜', '﹝', '﹞', '﹟', '﹠', '﹡', '﹣', '﹨', '﹪', '﹫', '！', '＂', '＃', '％', '＆', '＇', '（', '）', '＊', '，', '－', '．', '／', '：', '；', '？', '＠', '［', '＼', '］', '＿', '｛', '｝', '｟', '｠', '｡', '｢', '｣', '､', '･'};
@@ -6128,7 +6149,7 @@ public class AndroidUtilities {
             }
             if (!(
                 lastGlobalView instanceof AlertDialog.AlertDialogView ||
-                lastGlobalView instanceof PipRoundVideoView.PipFrameLayout
+                PipCoordinator.isFloatingWindow(lastGlobalView)
             )) break;
         }
         return lastGlobalView != getRootView(fragment.getParentLayout().getView());
@@ -6172,6 +6193,10 @@ public class AndroidUtilities {
                 w = (int) (forView.getWidth() / downscale);
                 h = (int) (forView.getHeight() / downscale);
             }
+            if (w <= 0 || h <= 0) {
+                onBitmapDone.run(null);
+                return;
+            }
             int[] location = new int[2];
             Bitmap bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(bitmap);
@@ -6183,7 +6208,7 @@ public class AndroidUtilities {
             canvas.drawColor(Theme.getColor(Theme.key_windowBackgroundWhite));
             for (int i = 0; i < finalViews.size(); ++i) {
                 View view = finalViews.get(i);
-                if (view instanceof PipRoundVideoView.PipFrameLayout || (exclude != null && exclude.contains(view))) {
+                if (PipCoordinator.isFloatingWindow(view) || (exclude != null && exclude.contains(view))) {
                     continue;
                 }
 
@@ -6197,7 +6222,7 @@ public class AndroidUtilities {
 
                 canvas.save();
                 view.getLocationOnScreen(location);
-                canvas.translate(location[0] / downscale, location[1] / downscale);
+                canvas.translate(location[0], location[1]);
                 try {
                     view.draw(canvas);
                 } catch (Exception e) {

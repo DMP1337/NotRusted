@@ -34,7 +34,6 @@ import android.text.Spanned;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -54,11 +53,7 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
-import com.android.billingclient.api.BillingClient;
-import com.android.billingclient.api.BillingFlowParams;
-import com.android.billingclient.api.ProductDetails;
-import com.android.billingclient.api.Purchase;
-
+import com.radolyn.ayugram.AyuConfig;
 import org.telegram.PhoneFormat.PhoneFormat;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BillingController;
@@ -76,8 +71,8 @@ import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_account;
 import org.telegram.tgnet.tl.TL_stars;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.EdgeToEdgeSupportMode;
@@ -100,7 +95,6 @@ import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Cells.ShadowSectionCell;
 import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
-import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
 import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.BulletinFactory;
@@ -143,9 +137,6 @@ import org.telegram.ui.Stories.recorder.HintView2;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.List;
-import java.util.Locale;
-import java.util.Objects;
 
 public class PremiumPreviewFragment extends BaseFragment implements NotificationCenter.NotificationCenterDelegate {
     public final static String TRANSACTION_PATTERN = "^(.*?)(?:\\.\\.\\d*|)$";
@@ -263,7 +254,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
     PremiumGradient.PremiumGradientTools tiersGradientTools;
 
     private Insets insets = Insets.NONE;
-    private boolean forcePremium;
+    private boolean forcePremium = AyuConfig.getLocalPremium();
     float progressToFull;
 
     public static int serverStringToFeatureType(String s) {
@@ -492,7 +483,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
             iBlur3SourceGlassFrosted = new GlassSourceRenderNode(null);
             iBlur3SourceGlassFrosted.setScrollableNoiseSuppressor(scrollableViewNoiseSuppressor, DownscaleScrollableNoiseSuppressor.DRAW_FROSTED_GLASS);
             iBlur3SourceGlassFrosted.setUnderSource(iBlur3Source);
-            iBlur3Factory = new BlurredBackgroundDrawableViewFactory(iBlur3SourceGlassFrosted);
+            iBlur3Factory = new BlurredBackgroundDrawableViewFactory(iBlur3SourceGlassFrosted, iBlur3SourceGlassFrosted, iBlur3Source);
         } else {
             scrollableViewNoiseSuppressor = null;
             iBlur3SourceGlassFrosted = null;
@@ -555,7 +546,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
             // preload
             QuickRepliesController.getInstance(currentAccount).load();
             if (getUserConfig().isPremium()) {
-                TLRPC.InputStickerSet inputStickerSet = new TLRPC.TL_inputStickerSetShortName();
+                TLGen_InputStickerSet inputStickerSet = new TLGen_InputStickerSet_inputStickerSetShortName();
                 inputStickerSet.short_name = "RestrictedEmoji";
                 MediaDataController.getInstance(currentAccount).getStickerSet(inputStickerSet, false);
                 BusinessChatbotController.getInstance(currentAccount).load(null);
@@ -840,19 +831,19 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
                 return;
             }
             if (position == showAdsRow) {
-                TLRPC.UserFull userFull = getMessagesController().getUserFull(getUserConfig().getClientUserId());
+                TLGen_UserFull userFull = getMessagesController().getUserFull(getUserConfig().getClientUserId());
                 if (userFull == null) return;
 
                 TextCell cell = (TextCell) view;
                 cell.setChecked(!cell.isChecked());
                 userFull.sponsored_enabled = cell.isChecked();
 
-                TL_account.toggleSponsoredMessages req = new TL_account.toggleSponsoredMessages();
+                TLMethod_account_toggleSponsoredMessages req = new TLMethod_account_toggleSponsoredMessages();
                 req.enabled = userFull.sponsored_enabled;
                 getConnectionsManager().sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
                     if (err != null) {
                         BulletinFactory.showError(err);
-                    } else if (!(res instanceof TLRPC.TL_boolTrue)) {
+                    } else if (!TLGen_Bool.boolTrue.is(res)) {
                         BulletinFactory.of(PremiumPreviewFragment.this).createErrorBulletin(getString(R.string.UnknownError)).show();
                     }
                 }));
@@ -990,7 +981,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
         MessagesController messagesController = MessagesController.getInstance(currentAccount);
 
         premiumFeatures.add(new PremiumFeatureData(PREMIUM_FEATURE_LIMITS, R.drawable.msg_premium_limits, getString(R.string.PremiumPreviewLimits), LocaleController.formatString(R.string.PremiumPreviewLimitsDescription,
-                messagesController.channelsLimitPremium, messagesController.dialogFiltersLimitPremium, messagesController.dialogFiltersPinnedLimitPremium, messagesController.publicLinksLimitPremium, 4)));
+                messagesController.config.channelsLimitPremium.get(), messagesController.config.dialogFiltersLimitPremium.get(), messagesController.config.dialogFiltersPinnedLimitPremium.get(), messagesController.config.publicLinksLimitPremium.get(), 4)));
         premiumFeatures.add(new PremiumFeatureData(PREMIUM_FEATURE_STORIES, R.drawable.msg_filled_stories, getString(R.string.PremiumPreviewStories), LocaleController.formatString(R.string.PremiumPreviewStoriesDescription)));
         premiumFeatures.add(new PremiumFeatureData(PREMIUM_FEATURE_UPLOAD_LIMIT, R.drawable.msg_premium_uploads, getString(R.string.PremiumPreviewUploads), getString(R.string.PremiumPreviewUploadsDescription)));
         premiumFeatures.add(new PremiumFeatureData(PREMIUM_FEATURE_DOWNLOAD_SPEED, R.drawable.msg_premium_speed, getString(R.string.PremiumPreviewDownloadSpeed), getString(R.string.PremiumPreviewDownloadSpeedDescription)));
@@ -1130,10 +1121,6 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
     }
 
     public static void buyPremium(BaseFragment fragment, SubscriptionTier tier, String source, boolean forcePremium) {
-        buyPremium(fragment, tier, source, forcePremium, null);
-    }
-
-    public static void buyPremium(BaseFragment fragment, SubscriptionTier tier, String source, boolean forcePremium, BillingFlowParams.SubscriptionUpdateParams updateParams) {
         final int account = fragment == null ? UserConfig.selectedAccount : fragment.getCurrentAccount();
         if (MessagesController.getInstance(account).isFrozen()) {
             AccountFrozenAlert.show(account);
@@ -1144,7 +1131,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
             forcePremium = true;
             TLRPC.TL_help_premiumPromo promo = MediaDataController.getInstance(account).getPremiumPromo();
             if (promo != null) {
-                for (TLRPC.TL_premiumSubscriptionOption option : promo.period_options) {
+                for (TLGen_PremiumSubscriptionOption option : promo.period_options) {
                     if (option.months == 1) {
                         tier = new SubscriptionTier(option);
                     } else if (option.months == 12) {
@@ -1158,137 +1145,27 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
 
         PremiumPreviewFragment.sentPremiumButtonClick();
 
-        if (BuildVars.useInvoiceBilling()) {
-            final Activity activity = fragment != null ? fragment.getParentActivity() : LaunchActivity.instance;
-            if (activity instanceof LaunchActivity) {
-                final LaunchActivity launchActivity = (LaunchActivity) activity;
-                if (selectedTier == null || selectedTier.subscriptionOption == null || selectedTier.subscriptionOption.bot_url == null) {
-                    final MessagesController messagesController = MessagesController.getInstance(account);
-                    if (!TextUtils.isEmpty(messagesController.premiumBotUsername)) {
+        final Activity activity = fragment != null ? fragment.getParentActivity() : LaunchActivity.instance;
+        if (activity instanceof LaunchActivity) {
+            final LaunchActivity launchActivity = (LaunchActivity) activity;
+            if (selectedTier == null || selectedTier.subscriptionOption == null || selectedTier.subscriptionOption.bot_url == null) {
+                final MessagesController messagesController = MessagesController.getInstance(account);
+                if (!TextUtils.isEmpty(messagesController.config.premiumBotUsername.get())) {
+                    launchActivity.setNavigateToPremiumBot(true);
+                    launchActivity.onNewIntent(new Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/" + messagesController.config.premiumBotUsername.get() + "?start=" + source)), (Browser.Progress) null);
+                } else if (!TextUtils.isEmpty(messagesController.config.premiumInvoiceSlug.get())) {
+                    launchActivity.onNewIntent(new Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/$" + messagesController.config.premiumInvoiceSlug.get())), (Browser.Progress) null);
+                }
+            } else {
+                final Uri uri = Uri.parse(selectedTier.subscriptionOption.bot_url);
+                if (uri.getHost().equals("t.me")) {
+                    if (!uri.getPath().startsWith("/$") && !uri.getPath().startsWith("/invoice/")) {
                         launchActivity.setNavigateToPremiumBot(true);
-                        launchActivity.onNewIntent(new Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/" + messagesController.premiumBotUsername + "?start=" + source)), (Browser.Progress) null);
-                    } else if (!TextUtils.isEmpty(messagesController.premiumInvoiceSlug)) {
-                        launchActivity.onNewIntent(new Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/$" + messagesController.premiumInvoiceSlug)), (Browser.Progress) null);
                     }
-                } else {
-                    final Uri uri = Uri.parse(selectedTier.subscriptionOption.bot_url);
-                    if (uri.getHost().equals("t.me")) {
-                        if (!uri.getPath().startsWith("/$") && !uri.getPath().startsWith("/invoice/")) {
-                            launchActivity.setNavigateToPremiumBot(true);
-                        }
-                    }
-                    Browser.openUrl(launchActivity, tier.subscriptionOption.bot_url);
                 }
+                Browser.openUrl(launchActivity, tier.subscriptionOption.bot_url);
             }
-            return;
         }
-
-        if (BillingController.PREMIUM_PRODUCT_DETAILS == null) {
-            return;
-        }
-
-        List<ProductDetails.SubscriptionOfferDetails> offerDetails = BillingController.PREMIUM_PRODUCT_DETAILS.getSubscriptionOfferDetails();
-        if (offerDetails.isEmpty()) {
-            return;
-        }
-
-        if (selectedTier.getGooglePlayProductDetails() == null) {
-            selectedTier.setGooglePlayProductDetails(BillingController.PREMIUM_PRODUCT_DETAILS);
-        }
-
-        if (selectedTier.getOfferDetails() == null) {
-            return;
-        }
-
-        boolean finalForcePremium = forcePremium;
-        BillingController.getInstance().queryPurchases(BillingClient.ProductType.SUBS, (billingResult1, list) -> AndroidUtilities.runOnUIThread(() -> {
-            if (billingResult1.getResponseCode() == BillingClient.BillingResponseCode.OK) {
-                Runnable onSuccess = () -> {
-                    if (fragment instanceof PremiumPreviewFragment) {
-                        PremiumPreviewFragment premiumPreviewFragment = (PremiumPreviewFragment) fragment;
-                        if (finalForcePremium) {
-                            premiumPreviewFragment.setForcePremium();
-                        }
-                        premiumPreviewFragment.getMediaDataController().loadPremiumPromo(false);
-
-                        premiumPreviewFragment.listView.smoothScrollToPosition(0);
-                    } else {
-                        final PremiumPreviewFragment previewFragment = new PremiumPreviewFragment(null);
-                        if (finalForcePremium) {
-                            previewFragment.setForcePremium();
-                        }
-                        if (fragment != null) {
-                            fragment.presentFragment(previewFragment);
-                        } else {
-                            final BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
-                            if (lastFragment != null) {
-                                lastFragment.presentFragment(previewFragment);
-                            }
-                        }
-                    }
-                    if (fragment != null && fragment.getParentActivity() instanceof LaunchActivity) {
-                        try {
-                            fragment.getFragmentView().performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
-                        } catch (Exception ignored) {}
-                        ((LaunchActivity) fragment.getParentActivity()).getFireworksOverlay().start();
-                    }
-                };
-                if (list != null && !list.isEmpty() && !UserConfig.getInstance(account).isPremium()) {
-                    for (Purchase purchase : list) {
-                        if (purchase.getProducts().contains(BillingController.PREMIUM_PRODUCT_ID)) {
-                            TLRPC.TL_payments_assignPlayMarketTransaction req = new TLRPC.TL_payments_assignPlayMarketTransaction();
-                            req.receipt = new TLRPC.TL_dataJSON();
-                            req.receipt.data = purchase.getOriginalJson();
-                            TLRPC.TL_inputStorePaymentPremiumSubscription purpose = new TLRPC.TL_inputStorePaymentPremiumSubscription();
-                            purpose.restore = true;
-                            if (updateParams != null) {
-                                purpose.upgrade = true;
-                            }
-                            req.purpose = purpose;
-                            ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> {
-                                if (response instanceof TLRPC.Updates) {
-                                    MessagesController.getInstance(account).processUpdates((TLRPC.Updates) response, false);
-
-                                    AndroidUtilities.runOnUIThread(onSuccess);
-                                } else if (error != null) {
-                                    AndroidUtilities.runOnUIThread(() -> AlertsCreator.processError(account, error, fragment, req));
-                                }
-                            }, ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagInvokeAfter);
-
-                            return;
-                        }
-                    }
-                }
-
-                BillingController.getInstance().addResultListener(BillingController.PREMIUM_PRODUCT_ID, billingResult -> {
-                    if (billingResult.getResponseCode() == BillingClient.BillingResponseCode.OK) {
-                        AndroidUtilities.runOnUIThread(onSuccess);
-                    }
-                });
-
-                TLRPC.TL_payments_canPurchaseStore req = new TLRPC.TL_payments_canPurchaseStore();
-                TLRPC.TL_inputStorePaymentPremiumSubscription purpose = new TLRPC.TL_inputStorePaymentPremiumSubscription();
-                if (updateParams != null) {
-                    purpose.upgrade = true;
-                }
-                req.purpose = purpose;
-                ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> {
-                    AndroidUtilities.runOnUIThread(() -> {
-                        if (response instanceof TLRPC.TL_boolTrue) {
-                            final Activity activity = fragment != null ? fragment.getParentActivity() : AndroidUtilities.getActivity();
-                            BillingController.getInstance().launchBillingFlow(activity, fragment.getAccountInstance(), purpose, Collections.singletonList(
-                                    BillingFlowParams.ProductDetailsParams.newBuilder()
-                                            .setProductDetails(BillingController.PREMIUM_PRODUCT_DETAILS)
-                                            .setOfferToken(selectedTier.getOfferDetails().getOfferToken())
-                                            .build()
-                            ), updateParams, false);
-                        } else {
-                            AlertsCreator.processError(account, error, fragment, req);
-                        }
-                    });
-                });
-            }
-        }));
     }
 
     public static String getPremiumButtonText(int currentAccount, SubscriptionTier tier) {
@@ -1298,71 +1175,40 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
 
         int stringResId = R.string.SubscribeToPremium;
         if (tier == null) {
-            if (BuildVars.useInvoiceBilling()) {
-                TLRPC.TL_help_premiumPromo premiumPromo = MediaDataController.getInstance(currentAccount).getPremiumPromo();
-                if (premiumPromo != null) {
-                    TLRPC.TL_premiumSubscriptionOption selectedOption = null;
-                    for (TLRPC.TL_premiumSubscriptionOption option : premiumPromo.period_options) {
-                        if (option.months == 12) {
-                            selectedOption = option;
-                            break;
-                        } else if (selectedOption == null && option.months == 1) {
-                            selectedOption = option;
-                        }
+            TLRPC.TL_help_premiumPromo premiumPromo = MediaDataController.getInstance(currentAccount).getPremiumPromo();
+            if (premiumPromo != null) {
+                TLGen_PremiumSubscriptionOption selectedOption = null;
+                for (TLGen_PremiumSubscriptionOption option : premiumPromo.period_options) {
+                    if (option.months == 12) {
+                        selectedOption = option;
+                        break;
+                    } else if (selectedOption == null && option.months == 1) {
+                        selectedOption = option;
                     }
+                }
 
-                    if (selectedOption == null) {
-                        return getString(R.string.SubscribeToPremiumNoPrice);
-                    }
+                if (selectedOption == null) {
+                    return getString(R.string.SubscribeToPremiumNoPrice);
+                }
 
-                    final String price;
-                    if (selectedOption.months == 12) {
-                        if (MessagesController.getInstance(currentAccount).showAnnualPerMonth) {
-                            price = BillingController.getInstance().formatCurrency(selectedOption.amount / 12, selectedOption.currency);
-                        } else {
-                            stringResId = R.string.SubscribeToPremiumPerYear;
-                            price = BillingController.getInstance().formatCurrency(selectedOption.amount, selectedOption.currency);
-                        }
+                final String price;
+                if (selectedOption.months == 12) {
+                    if (MessagesController.getInstance(currentAccount).config.showAnnualPerMonth.get()) {
+                        price = BillingController.getInstance().formatCurrency(selectedOption.amount / 12, selectedOption.currency);
                     } else {
+                        stringResId = R.string.SubscribeToPremiumPerYear;
                         price = BillingController.getInstance().formatCurrency(selectedOption.amount, selectedOption.currency);
                     }
-
-                    return LocaleController.formatString(stringResId, price);
+                } else {
+                    price = BillingController.getInstance().formatCurrency(selectedOption.amount, selectedOption.currency);
                 }
 
-                return getString(R.string.SubscribeToPremiumNoPrice);
+                return LocaleController.formatString(stringResId, price);
             }
 
-            String price = null;
-            if (BillingController.PREMIUM_PRODUCT_DETAILS != null) {
-                List<ProductDetails.SubscriptionOfferDetails> details = BillingController.PREMIUM_PRODUCT_DETAILS.getSubscriptionOfferDetails();
-                if (!details.isEmpty()) {
-                    ProductDetails.SubscriptionOfferDetails offerDetails = details.get(0);
-                    for (ProductDetails.PricingPhase phase : offerDetails.getPricingPhases().getPricingPhaseList()) {
-                        if (phase.getBillingPeriod().equals("P1M")) { // Once per month
-                            price = phase.getFormattedPrice();
-                        } else if (phase.getBillingPeriod().equals("P1Y")) { // Once per year
-                            if (MessagesController.getInstance(currentAccount).showAnnualPerMonth) {
-                                price = BillingController.getInstance().formatCurrency(phase.getPriceAmountMicros() / 12L, phase.getPriceCurrencyCode(), 6);
-                            } else {
-                                stringResId = R.string.SubscribeToPremiumPerYear;
-                                price = BillingController.getInstance().formatCurrency(phase.getPriceAmountMicros(), phase.getPriceCurrencyCode(), 6);
-                            }
-                            break;
-                        }
-                    }
-                }
-            }
+            return getString(R.string.SubscribeToPremiumNoPrice);
 
-            if (price == null) {
-                return getString(R.string.Loading);
-            }
-
-            return LocaleController.formatString(stringResId, price);
         } else {
-            if (!BuildVars.useInvoiceBilling() && tier.getOfferDetails() == null) {
-                return getString(R.string.Loading);
-            }
             final boolean isPremium = UserConfig.getInstance(currentAccount).isPremium();
             final boolean isManyYearsTier = tier.getMonths() > 12 && tier.getMonths() % 12 == 0;
             final boolean isYearTier = tier.getMonths() == 12;
@@ -1372,7 +1218,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
                 resId = isYearTier ? R.string.UpgradePremiumPerYear : R.string.UpgradePremiumPerMonth;
             } else {
                 if (isYearTier) {
-                    if (MessagesController.getInstance(currentAccount).showAnnualPerMonth) {
+                    if (MessagesController.getInstance(currentAccount).config.showAnnualPerMonth.get()) {
                         resId = R.string.SubscribeToPremium;
                         price = tier.getFormattedPricePerMonth();
                     } else {
@@ -1380,7 +1226,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
                         price = tier.getFormattedPrice();
                     }
                 } else if (isManyYearsTier) {
-                    if (MessagesController.getInstance(currentAccount).showAnnualPerMonth) {
+                    if (MessagesController.getInstance(currentAccount).config.showAnnualPerMonth.get()) {
                         resId = R.string.SubscribeToPremium;
                         price = tier.getFormattedPricePerMonth();
                     } else {
@@ -1683,7 +1529,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
             } else if (position == showAdsHeaderRow) {
                 ((HeaderCell) holder.itemView).setText(getString(R.string.ShowAdsTitle));
             } else if (position == showAdsRow) {
-                TLRPC.UserFull userFull = getMessagesController().getUserFull(getUserConfig().getClientUserId());
+                TLGen_UserFull userFull = getMessagesController().getUserFull(getUserConfig().getClientUserId());
                 ((TextCell) holder.itemView).setTextAndCheck(getString(R.string.ShowAds), userFull == null || userFull.sponsored_enabled, false);
             }
         }
@@ -1978,7 +1824,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
             currentSubscriptionTier = null;
             long pricePerYearMax = 0;
             if (getMediaDataController().getPremiumPromo() != null) {
-                for (TLRPC.TL_premiumSubscriptionOption option : getMediaDataController().getPremiumPromo().period_options) {
+                for (TLGen_PremiumSubscriptionOption option : getMediaDataController().getPremiumPromo().period_options) {
                     if (getUserConfig().isPremium() && !option.can_purchase_upgrade && !option.current) {
                         continue;
                     }
@@ -1993,57 +1839,21 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
                     if (option.current) {
                         currentSubscriptionTier = subscriptionTier;
                     }
-                    if (BuildVars.useInvoiceBilling()) {
-                        if (subscriptionTier.getPricePerYear() > pricePerYearMax) {
-                            pricePerYearMax = subscriptionTier.getPricePerYear();
-                        }
+                    if (subscriptionTier.getPricePerYear() > pricePerYearMax) {
+                        pricePerYearMax = subscriptionTier.getPricePerYear();
                     }
                 }
             }
-            if (BuildVars.useInvoiceBilling() && getUserConfig().isPremium()) {
+            if (getUserConfig().isPremium()) {
                 subscriptionTiers.clear();
                 currentSubscriptionTier = null;
-            } else if (!BuildVars.useInvoiceBilling() && currentSubscriptionTier != null && !Objects.equals(BillingController.getInstance().getLastPremiumTransaction(),
-                    currentSubscriptionTier.subscriptionOption != null ? currentSubscriptionTier.subscriptionOption.transaction != null ?
-                            currentSubscriptionTier.subscriptionOption.transaction.replaceAll(TRANSACTION_PATTERN, "$1") : null : null) ||
-                                currentSubscriptionTier != null && currentSubscriptionTier.getMonths() == 12) {
+            } else if (currentSubscriptionTier != null && currentSubscriptionTier.getMonths() == 12) {
                 subscriptionTiers.clear();
                 currentSubscriptionTier = null;
             }
 
-            if (BuildVars.useInvoiceBilling()) {
-                for (SubscriptionTier tier : subscriptionTiers) {
-                    tier.setPricePerYearRegular(pricePerYearMax);
-                }
-            } else if (BillingController.getInstance().isReady() && BillingController.PREMIUM_PRODUCT_DETAILS != null) {
-                long pricePerMonthMaxStore = 0;
-
-                boolean hasSomeLoaded = false;
-                for (SubscriptionTier subscriptionTier : subscriptionTiers) {
-                    subscriptionTier.setGooglePlayProductDetails(BillingController.PREMIUM_PRODUCT_DETAILS);
-
-                    if (subscriptionTier.getPricePerYear() > pricePerMonthMaxStore) {
-                        pricePerMonthMaxStore = subscriptionTier.getPricePerYear();
-                    }
-
-                    if (subscriptionTier.getOfferDetails() != null) {
-                        hasSomeLoaded = true;
-                    }
-                }
-
-                if (hasSomeLoaded) {
-                    for (int i = 0; i < subscriptionTiers.size(); ++i) {
-                        final SubscriptionTier tier = subscriptionTiers.get(i);
-                        if (tier.getOfferDetails() == null) {
-                            subscriptionTiers.remove(i);
-                            --i;
-                        }
-                    }
-                }
-
-                for (SubscriptionTier subscriptionTier : subscriptionTiers) {
-                    subscriptionTier.setPricePerYearRegular(pricePerMonthMaxStore);
-                }
+            for (SubscriptionTier tier : subscriptionTiers) {
+                tier.setPricePerYearRegular(pricePerYearMax);
             }
 
             if (selectedTierIndex == -1) {
@@ -2067,7 +1877,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
         public void updateText() {
             if (type == FEATURES_PREMIUM) {
                 titleView.setText(getString(forcePremium ? R.string.TelegramPremiumSubscribedTitle : R.string.TelegramPremium));
-                subtitleView.setText(AndroidUtilities.replaceTags(getString(getUserConfig().isPremium() || forcePremium ? R.string.TelegramPremiumSubscribedSubtitle : R.string.TelegramPremiumSubtitle)));
+                subtitleView.setText(AndroidUtilities.replaceTags(getString(getUserConfig().isPremium() || forcePremium ? (getUserConfig().isPremiumReal() ? R.string.TelegramPremiumSubscribedSubtitle : R.string.LocalPremiumNotice) : R.string.TelegramPremiumSubtitle)));
             } else if (type == FEATURES_BUSINESS) {
                 titleView.setText(getString(forcePremium ? R.string.TelegramPremiumSubscribedTitle : R.string.TelegramBusiness));
                 subtitleView.setText(AndroidUtilities.replaceTags(getString(getUserConfig().isPremium() || forcePremium ? R.string.TelegramBusinessSubscribedSubtitleTemp : R.string.TelegramBusinessSubtitleTemp)));
@@ -2135,25 +1945,11 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
             buttonContainerInternal.setOnClickListener(v -> buyPremium(this));
             return;
         }
-        if (!BuildVars.useInvoiceBilling() && (!BillingController.getInstance().isReady() || subscriptionTiers.isEmpty() || selectedTierIndex >= subscriptionTiers.size() || subscriptionTiers.get(selectedTierIndex).googlePlayProductDetails == null)) {
-            premiumButtonView.setButton(getString(R.string.Loading), null, animated);
-            buttonContainerInternal.setOnClickListener(v -> {});
-            premiumButtonView.setFlickerDisabled(true);
-            return;
-        }
         if (!subscriptionTiers.isEmpty() && selectedTierIndex < subscriptionTiers.size()) {
             premiumButtonView.setButton(getPremiumButtonText(currentAccount, subscriptionTiers.get(selectedTierIndex)), null, animated);
             buttonContainerInternal.setOnClickListener(v -> {
                 SubscriptionTier tier = subscriptionTiers.get(selectedTierIndex);
-                BillingFlowParams.SubscriptionUpdateParams updateParams = null;
-                if (currentSubscriptionTier != null && currentSubscriptionTier.subscriptionOption != null && currentSubscriptionTier.subscriptionOption.transaction != null) {
-                    updateParams = BillingFlowParams.SubscriptionUpdateParams.newBuilder()
-                            .setOldPurchaseToken(BillingController.getInstance().getLastPremiumToken())
-//                            .setReplaceProrationMode(BillingFlowParams.ProrationMode.IMMEDIATE_AND_CHARGE_FULL_PRICE)
-                            .setSubscriptionReplacementMode(BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.CHARGE_FULL_PRICE)
-                            .build();
-                }
-                buyPremium(this, tier, "settings", true, updateParams);
+                buyPremium(this, tier, "settings", true);
             });
             premiumButtonView.setFlickerDisabled(false);
         }
@@ -2293,21 +2089,21 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
 
     public static void sentShowScreenStat(String source) {
         ConnectionsManager connectionsManager = ConnectionsManager.getInstance(UserConfig.selectedAccount);
-        TLRPC.TL_help_saveAppLog req = new TLRPC.TL_help_saveAppLog();
-        TLRPC.TL_inputAppEvent event = new TLRPC.TL_inputAppEvent();
+        TLMethod_help_saveAppLog req = new TLMethod_help_saveAppLog();
+        TLGen_InputAppEvent event = new TLGen_InputAppEvent();
         event.time = connectionsManager.getCurrentTime();
         event.type = "premium.promo_screen_show";
-        TLRPC.TL_jsonObject data = new TLRPC.TL_jsonObject();
+        TLGen_JSONValue_jsonObject data = new TLGen_JSONValue_jsonObject();
         event.data = data;
 
-        TLRPC.TL_jsonObjectValue sourceObj = new TLRPC.TL_jsonObjectValue();
-        TLRPC.JSONValue sourceVal;
+        TLGen_JSONObjectValue sourceObj = new TLGen_JSONObjectValue();
+        TLGen_JSONValue sourceVal;
         if (source != null) {
-            TLRPC.TL_jsonString jsonString = new TLRPC.TL_jsonString();
+            TLGen_JSONValue_jsonString jsonString = new TLGen_JSONValue_jsonString();
             jsonString.value = source;
             sourceVal = jsonString;
         } else {
-            sourceVal = new TLRPC.TL_jsonNull();
+            sourceVal = new TLGen_JSONValue_jsonNull();
         }
 
         sourceObj.key = "source";
@@ -2322,11 +2118,11 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
     }
 
     public static void sentPremiumButtonClick() {
-        TLRPC.TL_help_saveAppLog req = new TLRPC.TL_help_saveAppLog();
-        TLRPC.TL_inputAppEvent event = new TLRPC.TL_inputAppEvent();
+        TLMethod_help_saveAppLog req = new TLMethod_help_saveAppLog();
+        TLGen_InputAppEvent event = new TLGen_InputAppEvent();
         event.time = ConnectionsManager.getInstance(UserConfig.selectedAccount).getCurrentTime();
         event.type = "premium.promo_screen_accept";
-        event.data = new TLRPC.TL_jsonNull();
+        event.data = new TLGen_JSONValue_jsonNull();
         req.events.add(event);
 
         ConnectionsManager.getInstance(UserConfig.selectedAccount).sendRequest(req, (response, error) -> {
@@ -2335,11 +2131,11 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
     }
 
     public static void sentPremiumBuyCanceled() {
-        TLRPC.TL_help_saveAppLog req = new TLRPC.TL_help_saveAppLog();
-        TLRPC.TL_inputAppEvent event = new TLRPC.TL_inputAppEvent();
+        TLMethod_help_saveAppLog req = new TLMethod_help_saveAppLog();
+        TLGen_InputAppEvent event = new TLGen_InputAppEvent();
         event.time = ConnectionsManager.getInstance(UserConfig.selectedAccount).getCurrentTime();
         event.type = "premium.promo_screen_fail";
-        event.data = new TLRPC.TL_jsonNull();
+        event.data = new TLGen_JSONValue_jsonNull();
         req.events.add(event);
 
         ConnectionsManager.getInstance(UserConfig.selectedAccount).sendRequest(req, (response, error) -> {
@@ -2348,20 +2144,20 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
     }
 
     public static void sentShowFeaturePreview(int currentAccount, int type) {
-        TLRPC.TL_help_saveAppLog req = new TLRPC.TL_help_saveAppLog();
-        TLRPC.TL_inputAppEvent event = new TLRPC.TL_inputAppEvent();
+        TLMethod_help_saveAppLog req = new TLMethod_help_saveAppLog();
+        TLGen_InputAppEvent event = new TLGen_InputAppEvent();
         event.time = ConnectionsManager.getInstance(currentAccount).getCurrentTime();
         event.type = "premium.promo_screen_tap";
-        TLRPC.TL_jsonObject data = new TLRPC.TL_jsonObject();
+        TLGen_JSONValue_jsonObject data = new TLGen_JSONValue_jsonObject();
         event.data = data;
-        TLRPC.TL_jsonObjectValue item = new TLRPC.TL_jsonObjectValue();
+        TLGen_JSONObjectValue item = new TLGen_JSONObjectValue();
         String value = PremiumPreviewFragment.featureTypeToServerString(type);
         if (value != null) {
-            TLRPC.TL_jsonString jsonString = new TLRPC.TL_jsonString();
+            TLGen_JSONValue_jsonString jsonString = new TLGen_JSONValue_jsonString();
             jsonString.value = value;
             item.value = jsonString;
         } else {
-            item.value = new TLRPC.TL_jsonNull();
+            item.value = new TLGen_JSONValue_jsonNull();
         }
         item.key = "item";
         data.value.add(item);
@@ -2373,32 +2169,17 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
     }
 
     public final static class SubscriptionTier {
-        public final TLRPC.TL_premiumSubscriptionOption subscriptionOption;
+        public final TLGen_PremiumSubscriptionOption subscriptionOption;
         private int discount;
         private long pricePerMonth;
         private long pricePerYear;
 
         private long pricePerYearRegular;
-        private ProductDetails googlePlayProductDetails;
-        private ProductDetails.SubscriptionOfferDetails offerDetails;
 
         public int yOffset;
 
-        public SubscriptionTier(TLRPC.TL_premiumSubscriptionOption subscriptionOption) {
+        public SubscriptionTier(TLGen_PremiumSubscriptionOption subscriptionOption) {
             this.subscriptionOption = subscriptionOption;
-        }
-
-        public ProductDetails getGooglePlayProductDetails() {
-            return googlePlayProductDetails;
-        }
-
-        public ProductDetails.SubscriptionOfferDetails getOfferDetails() {
-            checkOfferDetails();
-            return offerDetails;
-        }
-
-        public void setGooglePlayProductDetails(ProductDetails googlePlayProductDetails) {
-            this.googlePlayProductDetails = googlePlayProductDetails;
         }
 
         public void setPricePerYearRegular(long pricePerYearRegular) {
@@ -2447,74 +2228,32 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
         }
 
         public String getFormattedPricePerYearRegular() {
-            if (BuildVars.useInvoiceBilling() || subscriptionOption.store_product == null) {
-                return BillingController.getInstance().formatCurrency(pricePerYearRegular, getCurrency());
-            }
+            return BillingController.getInstance().formatCurrency(pricePerYearRegular, getCurrency());
 
-            return googlePlayProductDetails == null ? "" : BillingController.getInstance().formatCurrency(pricePerYearRegular, getCurrency(), 6);
         }
 
         public String getFormattedPricePerYear() {
-            if (BuildVars.useInvoiceBilling() || subscriptionOption.store_product == null) {
-                return BillingController.getInstance().formatCurrency(getPricePerYear(), getCurrency());
-            }
+            return BillingController.getInstance().formatCurrency(getPricePerYear(), getCurrency());
 
-            return googlePlayProductDetails == null ? "" : BillingController.getInstance().formatCurrency(getPricePerYear(), getCurrency(), 6);
         }
 
         public String getFormattedPricePerMonth() {
-            if (BuildVars.useInvoiceBilling() || subscriptionOption.store_product == null) {
-                return BillingController.getInstance().formatCurrency(getPricePerMonth(), getCurrency());
-            }
+            return BillingController.getInstance().formatCurrency(getPricePerMonth(), getCurrency());
 
-            return googlePlayProductDetails == null ? "" : BillingController.getInstance().formatCurrency(getPricePerMonth(), getCurrency(), 6);
         }
 
         public String getFormattedPrice() {
-            if (BuildVars.useInvoiceBilling() || subscriptionOption.store_product == null) {
-                return BillingController.getInstance().formatCurrency(getPrice(), getCurrency());
-            }
-
-            return googlePlayProductDetails == null ? "" : BillingController.getInstance().formatCurrency(getPrice(), getCurrency(), 6);
+            return BillingController.getInstance().formatCurrency(getPrice(), getCurrency());
         }
 
         public long getPrice() {
-            if (BuildVars.useInvoiceBilling() || subscriptionOption.store_product == null) {
-                return subscriptionOption.amount;
-            }
-            if (googlePlayProductDetails == null) {
-                return 0;
-            }
-            checkOfferDetails();
-            return offerDetails == null ? 0 : offerDetails.getPricingPhases().getPricingPhaseList().get(0).getPriceAmountMicros();
+            return subscriptionOption.amount;
         }
 
         public String getCurrency() {
-            if (BuildVars.useInvoiceBilling() || subscriptionOption.store_product == null) {
-                return subscriptionOption.currency;
-            }
-            if (googlePlayProductDetails == null) {
-                return "";
-            }
-            checkOfferDetails();
-            return offerDetails == null ? "" : offerDetails.getPricingPhases().getPricingPhaseList().get(0).getPriceCurrencyCode();
+            return subscriptionOption.currency;
         }
 
-        private void checkOfferDetails() {
-            if (googlePlayProductDetails == null) {
-                return;
-            }
-
-            if (offerDetails == null) {
-                for (ProductDetails.SubscriptionOfferDetails details : googlePlayProductDetails.getSubscriptionOfferDetails()) {
-                    String period = details.getPricingPhases().getPricingPhaseList().get(0).getBillingPeriod();
-                    if (getMonths() == 12 ? period.equals("P1Y") : period.equals(String.format(Locale.ROOT, "P%dM", getMonths()))) {
-                        offerDetails = details;
-                        break;
-                    }
-                }
-            }
-        }
     }
 
     private SelectAnimatedEmojiDialog.SelectAnimatedEmojiDialogWindow selectAnimatedEmojiDialog;

@@ -20,6 +20,9 @@ import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.FrameLayout;
 
+import com.radolyn.ayugram.AyuConfig;
+import com.radolyn.ayugram.utils.AyuMessageUtils;
+
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.DownloadController;
 import org.telegram.messenger.Emoji;
@@ -52,9 +55,6 @@ import org.telegram.ui.Components.UniversalRecyclerView;
 import org.telegram.ui.FilteredSearchView;
 
 import java.io.File;
-import java.util.Collections;
-import java.util.HashSet;
-import java.util.Set;
 
 public class SharedAudioCell extends FrameLayout implements DownloadController.FileDownloadProgressListener, NotificationCenter.NotificationCenterDelegate, Theme.Colorable {
 
@@ -77,6 +77,7 @@ public class SharedAudioCell extends FrameLayout implements DownloadController.F
     private CheckBox2 checkBox;
 
     private boolean needDivider;
+    private boolean ayuDeleted;
 
     private boolean buttonPressed;
     private boolean miniButtonPressed;
@@ -100,8 +101,6 @@ public class SharedAudioCell extends FrameLayout implements DownloadController.F
     private StaticLayout captionLayout;
 
     private MessageObject currentMessageObject;
-    private static final Set<String> noCoverPaths = Collections.synchronizedSet(new HashSet<>());
-    private String loadingCoverPath;
 
     private boolean checkForButtonPress;
 
@@ -211,6 +210,9 @@ public class SharedAudioCell extends FrameLayout implements DownloadController.F
             }
             TextPaint titlePaintFinal = titlePaint != null ? titlePaint : Theme.chat_contextResult_titleTextPaint;
             CharSequence titleFinal = TextUtils.ellipsize(title, titlePaintFinal, maxWidth - dateWidth, TextUtils.TruncateAt.END);
+            if (ayuDeleted && AyuConfig.getDeletedIcon() != 0) {
+                titleFinal = TextUtils.concat(AyuMessageUtils.getDeletedIconInline(AyuMessageUtils.INLINE_SLOT_TEXT), titleFinal);
+            }
             titleLayout = new StaticLayout(titleFinal, titlePaintFinal, maxWidth + dp(4) - dateWidth, Layout.Alignment.ALIGN_NORMAL, 1.0f, 0.0f, false);
             titleLayoutLeft = titleLayout.getLineCount() > 0 ? titleLayout.getLineLeft(0) : 0;
             titleLayoutWidth = titleLayout.getLineCount() > 0 ? titleLayout.getLineWidth(0) : 0;
@@ -280,6 +282,7 @@ public class SharedAudioCell extends FrameLayout implements DownloadController.F
     public void setMessageObject(MessageObject messageObject, boolean divider) {
         needDivider = divider;
         currentMessageObject = messageObject;
+        ayuDeleted = messageObject != null && messageObject.messageOwner != null && messageObject.messageOwner.ayuDeleted && !messageObject.skipAyuFiltering;
         final TLRPC.Document document = messageObject.getDocument();
         final TLRPC.PhotoSize thumb = document != null ? FileLoader.getClosestPhotoSizeWithSize(document.thumbs, 360) : null;
         if (thumb instanceof TLRPC.TL_photoSize || thumb instanceof TLRPC.TL_photoSizeProgressive) {
@@ -290,46 +293,13 @@ public class SharedAudioCell extends FrameLayout implements DownloadController.F
                 cover = messageObject.audioCover;
             }
             if (cover != null) {
-                loadingCoverPath = null;
                 radialProgress.setImageOverlay(cover);
             } else {
                 final String artworkUrl = messageObject.getArtworkUrl(true);
                 if (!TextUtils.isEmpty(artworkUrl)) {
-                    loadingCoverPath = null;
                     radialProgress.setImageOverlay(artworkUrl);
                 } else {
                     radialProgress.setImageOverlay(null, null, null);
-                    final String attachPath = messageObject.messageOwner != null ? messageObject.messageOwner.attachPath : null;
-                    if (document != null && document.id == 0 && !TextUtils.isEmpty(attachPath) && !noCoverPaths.contains(attachPath)) {
-                        loadingCoverPath = attachPath;
-                        final MessageObject targetObj = messageObject;
-                        Utilities.globalQueue.postRunnable(() -> {
-                            final File f = new File(attachPath);
-                            final AudioInfo info = f.exists() ? com.exteragram.messenger.player.AudioInfoCache.get(f) : null;
-                            final Bitmap rawCover = info != null ? info.getCover() : null;
-                            if (rawCover == null) {
-                                noCoverPaths.add(attachPath);
-                                return;
-                            }
-                            final int size = dp(44);
-                            final Bitmap scaledCover;
-                            if (rawCover.getWidth() > size || rawCover.getHeight() > size) {
-                                final float scale = Math.min((float) size / rawCover.getWidth(), (float) size / rawCover.getHeight());
-                                scaledCover = Bitmap.createScaledBitmap(rawCover, Math.max(1, (int) (rawCover.getWidth() * scale)), Math.max(1, (int) (rawCover.getHeight() * scale)), true);
-                            } else {
-                                scaledCover = rawCover;
-                            }
-                            targetObj.audioCover = scaledCover;
-                            AndroidUtilities.runOnUIThread(() -> {
-                                if (currentMessageObject == targetObj && TextUtils.equals(loadingCoverPath, attachPath)) {
-                                    radialProgress.setImageOverlay(scaledCover);
-                                    invalidate();
-                                }
-                            });
-                        });
-                    } else {
-                        loadingCoverPath = null;
-                    }
                 }
             }
         }
@@ -713,6 +683,17 @@ public class SharedAudioCell extends FrameLayout implements DownloadController.F
     FlickerLoadingView globalGradientView;
     public void setGlobalGradientView(FlickerLoadingView globalGradientView) {
         this.globalGradientView = globalGradientView;
+    }
+
+    @Override
+    public void draw(Canvas canvas) {
+        if (ayuDeleted && AyuConfig.getSemiTransparentDeletedMessages()) {
+            canvas.saveLayerAlpha(0, 0, getWidth(), getHeight(), (int) (255 * 0.7f), Canvas.ALL_SAVE_FLAG);
+            super.draw(canvas);
+            canvas.restore();
+        } else {
+            super.draw(canvas);
+        }
     }
 
     @Override

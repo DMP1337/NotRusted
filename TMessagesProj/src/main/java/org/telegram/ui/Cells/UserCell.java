@@ -31,6 +31,10 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 
+import com.radolyn.ayugram.AyuConfig;
+import com.radolyn.ayugram.controllers.AyuFilterController;
+import com.radolyn.ayugram.controllers.AyuGhostController;
+import com.radolyn.ayugram.AyuLocalPremiumConfig;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
@@ -44,6 +48,7 @@ import org.telegram.messenger.UserObject;
 import org.telegram.messenger.utils.DrawableUtils;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
@@ -69,7 +74,6 @@ import com.exteragram.messenger.AvatarCornerType;
 import com.exteragram.messenger.ExteraConfig;
 import com.exteragram.messenger.utils.folders.FolderRoles;
 import com.exteragram.messenger.badges.BadgesController;
-import com.radolyn.ayugram.AyuConfig;
 
 import java.util.ArrayList;
 
@@ -133,6 +137,8 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
 
     protected long dialogId;
     private boolean isCommunity;
+
+    protected boolean disableFilter = false;
 
     public UserCell(Context context, int padding, int checkbox, boolean admin) {
         this(context, padding, checkbox, admin, false, null);
@@ -367,6 +373,7 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
             currentName = null;
             storiable = false;
             currentObject = null;
+            updateSelfStatusObserver(false);
             nameTextView.setText("");
             statusTextView.setText("");
             avatarImageView.setImageDrawable(null);
@@ -384,6 +391,10 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
         currentObject = object;
         currentDrawable = resId;
         needDivider = divider;
+        if (currentObject instanceof TLGen_User user && !disableFilter && AyuFilterController.getInstance(currentAccount).isBlocked(user.id)) {
+            currentObject = "AyuGram";
+        }
+
         setWillNotDraw(!needDivider);
         update(0);
     }
@@ -451,18 +462,18 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
         if (DialogObject.isEncryptedDialog(exception.did)) {
             TLRPC.EncryptedChat encryptedChat = MessagesController.getInstance(currentAccount).getEncryptedChat(DialogObject.getEncryptedChatId(exception.did));
             if (encryptedChat != null) {
-                TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(encryptedChat.user_id);
+                TLGen_User user = MessagesController.getInstance(currentAccount).getUser(encryptedChat.user_id);
                 if (user != null) {
                     setData(user, encryptedChat, name, text, 0, false);
                 }
             }
         } else if (DialogObject.isUserDialog(exception.did)) {
-            TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(exception.did);
+            TLGen_User user = MessagesController.getInstance(currentAccount).getUser(exception.did);
             if (user != null) {
                 setData(user, null, name, text, 0, divider);
             }
         } else {
-            TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-exception.did);
+            TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(-exception.did);
             if (chat != null) {
                 setData(chat, null, name, text, 0, divider);
             }
@@ -555,18 +566,18 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
     public void update(int mask) {
         TLRPC.FileLocation photo = null;
         String newName = null;
-        TLRPC.User currentUser = null;
-        TLRPC.Chat currentChat = null;
+        TLGen_User currentUser = null;
+        TLGen_Chat currentChat = null;
         dialogId = 0;
         isCommunity = false;
-        if (currentObject instanceof TLRPC.User) {
-            currentUser = (TLRPC.User) currentObject;
+        if (currentObject instanceof TLGen_User) {
+            currentUser = (TLGen_User) currentObject;
             if (currentUser.photo != null) {
                 photo = currentUser.photo.photo_small;
             }
             dialogId = currentUser.id;
-        } else if (currentObject instanceof TLRPC.Chat) {
-            currentChat = (TLRPC.Chat) currentObject;
+        } else if (currentObject instanceof TLGen_Chat) {
+            currentChat = (TLGen_Chat) currentObject;
             if (currentChat.photo != null) {
                 photo = currentChat.photo.photo_small;
             }
@@ -609,6 +620,7 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
             ((LayoutParams) nameTextView.getLayoutParams()).topMargin = dp(19);
             String str = (String) currentObject;
             switch (str) {
+                case "AyuGram":
                 case "contacts":
                     avatarDrawable.setAvatarType(AvatarDrawable.AVATAR_TYPE_FILTER_CONTACTS);
                     break;
@@ -733,8 +745,16 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
         Drawable rightDrawable1 = null;
         Drawable rightDrawable2 = null;
 
-        if (currentUser != null && DialogObject.getEmojiStatusDocumentId(currentUser.emoji_status) != 0) {
-            emojiStatus.set(DialogObject.getEmojiStatusDocumentId(currentUser.emoji_status), false);
+        TLRPC.EmojiStatus userEmojiStatus = currentUser != null ? currentUser.emoji_status : null;
+        if (AyuConfig.getLocalPremium() && currentUser != null) {
+            var localPremiumEmoji = AyuLocalPremiumConfig.getFakePremiumEmojiStatus(currentUser.id);
+            if (localPremiumEmoji != null) {
+                userEmojiStatus = localPremiumEmoji;
+            }
+        }
+
+        if (currentUser != null && DialogObject.getEmojiStatusDocumentId(userEmojiStatus) != 0) {
+            emojiStatus.set(DialogObject.getEmojiStatusDocumentId(userEmojiStatus), false);
             emojiStatus.setColor(Theme.getColor(Theme.key_chats_verifiedBackground, resourcesProvider));
             rightDrawable1 = emojiStatus;
 
@@ -780,28 +800,9 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
             }
             statusTextView.setText(status);
         } else if (currentUser != null) {
-            if (currentUser.bot) {
-                statusTextView.setTextColor(statusColor);
-                if (currentUser.bot_chat_history || adminTextView != null && adminTextView.getVisibility() == VISIBLE) {
-                    statusTextView.setText(getString(R.string.BotStatusRead));
-                } else {
-                    statusTextView.setText(getString(R.string.BotStatusCantRead));
-                }
-            } else {
-                if (currentUser.id == UserConfig.getInstance(currentAccount).getClientUserId() || currentUser.status != null && currentUser.status.expires > ConnectionsManager.getInstance(currentAccount).getCurrentTime() || MessagesController.getInstance(currentAccount).onlinePrivacy.containsKey(currentUser.id)) {
-                    if (currentUser.id == UserConfig.getInstance(currentAccount).getClientUserId() && (!AyuConfig.getSendOnlinePackets() || AyuConfig.getSendOfflinePacketAfterOnline())) {
-                        statusTextView.setTextColor(statusColor);
-                        statusTextView.setText(getString(R.string.VoipOfflineTitle));
-                    } else {
-                        statusTextView.setTextColor(statusOnlineColor);
-                        statusTextView.setText(getString(R.string.Online));
-                    }
-                } else {
-                    statusTextView.setTextColor(statusColor);
-                    statusTextView.setText(LocaleController.formatUserStatus(currentAccount, currentUser));
-                }
-            }
+            updateUserStatus(currentUser, true);
         }
+        updateSelfStatusObserver(isAttachedToWindow());
 
         if (imageView.getVisibility() == VISIBLE && currentDrawable == 0 || imageView.getVisibility() == GONE && currentDrawable != 0) {
             imageView.setVisibility(currentDrawable == 0 ? GONE : VISIBLE);
@@ -888,7 +889,7 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
     @Override
     protected void onDraw(Canvas canvas) {
         if (needDivider) {
-            canvas.drawLine(LocaleController.isRTL ? 0 : dp(68), getMeasuredHeight() - 1, getMeasuredWidth() - (LocaleController.isRTL ? dp(68) : 0), getMeasuredHeight() - 1, Theme.getThemePaint(Theme.key_paint_divider, resourcesProvider));
+            canvas.drawLine(LocaleController.isRTL ? 0 : dp(68), getMeasuredHeight() - 1, getMeasuredWidth() - (LocaleController.isRTL ? dp(68) : 0), getMeasuredHeight() - 1, Theme.dividerPaint);
         }
     }
 
@@ -930,6 +931,65 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
         }
     }
 
+    private boolean observingSelfStatus;
+    private final Runnable selfStatusListener = this::updateSelfStatusText;
+
+    private boolean isShowingSelfStatus() {
+        return currentStatus == null
+                && currentObject instanceof TLGen_User
+                && !((TLGen_User) currentObject).bot
+                && ((TLGen_User) currentObject).id == UserConfig.getInstance(currentAccount).getClientUserId();
+    }
+
+    private void updateUserStatus(TLGen_User currentUser, boolean requestRefresh) {
+        if (currentUser.bot) {
+            statusTextView.setTextColor(statusColor);
+            if (currentUser.bot_chat_history || adminTextView != null && adminTextView.getVisibility() == VISIBLE) {
+                statusTextView.setText(getString(R.string.BotStatusRead));
+            } else {
+                statusTextView.setText(getString(R.string.BotStatusCantRead));
+            }
+            return;
+        }
+        boolean isOnline;
+        if (currentUser.id == UserConfig.getInstance(currentAccount).getClientUserId()) {
+            AyuGhostController ghost = AyuGhostController.getInstance(currentAccount);
+            if (requestRefresh) {
+                ghost.refreshSelfLastOnline(false);
+            }
+            isOnline = ghost.isSelfOnline();
+        } else {
+            isOnline = currentUser.status != null && currentUser.status.expires > ConnectionsManager.getInstance(currentAccount).getCurrentTime()
+                    || MessagesController.getInstance(currentAccount).onlinePrivacy.containsKey(currentUser.id);
+        }
+        if (isOnline) {
+            statusTextView.setTextColor(statusOnlineColor);
+            statusTextView.setText(getString(R.string.Online));
+        } else {
+            statusTextView.setTextColor(statusColor);
+            statusTextView.setText(LocaleController.formatUserStatus(currentAccount, currentUser));
+        }
+    }
+
+    private void updateSelfStatusText() {
+        if (isShowingSelfStatus()) {
+            updateUserStatus((TLGen_User) currentObject, false);
+        }
+    }
+
+    private void updateSelfStatusObserver(boolean attached) {
+        boolean shouldObserve = attached && isShowingSelfStatus();
+        if (shouldObserve == observingSelfStatus) {
+            return;
+        }
+        observingSelfStatus = shouldObserve;
+        if (shouldObserve) {
+            AyuGhostController.getInstance(currentAccount).addSelfStatusListener(selfStatusListener);
+        } else {
+            AyuGhostController.getInstance(currentAccount).removeSelfStatusListener(selfStatusListener);
+        }
+    }
+
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.emojiLoaded) {
@@ -941,6 +1001,10 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.emojiLoaded);
+        updateSelfStatusObserver(true);
+        if (observingSelfStatus) {
+            updateUserStatus((TLGen_User) currentObject, true);
+        }
         emojiStatus.attach();
         emojiStatus2.attach();
         botVerification.attach();
@@ -950,6 +1014,7 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.emojiLoaded);
+        updateSelfStatusObserver(false);
         emojiStatus.detach();
         emojiStatus2.detach();
         botVerification.detach();
@@ -967,7 +1032,7 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
         }
         long id = item.dialogId;
         if (id > 0) {
-            final TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(id);
+            final TLGen_User user = MessagesController.getInstance(currentAccount).getUser(id);
             final String username = UserObject.getPublicUsername(user);
             if (user != null) {
                 String status;
@@ -983,7 +1048,7 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
                 setData(user, null, status, 0, divider);
             }
         } else {
-            TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-id);
+            TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(-id);
             if (chat != null) {
                 String status;
                 if (chat.participants_count != 0) {

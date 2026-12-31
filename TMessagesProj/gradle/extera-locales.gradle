@@ -1,9 +1,11 @@
 ext.generatedExteraLocaleAssets = layout.buildDirectory.dir("generated/extera_locales/main")
+ext.generatedAyuLocaleAssets = layout.buildDirectory.dir("generated/ayu_locales/main")
 
 android {
     sourceSets {
         main {
             assets.srcDir(generatedExteraLocaleAssets.get().asFile)
+            assets.srcDir(generatedAyuLocaleAssets.get().asFile)
         }
     }
 }
@@ -19,8 +21,20 @@ def syncExteraLocaleAssets = tasks.register("syncExteraLocaleAssets", Sync) {
     into(generatedExteraLocaleAssets)
 }
 
+def syncAyuLocaleAssets = tasks.register("syncAyuLocaleAssets", Sync) {
+    from("src/main/res") {
+        include("**/ayu.xml")
+        includeEmptyDirs = false
+        eachFile { details ->
+            details.path = "ayu_locales/${details.relativePath.parent}/${details.name}"
+        }
+    }
+    into(generatedAyuLocaleAssets)
+}
+
 tasks.configureEach { task ->
     if (task.name.startsWith("merge") && task.name.endsWith("Assets")) {
         task.dependsOn(syncExteraLocaleAssets)
+        task.dependsOn(syncAyuLocaleAssets)
     }
 }

@@ -47,12 +47,15 @@ import android.widget.TextView;
 import androidx.core.view.GestureDetectorCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.exteragram.messenger.badges.BadgesController;
+import com.radolyn.ayugram.utils.AyuInAppHandlers;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.Emoji;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.R;
+import org.telegram.messenger.UserObject;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
@@ -68,6 +71,8 @@ import org.telegram.ui.Components.StaticLayoutEx;
 import org.telegram.ui.Components.URLSpanNoUnderline;
 
 import java.util.concurrent.atomic.AtomicReference;
+
+import org.telegram.ui.ProfileActivity;
 
 public class AboutLinkCell extends FrameLayout implements Theme.Colorable {
 
@@ -127,7 +132,6 @@ public class AboutLinkCell extends FrameLayout implements Theme.Colorable {
         valueTextView.setVisibility(GONE);
         ThemeBind.textColor(valueTextView, Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider);
         valueTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
-        valueTextView.setTypeface(AndroidUtilities.regular());
         valueTextView.setLines(1);
         valueTextView.setMaxLines(1);
         valueTextView.setSingleLine(true);
@@ -187,7 +191,6 @@ public class AboutLinkCell extends FrameLayout implements Theme.Colorable {
         showMoreTextView.setClickable(true);
         ThemeBind.textColor(showMoreTextView, Theme.key_windowBackgroundWhiteBlueText, resourcesProvider);
         showMoreTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-        showMoreTextView.setTypeface(AndroidUtilities.regular());
         showMoreTextView.setLines(1);
         showMoreTextView.setMaxLines(1);
         showMoreTextView.setSingleLine(true);
@@ -306,7 +309,7 @@ public class AboutLinkCell extends FrameLayout implements Theme.Colorable {
         container.draw(canvas);
 
         if (needDivider) {
-            canvas.drawLine(LocaleController.isRTL ? 0 : AndroidUtilities.dp(20), getMeasuredHeight() - 1, getMeasuredWidth() - (LocaleController.isRTL ? AndroidUtilities.dp(20) : 0), getMeasuredHeight() - 1, Theme.getThemePaint(Theme.key_paint_divider, resourcesProvider));
+            canvas.drawLine(LocaleController.isRTL ? 0 : AndroidUtilities.dp(20), getMeasuredHeight() - 1, getMeasuredWidth() - (LocaleController.isRTL ? AndroidUtilities.dp(20) : 0), getMeasuredHeight() - 1, Theme.dividerPaint);
         }
     }
 
@@ -561,6 +564,16 @@ public class AboutLinkCell extends FrameLayout implements Theme.Colorable {
                 if (AndroidUtilities.shouldShowUrlInAlert(url)) {
                     AlertsCreator.showOpenUrlAlert(parentFragment, url, true, true, true, currentProgress, null);
                 } else {
+                    if (!TextUtils.isEmpty(url) && AyuInAppHandlers.isDangerous(url)) {
+                        if (parentFragment instanceof ProfileActivity profileActivity) {
+                            var userInfo = profileActivity.getUserInfo();
+                            if (!profileActivity.myProfile && (userInfo == null || !BadgesController.INSTANCE.isDeveloper(userInfo.user) && !BadgesController.INSTANCE.isAyuModerator(userInfo.user) && !UserObject.isUserSelf(userInfo.user))) {
+                                return;
+                            }
+                        } else {
+                            return;
+                        }
+                    }
                     Browser.openUrl(getContext(), Uri.parse(url), true, true, currentProgress);
                 }
             } else {

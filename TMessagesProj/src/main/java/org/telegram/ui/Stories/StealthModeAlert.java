@@ -15,6 +15,7 @@ import android.widget.TextView;
 
 import androidx.core.graphics.ColorUtils;
 
+import com.radolyn.ayugram.controllers.AyuGhostController;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
@@ -22,7 +23,7 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_stories;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.SimpleTextView;
@@ -91,7 +92,7 @@ public class StealthModeAlert extends BottomSheet {
         title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
         title.setTypeface(AndroidUtilities.bold());
         ThemeBind.textColor(title, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
-        title.setText(LocaleController.getString(R.string.StealthModeTitle));
+        title.setText(UserConfig.getInstance(currentAccount).isPremiumReal() ? LocaleController.getString(R.string.StealthModeTitle) : LocaleController.getString(R.string.GhostModeToggle));
         linearLayout.addView(title, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
 
         SimpleTextView subtitle = new SimpleTextView(getContext());
@@ -99,36 +100,35 @@ public class StealthModeAlert extends BottomSheet {
         subtitle.setAlignment(Layout.Alignment.ALIGN_CENTER);
         subtitle.setMaxLines(100);
         ThemeBind.textColor(subtitle, Theme.key_windowBackgroundWhiteGrayText, resourcesProvider);
-        if (UserConfig.getInstance(currentAccount).isPremium()) {
+        if (UserConfig.getInstance(currentAccount).isPremiumReal()) {
             subtitle.setText(LocaleController.getString(R.string.StealthModeHint));
-        } else {
-            subtitle.setText(LocaleController.getString(R.string.StealthModePremiumHint));
         }
         linearLayout.addView(subtitle, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 36, 10, 36, 0));
 
-        ItemCell itemCell = new ItemCell(getContext());
-        itemCell.imageView.setImageResource(R.drawable.msg_stealth_5min);
-        itemCell.textView.setText(LocaleController.getString(R.string.HideRecentViews));
-        itemCell.description.setText(LocaleController.getString(R.string.HideRecentViewsDescription));
+        if (UserConfig.getInstance(currentAccount).isPremiumReal()) {
+            ItemCell itemCell = new ItemCell(getContext());
+            itemCell.imageView.setImageResource(R.drawable.msg_stealth_5min);
+            itemCell.textView.setText(LocaleController.getString(R.string.HideRecentViews));
+            itemCell.description.setText(LocaleController.getString(R.string.HideRecentViewsDescription));
 
-        linearLayout.addView(itemCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,0, 0, 20, 0, 0));
-
+            linearLayout.addView(itemCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 20, 0, 0));
+        }
 
         ItemCell itemCell2 = new ItemCell(getContext());
-        itemCell2.imageView.setImageResource(R.drawable.msg_stealth_25min);
+        itemCell2.imageView.setImageResource(UserConfig.getInstance(currentAccount).isPremiumReal() ? R.drawable.msg_stealth_25min : R.drawable.msg_stories_stealth);
         itemCell2.textView.setText(LocaleController.getString(R.string.HideNextViews));
-        itemCell2.description.setText(LocaleController.getString(R.string.HideNextViewsDescription));
+        itemCell2.description.setText(UserConfig.getInstance(currentAccount).isPremiumReal() ? LocaleController.getString(R.string.HideNextViewsDescription) : LocaleController.getString(R.string.HideNextViewsDescriptionAyu));
 
         linearLayout.addView(itemCell2, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,0, 0, 10, 0, 0));
 
         button = new PremiumButtonView(context, AndroidUtilities.dp(8), true, resourcesProvider);
         button.drawGradient = false;
         button.overlayTextView.getDrawable().setSplitByWords(false);
-        button.setIcon(R.raw.unlock_icon);
-        ScaleStateListAnimator.apply(button);
-        TLRPC.User user = UserConfig.getInstance(currentAccount).getCurrentUser();
-        if (!user.premium) {
+        if (UserConfig.getInstance(currentAccount).isPremiumReal()) {
             button.setIcon(R.raw.unlock_icon);
+        }
+        ScaleStateListAnimator.apply(button);
+        if (!UserConfig.getInstance(currentAccount).isPremiumReal()) {
             button.setButton(LocaleController.getString(R.string.UnlockStealthMode), v -> {
                 dismiss();
                 BaseFragment baseFragment = LaunchActivity.getLastFragment();
@@ -137,21 +137,21 @@ public class StealthModeAlert extends BottomSheet {
                     baseFragment.showDialog(sheet);
                 }
             });
-        } else {
-            updateButton(false);
         }
+        updateButton(false);
         linearLayout.addView(button, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM, 14, 24, 14, 16));
 
 
         setCustomView(frameLayout);
 
         button.setOnClickListener(v -> {
-            if (!user.premium) {
+            if (!UserConfig.getInstance(currentAccount).isPremiumReal()) {
+                if (!AyuGhostController.getInstance(currentAccount).isGhostModeActive()) {
+                    AyuGhostController.getInstance(currentAccount).setGhostMode(true, BulletinFactory.global());
+                }
                 dismiss();
-                BaseFragment baseFragment = LaunchActivity.getLastFragment();
-                if (baseFragment != null) {
-                    PremiumFeatureBottomSheet sheet = new PremiumFeatureBottomSheet(baseFragment, PremiumPreviewFragment.PREMIUM_FEATURE_STORIES, false);
-                    baseFragment.showDialog(sheet);
+                if (listener != null) {
+                    listener.onButtonClicked(false);
                 }
             } else {
                 if (stealthModeIsActive) {
@@ -162,15 +162,15 @@ public class StealthModeAlert extends BottomSheet {
                     return;
                 }
                 StoriesController storiesController = MessagesController.getInstance(currentAccount).getStoriesController();
-                TL_stories.TL_storiesStealthMode stealthMode = storiesController.getStealthMode();
+                TLGen_StoriesStealthMode stealthMode = storiesController.getStealthMode();
                 if (stealthMode == null || ConnectionsManager.getInstance(currentAccount).getCurrentTime() > stealthMode.cooldown_until_date) {
-                    TL_stories.TL_stories_activateStealthMode req = new TL_stories.TL_stories_activateStealthMode();
+                    TLMethod_stories_activateStealthMode req = new TLMethod_stories_activateStealthMode();
                     req.future = true;
                     req.past = true;
-                    stealthMode = new TL_stories.TL_storiesStealthMode();
+                    stealthMode = new TLGen_StoriesStealthMode();
                     stealthMode.flags |= 1 + 2;
-                    stealthMode.cooldown_until_date = ConnectionsManager.getInstance(currentAccount).getCurrentTime() +MessagesController.getInstance(currentAccount).stealthModeCooldown;
-                    stealthMode.active_until_date = ConnectionsManager.getInstance(currentAccount).getCurrentTime() + MessagesController.getInstance(currentAccount).stealthModeFuture;
+                    stealthMode.cooldown_until_date = ConnectionsManager.getInstance(currentAccount).getCurrentTime() + (int) MessagesController.getInstance(currentAccount).config.stealthModeCooldown.getSeconds();
+                    stealthMode.active_until_date = ConnectionsManager.getInstance(currentAccount).getCurrentTime() + (int) MessagesController.getInstance(currentAccount).config.stealthModeFuture.getSeconds();
                     storiesController.setStealthMode(stealthMode);
                     ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
 
@@ -229,8 +229,15 @@ public class StealthModeAlert extends BottomSheet {
     };
 
     private void updateButton(boolean animated) {
+        if (!UserConfig.getInstance(currentAccount).isPremiumReal()) {
+            stealthModeIsActive = AyuGhostController.getInstance(currentAccount).isGhostModeActive();
+            button.setOverlayText(stealthModeIsActive ? LocaleController.getString(R.string.GhostModeIsActive) : LocaleController.getString(R.string.EnableGhostModeStories), true, animated);
+            button.overlayTextView.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
+            return;
+        }
+
         StoriesController storiesController = MessagesController.getInstance(currentAccount).getStoriesController();
-        TL_stories.TL_storiesStealthMode stealthMode = storiesController.getStealthMode();
+        TLGen_StoriesStealthMode stealthMode = storiesController.getStealthMode();
         if (stealthMode != null && ConnectionsManager.getInstance(currentAccount).getCurrentTime() < stealthMode.active_until_date) {
             stealthModeIsActive = true;
             button.setOverlayText(LocaleController.getString(R.string.StealthModeIsActive), true, animated);

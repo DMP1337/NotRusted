@@ -54,6 +54,7 @@ import com.exteragram.messenger.ExteraConfig;
 import com.exteragram.messenger.TabIconsMode;
 import com.exteragram.messenger.utils.text.LocaleUtils;
 import com.radolyn.ayugram.AyuConfig;
+import com.radolyn.ayugram.controllers.AyuGhostController;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BotWebViewVibrationEffect;
@@ -71,7 +72,7 @@ import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_stories;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarAnimatedSubtitleOverlayContainer;
 import org.telegram.ui.ActionBar.AlertDialog;
@@ -109,7 +110,7 @@ import me.vkryl.android.animator.FactorAnimator;
 import me.vkryl.android.animator.ReplaceAnimator;
 
 @SuppressLint("ViewConstructor")
-public class DialogStoriesCell extends FrameLayout implements NotificationCenter.NotificationCenterDelegate, FactorAnimator.Target {
+public class DialogStoriesCell extends FrameLayout implements NotificationCenter.NotificationCenterDelegate, FactorAnimator.Target, Theme.Colorable {
 
     public final static int TYPE_DIALOGS = 0;
     public final static int TYPE_ARCHIVE= 1;
@@ -348,6 +349,7 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
         emojiStatusView = new ImageView(context);
         emojiStatusView.setScaleType(ImageView.ScaleType.CENTER);
         emojiStatusView.setImageDrawable(statusDrawable);
+        statusDrawable.setParentView(emojiStatusView);
         addView(emojiStatusView, LayoutHelper.createFrame(40, 40));
 
         subtitleOverlayContainer = new ActionBarAnimatedSubtitleOverlayContainer(context, null, ellipsizeSpanAnimator) {
@@ -480,7 +482,7 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
         if (!storiesController.hasStories(cell.dialogId) && !storiesController.hasUploadingStories(cell.dialogId)) {
             return;
         }
-        TL_stories.PeerStories userStories = storiesController.getStories(cell.dialogId);
+        TLGen_PeerStories userStories = storiesController.getStories(cell.dialogId);
         long startFromDialogId = cell.dialogId;
         if (globalCancelable != null) {
             globalCancelable.cancel();
@@ -593,7 +595,7 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
             items.add(new Item(UserConfig.getInstance(currentAccount).getClientUserId()));
         }
 
-        ArrayList<TL_stories.PeerStories> allStories = type == TYPE_ARCHIVE ? storiesController.getHiddenList() : storiesController.getDialogListStories();
+        ArrayList<TLGen_PeerStories> allStories = type == TYPE_ARCHIVE ? storiesController.getHiddenList() : storiesController.getDialogListStories();
         for (int i = 0; i < allStories.size(); i++) {
             long dialogId = DialogObject.getPeerDialogId(allStories.get(i).peer);
             if (dialogId != UserConfig.getInstance(currentAccount).getClientUserId()) {
@@ -1127,6 +1129,9 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
                 storiesAnimatorSet.start();
             } else {
                 collapsedProgress2 = newCollapsed ? 1f : 0;
+                yStoriesProgress = newCollapsed ? collapsedProgress1 : 0;
+                expandOvershootAnimatorProgress = newCollapsed ? 1f : 0;
+                collapsedOvershootProgress = newCollapsed ? 1f : 0;
                 checkCollapsedProgress();
                 AndroidUtilities.forEachViews(recyclerListView, view -> {
                     view.setTranslationY(0);
@@ -1157,6 +1162,7 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
         layoutManager.scrollToPositionWithOffset(0, 0);
     }
 
+    @Override
     public void updateColors() {
         StoriesUtilities.updateColors();
         int color = getTextColor();
@@ -1362,7 +1368,7 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
     public void onResume() {
         storiesController.checkExpiredStories();
         for (int i = 0; i < items.size(); i++) {
-            TL_stories.PeerStories stories = storiesController.getStories(items.get(i).dialogId);
+            TLGen_PeerStories stories = storiesController.getStories(items.get(i).dialogId);
             if (stories != null) {
                 storiesController.preloadUserStories(stories);
             }
@@ -1389,8 +1395,10 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
     }
 
     public void setDialogsEmojiStatusVisible(boolean tabIsDefault) {
+        boolean showGhostStatus = AyuConfig.getDisplayGhostStatus()
+            && AyuGhostController.getInstance(currentAccount).isGhostModeActive();
         dialogsEmojiStatusVisibleOut = dialogsEmojiStatusVisible;
-        dialogsEmojiStatusVisible = tabIsDefault || ExteraConfig.getTabIcons() != TabIconsMode.ICONS_ONLY;
+        dialogsEmojiStatusVisible = tabIsDefault || showGhostStatus || ExteraConfig.getTabIcons() != TabIconsMode.ICONS_ONLY;
         invalidate();
     }
 
@@ -1585,8 +1593,8 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
         public boolean isLast;
         public boolean isFirst;
         public StoriesUtilities.EnsureStoryFileLoadedObject cancellable;
-        TLRPC.User user;
-        TLRPC.Chat chat;
+        TLGen_User user;
+        TLGen_Chat chat;
 
         AvatarDrawable avatarDrawable = new AvatarDrawable();
         public ImageReceiver avatarImage = new ImageReceiver(this);
@@ -1735,7 +1743,7 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
                     AndroidUtilities.runOnUIThread(animationRunnable, 500);
                     isUploadingState = false;
                     if (type == TYPE_ARCHIVE) {
-                        TL_stories.PeerStories peerStories = storiesController.getStories(dialogId);
+                        TLGen_PeerStories peerStories = storiesController.getStories(dialogId);
                         int count = peerStories != null ? peerStories.stories.size() : 1;
                         textView.setTextSize(11);
                         textView.setText(LocaleController.formatPluralString("Stories", Math.max(1, count)));
@@ -2299,36 +2307,32 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
     }
 
     private Drawable premiumStar;
-    private Drawable ghostDrawable;
+    private Drawable ghostStatusDrawable;
 
-    public void updateStatus(TLRPC.User user, boolean animated) {
+    public void updateStatus(TLGen_User user, boolean animated) {
         if (statusDrawable == null || actionBar == null) {
             return;
         }
-        if (AyuConfig.isGhostModeActive() && AyuConfig.getShowGhostModeStatus() && !ExteraConfig.getHideActionBarStatus()) {
-            if (ghostDrawable == null) {
-                ghostDrawable = getContext().getResources().getDrawable(R.drawable.ayu_ghost).mutate();
-                ghostDrawable = new AnimatedEmojiDrawable.WrapSizeDrawable(ghostDrawable, dp(20), dp(20)) {
+        boolean wasGhostStatus = ghostStatusDrawable != null && statusDrawable.getDrawable() == ghostStatusDrawable;
+        Long emojiStatusId = UserObject.getEmojiStatusDocumentId(user);
+        final boolean hidden = ExteraConfig.getHideActionBarStatus() || !UserConfig.getInstance(currentAccount).isPremium();
+        if (AyuConfig.getDisplayGhostStatus() && AyuGhostController.getInstance(currentAccount).isGhostModeActive()) {
+            if (ghostStatusDrawable == null) {
+                ghostStatusDrawable = getContext().getResources().getDrawable(R.drawable.ghost_status).mutate();
+                ghostStatusDrawable = new AnimatedEmojiDrawable.WrapSizeDrawable(ghostStatusDrawable, dp(24), dp(24)) {
                     @Override
                     public void draw(@NonNull Canvas canvas) {
                         canvas.save();
-                        canvas.translate(dp(-1), dp(1));
+                        canvas.translate(dp(-2), dp(1));
                         super.draw(canvas);
                         canvas.restore();
                     }
                 };
             }
-            int color = getThemedColor(Theme.key_profile_verifiedBackground);
-            ghostDrawable.setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN));
-            statusDrawable.set(ghostDrawable, animated);
+            ghostStatusDrawable.setColorFilter(new PorterDuffColorFilter(getTextLogoColor(), PorterDuff.Mode.MULTIPLY));
+            statusDrawable.set(ghostStatusDrawable, animated);
             statusDrawable.setParticles(false, animated);
-            statusDrawable.setColor(color);
-            emojiStatusView.invalidate();
-            return;
-        }
-        Long emojiStatusId = UserObject.getEmojiStatusDocumentId(user);
-        final boolean hidden = ExteraConfig.getHideActionBarStatus() || !UserConfig.getInstance(currentAccount).isPremiumOrLocal();
-        if (hidden) {
+        } else if (hidden) {
             statusDrawable.set((Drawable) null, animated);
             statusDrawable.setParticles(false, animated);
         } else if (emojiStatusId != null) {
@@ -2355,7 +2359,13 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
             statusDrawable.set((Drawable) null, animated);
             statusDrawable.setParticles(false, animated);
         }
-        statusDrawable.setColor(getThemedColor(Theme.key_profile_verifiedBackground));
+        boolean ghostStatusColor = ghostStatusDrawable != null && statusDrawable.getDrawable() == ghostStatusDrawable
+            || animated && wasGhostStatus && statusDrawable.getDrawable() == null;
+        if (ghostStatusColor) {
+            statusDrawable.setColor(getTextLogoColor());
+        } else {
+            statusDrawable.setColor(getThemedColor(Theme.key_profile_verifiedBackground));
+        }
         emojiStatusView.invalidate();
     }
 

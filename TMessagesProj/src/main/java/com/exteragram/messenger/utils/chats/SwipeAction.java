@@ -20,7 +20,7 @@ import com.exteragram.messenger.ExteraConfig;
 
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.R;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -36,7 +36,8 @@ public enum SwipeAction {
     SAVE(DoubleTapUtils.ACTION_SAVE, R.drawable.msg_saved, R.string.Save, 1f),
     REPEAT(DoubleTapUtils.ACTION_REPEAT, R.drawable.msg_repeat, R.string.Repeat, 1.09f),
     DELETE(DoubleTapUtils.ACTION_DELETE, R.drawable.msg_delete, R.string.Delete, 1.09f),
-    TRANSLATE(DoubleTapUtils.ACTION_TRANSLATE, R.drawable.msg_translate, R.string.TranslateMessage, 1.09f);
+    TRANSLATE(DoubleTapUtils.ACTION_TRANSLATE, R.drawable.msg_translate, R.string.TranslateMessage, 1.09f),
+    READ_MESSAGE(DoubleTapUtils.ACTION_READ_MESSAGE, R.drawable.msg_view_file, R.string.ReadUntilMenuText, 1f);
 
     public final int actionId;
     public final int iconRes;
@@ -60,7 +61,7 @@ public enum SwipeAction {
         if (setting.startsWith("animated_")) {
             return setting;
         }
-        final TLRPC.TL_availableReaction available = controller.getReactionsMap().get(setting);
+        final TLGen_AvailableReaction available = controller.getReactionsMap().get(setting);
         return available != null ? available.reaction : null;
     }
 

@@ -18,464 +18,314 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Color
 import android.os.Build
 import android.os.PatternMatcher
+import android.util.SparseIntArray
 import androidx.annotation.ColorInt
+import androidx.annotation.RequiresApi
 import androidx.core.graphics.ColorUtils
+import com.exteragram.messenger.monetDarkBrightness
+import com.exteragram.messenger.newSettingsStyle
 import com.google.android.material.color.MaterialColors
-import com.google.android.material.color.utilities.Blend
-import com.google.android.material.color.utilities.Hct
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.messenger.FileLog
-import org.telegram.messenger.NotificationCenter
 import org.telegram.messenger.R
 import org.telegram.ui.ActionBar.Theme
+import org.telegram.ui.ActionBar.ThemeColors
+import org.telegram.ui.Components.IconBackgroundColors
+import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.Pattern
-import kotlin.math.abs
-import kotlin.math.max
 
 object MonetUtils {
 
+    const val SCHEME_KEY = "monetScheme"
+    const val SCHEME_DARK = "dark"
+    const val REFERENCE_PREFIX = "@"
+
+    @JvmField
+    val DARK_BRIGHTNESS_LABELS = arrayOf("40%", "55%", "70%", "85%", "100%")
+    private val DARK_TONE_SCALES = floatArrayOf(0.40f, 0.55f, 0.70f, 0.85f, 1.0f)
+
+    private val COLOR_MAP = hashMapOf<String, Int>()
+    private val SEMANTIC_MAP = hashMapOf<String, SemanticColor>()
     private val ACCENT_PREFIXES = arrayOf("a1_", "a2_", "a3_")
 
     private val PARAM_PATTERN = Pattern.compile("^([^(]+)\\(([^)]+)\\)?$")
-    private val PALETTE_TOKEN = Pattern.compile("^(a[123]|n[12])_(\\d+)$")
-    private val VALID_SHADES = setOf(0, 10, 50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000)
-    private val PALETTE_NAMES = mapOf(
-        "a1" to "accent1", "a2" to "accent2", "a3" to "accent3",
-        "n1" to "neutral1", "n2" to "neutral2"
-    )
 
     private const val ACTION_OVERLAY_CHANGED = "android.intent.action.OVERLAY_CHANGED"
     private val overlayChangeReceiver = OverlayChangeReceiver()
 
-    private const val DARK_NAME_SOFTEN_RATIO = 0.22f
-    private const val NEUTRAL_ACCENT_CHROMA_THRESHOLD = 8.0
-    private const val FALLBACK_LINK_HUE = 250.0
-    private const val FALLBACK_LINK_CHROMA = 70.0
-    private const val ROLE_PROBE_TOLERANCE = 24
+    private const val KEY_ALPHA = "a"
+    private const val KEY_SATURATION = "s"
+    private const val KEY_LIGHTNESS = "l"
+    private const val KEY_TONE = "t"
 
     @Volatile
     private var harmonizeContextColor = 0
-
     @Volatile
-    private var lastMonetColor = 0
+    private var cachedDarkBrightness = -1
+    private val cacheLock = Any()
+    private val lightColorCache = ConcurrentHashMap<String, Int>()
+    private val darkColorCache = ConcurrentHashMap<String, Int>()
 
-    @Volatile
-    private var frameworkRolesTrusted: Boolean? = null
+    init {
+        COLOR_MAP["mBlack"] = R.color.black
+        COLOR_MAP["mWhite"] = R.color.white
 
-    private val tokenCache = HashMap<String, Int>()
+        COLOR_MAP["mRed200"] = R.color.mRed200
+        COLOR_MAP["mRed500"] = R.color.mRed500
+        COLOR_MAP["mRed800"] = R.color.mRed800
+        COLOR_MAP["mGreen200"] = R.color.mGreen200
+        COLOR_MAP["mGreen500"] = R.color.mGreen500
+        COLOR_MAP["mGreen800"] = R.color.mGreen800
 
-    private val resourceColors = mapOf(
-        "monetRedLight" to R.color.monetRedLight,
-        "monetRedDark" to R.color.monetRedDark,
-        "monetRedCall" to R.color.monetRedCall,
-        "monetGreenCall" to R.color.monetGreenCall
-    )
+        COLOR_MAP["mError10"] = R.color.mError10
+        COLOR_MAP["mError20"] = R.color.mError20
+        COLOR_MAP["mError30"] = R.color.mError30
+        COLOR_MAP["mError40"] = R.color.mError40
+        COLOR_MAP["mError80"] = R.color.mError80
+        COLOR_MAP["mError90"] = R.color.mError90
 
-    private val avatarBaseColors = mapOf(
-        "monetAvatarRed" to 0xFFFF845E.toInt(),
-        "monetAvatarOrange" to 0xFFFEBB5B.toInt(),
-        "monetAvatarViolet" to 0xFFB694F9.toInt(),
-        "monetAvatarGreen" to 0xFF9AD164.toInt(),
-        "monetAvatarCyan" to 0xFF5BCBE3.toInt(),
-        "monetAvatarBlue" to 0xFF5CAFFA.toInt(),
-        "monetAvatarPink" to 0xFFFF8AAC.toInt(),
-        "monetAvatarNameRed" to 0xFFCC5049.toInt(),
-        "monetAvatarNameOrange" to 0xFFD67722.toInt(),
-        "monetAvatarNameViolet" to 0xFF955CDB.toInt(),
-        "monetAvatarNameGreen" to 0xFF40A920.toInt(),
-        "monetAvatarNameCyan" to 0xFF309EBA.toInt(),
-        "monetAvatarNameBlue" to 0xFF368AD1.toInt(),
-        "monetAvatarNamePink" to 0xFFC7508B.toInt(),
-        "monetAvatarNameDarkRed" to 0xFFCC5049.toInt(),
-        "monetAvatarNameDarkOrange" to 0xFFD67722.toInt(),
-        "monetAvatarNameDarkViolet" to 0xFF955CDB.toInt(),
-        "monetAvatarNameDarkGreen" to 0xFF40A920.toInt(),
-        "monetAvatarNameDarkCyan" to 0xFF309EBA.toInt(),
-        "monetAvatarNameDarkBlue" to 0xFF368AD1.toInt(),
-        "monetAvatarNameDarkPink" to 0xFFC7508B.toInt()
-    )
+        if (isSupported()) {
+            initSystemColors()
+            initSemanticColors()
+        }
+    }
 
-    private val harmonizedColors = mapOf(
-        "monetYellow" to 0xFFFFB74D.toInt(),
-        "monetGreen" to 0xFF4CAF50.toInt(),
-        "monetCodeKeyword" to 0xFFE05356.toInt(),
-        "monetCodeOperator" to 0xFF4DBBFF.toInt(),
-        "monetCodeConstant" to 0xFF7F79F3.toInt(),
-        "monetCodeString" to 0xFF37C123.toInt(),
-        "monetCodeNumber" to 0xFF327FE5.toInt(),
-        "monetCodeFunction" to 0xFFF28C39.toInt()
-    )
+    private class ColorValue(val key: String, val alpha: Int, val saturation: Int, val lightness: Int, val tone: Int)
 
-    private val LINK_TEXT_KEYS = setOf(
-        "chat_messageLinkIn",
-        "chat_messageLinkOut",
-        "windowBackgroundWhiteLinkText",
-        "dialogTextLink"
-    )
+    private fun parseColorValue(colorString: String): ColorValue {
+        var colorKey = colorString.trim()
+        var alpha = 100
+        var saturation = 100
+        var lightness = 100
+        var tone = -1
 
-    private val materialColors = mapOf(
-        "mBlack" to 0xFF000000.toInt(),
-        "mWhite" to 0xFFFFFFFF.toInt(),
-        "mRed200" to 0xFFEF9A9A.toInt(),
-        "mRed500" to 0xFFF44336.toInt(),
-        "mRed800" to 0xFFC62828.toInt(),
-        "mGreen200" to 0xFFA5D6A7.toInt(),
-        "mGreen500" to 0xFF4CAF50.toInt(),
-        "mGreen800" to 0xFF2E7D32.toInt()
-    )
+        val matcher = PARAM_PATTERN.matcher(colorString)
+        if (matcher.find()) {
+            colorKey = matcher.group(1)?.trim() ?: colorKey
+            val params = matcher.group(2)
 
-    private val constantColors = mapOf(
-        "white" to 0xFFFFFFFF.toInt(),
-        "black" to 0xFF000000.toInt(),
-        "transparent" to 0x00000000,
-        "error_light" to 0xFFB3261E.toInt(),
-        "on_error_light" to 0xFFFFFFFF.toInt(),
-        "error_container_light" to 0xFFF9DEDC.toInt(),
-        "on_error_container_light" to 0xFF410E0B.toInt(),
-        "error_dark" to 0xFFF2B8B5.toInt(),
-        "on_error_dark" to 0xFF601410.toInt(),
-        "error_container_dark" to 0xFF8C1D18.toInt(),
-        "on_error_container_dark" to 0xFFF9DEDC.toInt()
-    )
-
-    private val paletteSeeds = mapOf(
-        "blue" to 0xFF0000FF.toInt(),
-        "red" to 0xFFFF0000.toInt(),
-        "green" to 0xFF00FF00.toInt(),
-        "orange" to 0xFFFFAA00.toInt(),
-        "violet" to 0xFFEB00FF.toInt(),
-        "pink" to 0xFFFF32AC.toInt(),
-        "cyan" to 0xFF14AAAC.toInt()
-    )
-
-    private val tonalPalettes = mapOf(
-        "primary" to "a1",
-        "secondary" to "a2",
-        "tertiary" to "a3",
-        "neutral" to "n1",
-        "neutral_variant" to "n2"
-    )
-
-    private val toneToShade = mapOf(
-        100 to 0, 99 to 10, 95 to 50, 90 to 100, 80 to 200, 70 to 300, 60 to 400,
-        50 to 500, 40 to 600, 30 to 700, 20 to 800, 10 to 900, 0 to 1000
-    )
-
-    private val lightRoles = mapOf(
-        "primary" to "a1:40", "on_primary" to "a1:100", "primary_container" to "a1:90",
-        "on_primary_container" to "a1:10", "inverse_primary" to "a1:80", "surface_tint" to "a1:40",
-        "secondary" to "a2:40", "on_secondary" to "a2:100", "secondary_container" to "a2:90",
-        "on_secondary_container" to "a2:10", "tertiary" to "a3:40", "on_tertiary" to "a3:100",
-        "tertiary_container" to "a3:90", "on_tertiary_container" to "a3:10",
-        "background" to "n2:98", "on_background" to "n2:10", "surface" to "n2:98",
-        "on_surface" to "n2:10", "surface_variant" to "n2:90", "on_surface_variant" to "n2:30",
-        "inverse_surface" to "n2:20", "inverse_on_surface" to "n2:95", "outline" to "n2:50",
-        "outline_variant" to "n2:80", "scrim" to "n2:0", "shadow" to "n2:0",
-        "surface_bright" to "n2:98", "surface_dim" to "n2:87", "surface_container" to "n2:94",
-        "surface_container_high" to "n2:92", "surface_container_highest" to "n2:90",
-        "surface_container_low" to "n2:96", "surface_container_lowest" to "n2:100"
-    )
-
-    private val darkRoles = mapOf(
-        "primary" to "a1:80", "on_primary" to "a1:20", "primary_container" to "a1:30",
-        "on_primary_container" to "a1:90", "inverse_primary" to "a1:40", "surface_tint" to "a1:80",
-        "secondary" to "a2:80", "on_secondary" to "a2:20", "secondary_container" to "a2:30",
-        "on_secondary_container" to "a2:90", "tertiary" to "a3:80", "on_tertiary" to "a3:20",
-        "tertiary_container" to "a3:30", "on_tertiary_container" to "a3:90",
-        "background" to "n2:6", "on_background" to "n2:90", "surface" to "n2:6",
-        "on_surface" to "n2:90", "surface_variant" to "n2:30", "on_surface_variant" to "n2:80",
-        "inverse_surface" to "n2:90", "inverse_on_surface" to "n2:20", "outline" to "n2:60",
-        "outline_variant" to "n2:30", "scrim" to "n2:0", "shadow" to "n2:0",
-        "surface_bright" to "n2:24", "surface_dim" to "n2:6", "surface_container" to "n2:12",
-        "surface_container_high" to "n2:17", "surface_container_highest" to "n2:22",
-        "surface_container_low" to "n2:10", "surface_container_lowest" to "n2:4"
-    )
-
-    private val fixedRoles = mapOf(
-        "primary_fixed" to "a1:90", "primary_fixed_dim" to "a1:80", "on_primary_fixed_dim" to "a1:80",
-        "on_primary_fixed" to "a1:10", "on_primary_fixed_variant" to "a1:30",
-        "secondary_fixed" to "a2:90", "secondary_fixed_dim" to "a2:80", "on_secondary_fixed_dim" to "a2:80",
-        "on_secondary_fixed" to "a2:10", "on_secondary_fixed_variant" to "a2:30",
-        "tertiary_fixed" to "a3:90", "tertiary_fixed_dim" to "a3:80", "on_tertiary_fixed_dim" to "a3:80",
-        "on_tertiary_fixed" to "a3:10", "on_tertiary_fixed_variant" to "a3:30"
-    )
-
-    private val ROLE_PROBES = arrayOf(
-        arrayOf("primary", "dark"),
-        arrayOf("surface", "dark"),
-        arrayOf("primary", "light"),
-        arrayOf("surface", "light")
-    )
-
-    @JvmStatic
-    @ColorInt
-    fun getColor(colorString: String): Int = getColorOrNull(colorString, null) ?: 0
-
-    @JvmStatic
-    @JvmOverloads
-    fun getColorOrNull(colorString: String?, key: String? = null): Int? {
-        try {
-            var raw = colorString?.trim() ?: return null
-            if (raw.isEmpty()) return null
-
-            var alpha = 100
-            var saturation = 100
-            var lightness = 100
-            var tone = -1
-            var chroma = 100
-
-            val matcher = PARAM_PATTERN.matcher(raw)
-            if (matcher.find()) {
-                val base = matcher.group(1)
-                val params = matcher.group(2) ?: return null
-                raw = base?.trim() ?: return null
-                for (pair in params.split(",")) {
+            if (params != null) {
+                val pairs = params.split(",")
+                for (pair in pairs) {
                     val kv = pair.split("=")
-                    if (kv.size != 2) continue
-                    val value = kv[1].trim().toIntOrNull() ?: continue
-                    when (kv[0].trim()) {
-                        "a" -> alpha = value
-                        "s" -> saturation = value
-                        "l" -> lightness = value
-                        "t" -> tone = value.coerceIn(0, 100)
-                        "c" -> chroma = value.coerceIn(0, 400)
+                    if (kv.size == 2) {
+                        try {
+                            val key = kv[0].trim()
+                            val value = kv[1].trim().toInt()
+
+                            when (key) {
+                                KEY_ALPHA -> alpha = value
+                                KEY_SATURATION -> saturation = value
+                                KEY_LIGHTNESS -> lightness = value
+                                KEY_TONE -> tone = value
+                            }
+                        } catch (_: NumberFormatException) {
+                        }
                     }
                 }
             }
+        }
+        return ColorValue(colorKey, alpha, saturation, lightness, tone)
+    }
 
-            var value = resolveToken(raw) ?: return null
+    @ColorInt
+    private fun applyModifiers(@ColorInt color: Int, value: ColorValue): Int {
+        var colorValue = color
+        if (value.tone in 0..100) {
+            val hct = FloatArray(3)
+            ColorUtils.colorToM3HCT(colorValue, hct)
+            colorValue = ColorUtils.setAlphaComponent(ColorUtils.M3HCTToColor(hct[0], hct[1], value.tone.toFloat()), Color.alpha(colorValue))
+        }
+        if (value.saturation != 100) {
+            colorValue = ColorUtils.blendARGB(Color.WHITE, colorValue, value.saturation / 100f)
+        }
+        if (value.lightness != 100) {
+            colorValue = ColorUtils.blendARGB(Color.BLACK, colorValue, value.lightness / 100f)
+        }
+        if (value.alpha != 100) {
+            colorValue = ColorUtils.setAlphaComponent(colorValue, (value.alpha * 2.55f).toInt())
+        }
+        return colorValue
+    }
 
-            if (tone >= 0 || chroma != 100) {
-                val hct = Hct.fromInt(value)
-                value = Hct.from(
-                    hct.hue,
-                    hct.chroma * chroma / 100.0,
-                    if (tone >= 0) tone.toDouble() else hct.tone
-                ).toInt()
+    @JvmStatic
+    fun clearColorCache() {
+        synchronized(cacheLock) {
+            lightColorCache.clear()
+            darkColorCache.clear()
+        }
+    }
+
+    @JvmStatic
+    @JvmOverloads
+    @ColorInt
+    fun getColor(colorString: String, dark: Boolean = false): Int {
+        if (colorString.isEmpty()) return 0
+
+        val brightness = monetDarkBrightness
+        if (cachedDarkBrightness != brightness) {
+            synchronized(cacheLock) {
+                if (cachedDarkBrightness != brightness) {
+                    lightColorCache.clear()
+                    darkColorCache.clear()
+                    cachedDarkBrightness = brightness
+                }
             }
-            if (saturation != 100) {
-                value = ColorUtils.blendARGB(0xFFFFFFFF.toInt(), value, saturation / 100f)
+        }
+        val cache = if (dark) darkColorCache else lightColorCache
+        cache[colorString]?.let { return it }
+
+        try {
+            val value = parseColorValue(colorString)
+            val colorKey = value.key
+
+            var colorValue: Int
+            val semantic = SEMANTIC_MAP[colorKey]
+            if (semantic != null) {
+                colorValue = resolveSemantic(semantic, dark)
+            } else {
+                val resId = COLOR_MAP[colorKey]
+                if (resId == null || resId == 0) {
+                    return 0
+                }
+                colorValue = ApplicationLoader.applicationContext.getColor(resId)
             }
-            if (lightness != 100) {
-                value = ColorUtils.blendARGB(0xFF000000.toInt(), value, lightness / 100f)
+
+            colorValue = applyModifiers(colorValue, value)
+
+            if (colorKey.startsWith("mR") || colorKey.startsWith("mG")) {
+                colorValue = harmonize(colorValue)
             }
-            if (alpha != 100) {
-                value = ColorUtils.setAlphaComponent(value, (alpha * 2.55f).toInt())
+
+            if (colorValue != 0) {
+                cache[colorString] = colorValue
             }
-            if (key != null && key in LINK_TEXT_KEYS && isAccentToken(raw) && isAccentPaletteNeutral()) {
-                return makeChromaticLink(value)
-            }
-            return value
+            return colorValue
+
         } catch (e: Exception) {
-            FileLog.e("Error loading color $colorString", e)
-            return null
+            FileLog.e(e)
+            return 0
         }
     }
 
     @JvmStatic
-    fun invalidateCache() {
-        synchronized(tokenCache) { tokenCache.clear() }
-        frameworkRolesTrusted = null
+    fun isReference(value: String): Boolean = value.trim().startsWith(REFERENCE_PREFIX)
+
+    @JvmStatic
+    fun resolveReferences(colors: SparseIntArray, references: Map<String, String>) {
+        val resolved = HashMap<String, Int>()
+        for (key in references.keys) {
+            resolveReference(key, colors, references, resolved, HashSet())
+        }
     }
 
-    private fun resolveToken(token: String): Int? {
-        synchronized(tokenCache) { tokenCache[token]?.let { return it } }
-        val resolved = computeToken(token)
-        if (resolved != null) {
-            synchronized(tokenCache) { tokenCache[token] = resolved }
-        }
-        return resolved
-    }
-
-    private fun appContext(): Context? = ApplicationLoader.applicationContext
-
-    private fun systemColor(name: String): Int? {
-        if (!isSupported()) return null
-        val context = appContext() ?: return null
-        val id = context.resources.getIdentifier(name, "color", "android")
-        return if (id == 0) null else context.getColor(id)
-    }
-
-    private fun paletteColor(palette: String, shade: Int): Int? {
-        if (shade !in VALID_SHADES) return null
-        val name = PALETTE_NAMES[palette] ?: return null
-        return systemColor("system_${name}_$shade")
-    }
-
-    private fun computeToken(token: String): Int? {
-        if (token.startsWith("monet_")) return resolveToken(token.substring(6))
-        harmonizedColors[token]?.let { return harmonizeColor(it) }
-        constantColors[token]?.let { return it }
-
-        val paletteMatcher = PALETTE_TOKEN.matcher(token)
-        if (paletteMatcher.matches()) {
-            return paletteColor(paletteMatcher.group(1)!!, paletteMatcher.group(2)!!.toInt())
-        }
-        resourceColors[token]?.let { res -> return appContext()?.getColor(res) }
-
-        avatarBaseColors[token]?.let { base ->
-            val harmonized = harmonizeColor(base)
-            return if (token.startsWith("monetAvatarNameDark")) softenColorForDarkText(harmonized) else harmonized
-        }
-
-        materialColors[token]?.let { color ->
-            return if (token.startsWith("mRed") || token.startsWith("mGreen")) harmonizeColor(color) else color
-        }
-
-        resolveRole(token)?.let { return it }
-
-        val lastUnderscore = token.lastIndexOf('_')
-        if (lastUnderscore <= 0 || lastUnderscore >= token.length - 1) return null
-        val prefix = token.substring(0, lastUnderscore)
-        val suffix = token.substring(lastUnderscore + 1)
-        if (!isDigitsOnly(suffix)) return null
-        val number = suffix.toIntOrNull() ?: return null
-
-        tonalPalettes[prefix]?.let { palette ->
-            val shade = toneToShade[number] ?: return null
-            return paletteColor(palette, shade)
-        }
-
-        paletteSeeds[prefix]?.let { seed ->
-            if (number in 0..100) return getCustomPaletteColor(seed, number)
-        }
-
-        val base = resolveToken(prefix) ?: return null
-        return darkenByPercent(base, number)
-    }
-
-    private fun resolveRole(token: String): Int? {
-        val mode = when {
-            token.endsWith("_light") -> "light"
-            token.endsWith("_dark") -> "dark"
-            else -> return fixedRoles[token]?.let { resolveRoleTone(it) }
-        }
-        val role = token.substring(0, token.length - mode.length - 1)
-        val tone = (if (mode == "light") lightRoles[role] else darkRoles[role]) ?: return null
-        resolveFrameworkRole(role, mode)?.let { return it }
-        return resolveRoleTone(tone)
-    }
-
-    private fun frameworkRolesMatchPalettes(): Boolean {
-        frameworkRolesTrusted?.let { return it }
-        var trusted = true
-        var checked = 0
-        for (probe in ROLE_PROBES) {
-            val descriptor = (if (probe[1] == "light") lightRoles[probe[0]] else darkRoles[probe[0]]) ?: continue
-            val framework = readFrameworkRole(probe[0], probe[1])
-            val computed = resolveRoleTone(descriptor)
-            if (framework == null || computed == null) continue
-            checked++
-            if (channelDistance(framework, computed) > ROLE_PROBE_TOLERANCE) {
-                trusted = false
-                break
+    @ColorInt
+    private fun resolveReference(key: String, colors: SparseIntArray, references: Map<String, String>, resolved: MutableMap<String, Int>, visiting: MutableSet<String>): Int {
+        resolved[key]?.let { return it }
+        val keyId = ThemeColors.stringKeyToInt(key)
+        val reference = references[key]
+        if (reference == null) {
+            return when {
+                keyId < 0 -> 0
+                colors.indexOfKey(keyId) >= 0 -> colors.get(keyId)
+                else -> Theme.getDefaultColor(keyId)
             }
         }
-        if (checked == 0) trusted = false
-        frameworkRolesTrusted = trusted
-        return trusted
-    }
-
-    private fun resolveFrameworkRole(role: String, mode: String): Int? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null
-        if (!frameworkRolesMatchPalettes()) return null
-        return readFrameworkRole(role, mode)
-    }
-
-    private fun readFrameworkRole(role: String, mode: String): Int? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null
-        return try {
-            val context = appContext() ?: return null
-            val id = context.resources.getIdentifier("system_${role}_$mode", "color", "android")
-            if (id == 0) null else context.getColor(id)
-        } catch (_: Exception) {
-            null
+        if (!visiting.add(key)) {
+            FileLog.e("monet theme reference cycle at $key")
+            return 0
         }
-    }
-
-    private fun resolveRoleTone(descriptor: String): Int? {
-        val separator = descriptor.indexOf(':')
-        val palette = descriptor.substring(0, separator)
-        val tone = descriptor.substring(separator + 1).toInt()
-
-        toneToShade[tone]?.let { shade -> return paletteColor(palette, shade) }
-
-        val key = paletteColor(palette, 600) ?: return null
-        return setLuminance(key, tone.toDouble())
-    }
-
-    private fun setLuminance(color: Int, luminance: Double): Int {
-        if (luminance < 0.0001 || luminance > 99.9999) {
-            return com.google.android.material.color.utilities.ColorUtils.argbFromLstar(luminance)
+        val value = parseColorValue(reference.trim().substring(REFERENCE_PREFIX.length))
+        val color = applyModifiers(resolveReference(value.key, colors, references, resolved, visiting), value)
+        visiting.remove(key)
+        resolved[key] = color
+        if (keyId >= 0) {
+            colors.put(keyId, color)
         }
-        val source = Hct.fromInt(color)
-        return Hct.from(source.hue, source.chroma, luminance).toInt()
-    }
-
-    private fun getCustomPaletteColor(seed: Int, tone: Int): Int? {
-        val accent = systemColor("system_accent1_500") ?: return null
-        val source = Hct.fromInt(Blend.harmonize(seed, accent))
-        val target = Hct.fromInt(accent)
-        val matched = Hct.fromInt(Hct.from(source.hue, target.chroma * 0.9, source.tone).toInt())
-        return Hct.from(matched.hue, matched.chroma, tone.toDouble()).toInt()
-    }
-
-    @JvmStatic
-    fun harmonizeColor(@ColorInt baseColor: Int): Int {
-        val accent = systemColor("system_accent1_600") ?: return baseColor
-        return Blend.harmonize(baseColor, accent)
-    }
-
-    private fun softenColorForDarkText(color: Int): Int {
-        val neutral = systemColor("system_neutral1_50") ?: return color
-        return ColorUtils.blendARGB(color, neutral, DARK_NAME_SOFTEN_RATIO)
-    }
-
-    internal fun darkenByPercent(color: Int, percent: Int): Int {
-        val normalized = percent.coerceIn(1, 100)
-        if (normalized == 100) return color
-        val hsl = FloatArray(3)
-        ColorUtils.colorToHSL(color, hsl)
-        hsl[2] = (hsl[2] * normalized / 100f).coerceIn(0f, 1f)
-        return ColorUtils.setAlphaComponent(ColorUtils.HSLToColor(hsl), color ushr 24)
-    }
-
-    internal fun channelDistance(a: Int, b: Int): Int = max(
-        max(
-            abs(((a shr 16) and 0xFF) - ((b shr 16) and 0xFF)),
-            abs(((a shr 8) and 0xFF) - ((b shr 8) and 0xFF))
-        ),
-        abs((a and 0xFF) - (b and 0xFF))
-    )
-
-    internal fun isAccentToken(token: String): Boolean {
-        var t = token
-        if (t.startsWith("monet_")) t = t.substring(6)
-        if (t.startsWith("on_")) t = t.substring(3)
-        return t.startsWith("a1_") || t.startsWith("a2_") || t.startsWith("a3_") ||
-                t.startsWith("primary") || t.startsWith("secondary") || t.startsWith("tertiary") ||
-                t.startsWith("inverse_primary") || t.startsWith("surface_tint")
-    }
-
-    private fun isDigitsOnly(value: String): Boolean = value.isNotEmpty() && value.all { it.isDigit() }
-
-    private fun isAccentPaletteNeutral(): Boolean = try {
-        val accent = systemColor("system_accent1_500")
-        accent != null && Hct.fromInt(accent).chroma < NEUTRAL_ACCENT_CHROMA_THRESHOLD
-    } catch (_: Exception) {
-        false
-    }
-
-    private fun makeChromaticLink(original: Int): Int {
-        val tone = Hct.fromInt(original).tone
-        val argb = Hct.from(FALLBACK_LINK_HUE, FALLBACK_LINK_CHROMA, tone).toInt()
-        return ColorUtils.setAlphaComponent(argb, original ushr 24)
+        return color
     }
 
     @JvmStatic
     fun isSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+    @JvmStatic
+    fun isHarmonized(value: String): Boolean {
+        val trimmed = value.trim()
+        return trimmed.endsWith("h") && !SEMANTIC_MAP.containsKey(trimmed) && !isReference(trimmed)
+    }
+
+    private fun darkToneScale(): Float {
+        return DARK_TONE_SCALES[monetDarkBrightness.coerceIn(0, DARK_TONE_SCALES.lastIndex)]
+    }
+
+    @ColorInt
+    private fun resolveFallback(fallback: String): Int {
+        val separator = fallback.indexOf(':')
+        if (separator < 0) {
+            return ApplicationLoader.applicationContext.getColor(COLOR_MAP[fallback] ?: return 0)
+        }
+        val base = COLOR_MAP[fallback.substring(0, separator) + "_500"] ?: return 0
+        val hct = FloatArray(3)
+        ColorUtils.colorToM3HCT(ApplicationLoader.applicationContext.getColor(base), hct)
+        return ColorUtils.M3HCTToColor(hct[0], hct[1], fallback.substring(separator + 1).toFloat())
+    }
+
+    @ColorInt
+    private fun resolveSemantic(color: SemanticColor, dark: Boolean): Int {
+        val fallback = if (dark) color.fallbackDark else color.fallbackLight
+        var resolved = if (Build.VERSION.SDK_INT >= color.sinceSdk) {
+            ApplicationLoader.applicationContext.getColor(if (dark) color.dark else color.light)
+        } else {
+            resolveFallback(fallback)
+        }
+        if (resolved == 0) {
+            return 0
+        }
+        val minTone = if (dark) color.darkMinTone else -1f
+        val maxTone = if (dark) color.darkMaxTone else color.lightMaxTone
+        var hct: FloatArray? = null
+        var fellBack = false
+        if (minTone >= 0f || maxTone >= 0f) {
+            hct = FloatArray(3)
+            ColorUtils.colorToM3HCT(resolved, hct)
+            if ((minTone >= 0f && hct[2] < minTone) || (maxTone >= 0f && hct[2] > maxTone)) {
+                resolved = resolveFallback(fallback)
+                if (resolved == 0) {
+                    return 0
+                }
+                ColorUtils.colorToM3HCT(resolved, hct)
+                fellBack = true
+            }
+        }
+        val chromaCap = if (fellBack && color.fallbackMaxChroma >= 0f) color.fallbackMaxChroma else color.maxChroma
+        if (chromaCap >= 0f) {
+            if (hct == null) {
+                hct = FloatArray(3)
+                ColorUtils.colorToM3HCT(resolved, hct)
+            }
+            if (hct[1] > chromaCap) {
+                hct[1] = chromaCap
+                resolved = ColorUtils.M3HCTToColor(hct[0], hct[1], hct[2])
+            }
+        }
+        if (dark && color.darkSurface) {
+            val scale = darkToneScale()
+            if (scale < 1f) {
+                if (hct == null) {
+                    hct = FloatArray(3)
+                    ColorUtils.colorToM3HCT(resolved, hct)
+                }
+                if (hct[2] <= 45f) {
+                    val tone = if (hct[2] <= 8f) hct[2] * scale else 8f * scale + (hct[2] - 8f) * (0.45f + 0.55f * scale)
+                    resolved = ColorUtils.M3HCTToColor(hct[0], hct[1], tone)
+                }
+            }
+        }
+        return resolved
+    }
 
     @JvmStatic
     @ColorInt
@@ -488,25 +338,146 @@ object MonetUtils {
     }
 
     @JvmStatic
+    fun dialogsBackgroundKey(): Int {
+        return if (Theme.isCurrentThemeMonet() && Theme.isCurrentThemeDark()) Theme.key_windowBackgroundGray else Theme.key_windowBackgroundWhite
+    }
+
+    @JvmStatic
+    @ColorInt
+    fun resolveDarkSurfaceColor(key: Int, resourcesProvider: Theme.ResourcesProvider?): Int {
+        val monet = Theme.isCurrentThemeMonet(resourcesProvider)
+        val isDark = resourcesProvider?.isDark() ?: Theme.isCurrentThemeDark()
+        if (monet && !isDark && isSupported()) {
+            when (key) {
+                Theme.key_chat_editMediaButton,
+                Theme.key_chat_messagePanelSend,
+                Theme.key_featuredStickers_addButton,
+                Theme.key_dialogFloatingButton,
+                Theme.key_chats_actionBackground,
+                Theme.key_chat_attachCheckBoxBackground -> return getColor("primary", true)
+
+                Theme.key_chats_actionIcon,
+                Theme.key_chat_messagePanelVoicePressed,
+                Theme.key_featuredStickers_buttonText,
+                Theme.key_dialogFloatingIcon,
+                Theme.key_chat_attachCheckBoxCheck,
+                Theme.key_chat_messagePanelBackground -> return getColor("onPrimary", true)
+            }
+        }
+        return Theme.getColor(key, resourcesProvider)
+    }
+
+    @JvmField
+    val DARK_SURFACE_RESOURCES_PROVIDER: Theme.ResourcesProvider = object : Theme.ResourcesProvider {
+        override fun getColor(key: Int): Int = resolveDarkSurfaceColor(key, null)
+
+        override fun isDark(): Boolean = true
+    }
+
+    private val SETTINGS_ICON_TONES = arrayOf(
+        intArrayOf(0xFFA1C9FF.toInt(), 0xFFD0E4FF.toInt(), 0xFF04409F.toInt()),
+        intArrayOf(0xFF67D4FF.toInt(), 0xFFBDE9FF.toInt(), 0xFF004D68.toInt()),
+        intArrayOf(0xFFFFAEE4.toInt(), 0xFFFFD8EF.toInt(), 0xFF8D0053.toInt()),
+        intArrayOf(0xFFFFB683.toInt(), 0xFFFFDCC3.toInt(), 0xFF753403.toInt()),
+        intArrayOf(0xFFFCBD00.toInt(), 0xFFFFE07C.toInt(), 0xFF6D3A01.toInt()),
+        intArrayOf(0xFF80DA88.toInt(), 0xFFBEEFBB.toInt(), 0xFF00522C.toInt()),
+        intArrayOf(0xFFC7C7C7.toInt(), 0xFFE3E3E3.toInt(), 0xFF474747.toInt()),
+        intArrayOf(0xFF60D5F3.toInt(), 0xFFACEDFF.toInt(), 0xFF004E5D.toInt()),
+    )
+
+    @JvmStatic
+    fun settingsIconTone(top: Int, bottom: Int): Int {
+        val colors = IconBackgroundColors.values().firstOrNull { it.top == top && it.bottom == bottom } ?: return -1
+        return when (colors) {
+            IconBackgroundColors.BLUE, IconBackgroundColors.BLUE_DEEP -> 0
+            IconBackgroundColors.BLUE_ALT, IconBackgroundColors.BLUE_LIGHT -> 1
+            IconBackgroundColors.RED -> 2
+            IconBackgroundColors.ORANGE -> 3
+            IconBackgroundColors.ORANGE_BRIGHT, IconBackgroundColors.ORANGE_DEEP -> 4
+            IconBackgroundColors.GREEN, IconBackgroundColors.GREEN_DEEP -> 5
+            IconBackgroundColors.PURPLE, IconBackgroundColors.GRAY -> 6
+            IconBackgroundColors.CYAN -> 7
+        }
+    }
+
+    @JvmStatic
+    fun settingsIconBackground(tone: Int, dark: Boolean): Int {
+        return SETTINGS_ICON_TONES[tone][if (dark) 0 else 1]
+    }
+
+    @JvmStatic
+    fun settingsIconGlyph(tone: Int): Int {
+        return SETTINGS_ICON_TONES[tone][2]
+    }
+
+    @JvmStatic
+    fun useColorfulIcons(): Boolean {
+        return newSettingsStyle && Theme.isCurrentThemeMonet()
+    }
+
+    @JvmStatic
+    fun iconBackground(top: Int, bottom: Int, dark: Boolean): Int {
+        val tone = settingsIconTone(top, bottom)
+        return if (tone >= 0) settingsIconBackground(tone, dark) else brandIconBackground(top, bottom, dark)
+    }
+
+    @JvmStatic
+    fun iconForeground(top: Int, bottom: Int): Int {
+        if (!Theme.isCurrentThemeMonet()) {
+            return Color.WHITE
+        }
+        if (!newSettingsStyle) {
+            return Theme.getColor(Theme.key_chats_actionIcon)
+        }
+        val tone = settingsIconTone(top, bottom)
+        return if (tone >= 0) settingsIconGlyph(tone) else brandIconGlyph(top, bottom)
+    }
+
+    @JvmStatic
+    fun brandIconBackground(top: Int, bottom: Int, dark: Boolean): Int {
+        val hct = FloatArray(3)
+        ColorUtils.colorToM3HCT(ColorUtils.blendARGB(top, bottom, 0.5f), hct)
+        return ColorUtils.M3HCTToColor(hct[0], if (dark) hct[1] else hct[1] * 0.5f, if (dark) 80f else 90f)
+    }
+
+    @JvmStatic
+    fun brandIconGlyph(top: Int, bottom: Int): Int {
+        val hct = FloatArray(3)
+        ColorUtils.colorToM3HCT(ColorUtils.blendARGB(top, bottom, 0.5f), hct)
+        return ColorUtils.M3HCTToColor(hct[0], hct[1], 30f)
+    }
+
+    @JvmStatic
+    fun dialogsActionBarKey(): Int {
+        return if (Theme.isCurrentThemeMonet() && Theme.isCurrentThemeDark()) Theme.key_windowBackgroundGray else Theme.key_actionBarDefault
+    }
+
+    @JvmStatic
+    fun dialogsCardKey(): Int {
+        return if (Theme.isCurrentThemeMonet() && Theme.isCurrentThemeDark()) Theme.key_windowBackgroundWhite else Theme.key_windowBackgroundGray
+    }
+
+    @JvmStatic
     @ColorInt
     fun getSecondaryContainerColor(isDark: Boolean): Int {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            return ApplicationLoader.applicationContext.getColor(
-                if (isDark) android.R.color.system_secondary_container_dark else android.R.color.system_secondary_container_light
-            )
-        }
-        return getColor(if (isDark) "a2_700" else "a2_100")
+        return getColor("secondaryContainer", isDark)
     }
 
     @JvmStatic
     @ColorInt
     fun getOnSecondaryContainerColor(isDark: Boolean): Int {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            return ApplicationLoader.applicationContext.getColor(
-                if (isDark) android.R.color.system_on_secondary_container_dark else android.R.color.system_on_secondary_container_light
-            )
+        return getColor("onSecondaryContainer", isDark)
+    }
+
+    @JvmStatic
+    @JvmOverloads
+    @ColorInt
+    fun mutedCounterTextColor(resourcesProvider: Theme.ResourcesProvider? = null): Int {
+        if (Theme.isCurrentThemeMonet(resourcesProvider)) {
+            val dark = resourcesProvider?.isDark ?: Theme.isCurrentThemeDark()
+            return getOnSecondaryContainerColor(dark)
         }
-        return getColor(if (isDark) "a2_100" else "a2_900")
+        return Theme.getColor(Theme.key_chats_unreadCounterText, resourcesProvider)
     }
 
     @JvmStatic
@@ -516,7 +487,7 @@ object MonetUtils {
         if (contextColor == 0) {
             return color
         }
-        return MaterialColors.harmonize(color, contextColor)
+        return ColorUtils.setAlphaComponent(MaterialColors.harmonize(color, contextColor), Color.alpha(color))
     }
 
     @JvmStatic
@@ -537,7 +508,7 @@ object MonetUtils {
     fun registerReceiver(context: Context) {
         try {
             harmonizeContextColor = 0
-            invalidateCache()
+            clearColorCache()
             overlayChangeReceiver.register(context)
         } catch (e: Exception) {
             FileLog.e(e)
@@ -552,31 +523,6 @@ object MonetUtils {
         }
     }
 
-    /** Re-applies the active Monet theme if the system palette changed while the app was in background. */
-    @JvmStatic
-    fun refreshMonetThemeIfChanged() {
-        if (!isSupported()) return
-        val activeTheme = Theme.getActiveTheme()
-        if (activeTheme == null || !activeTheme.isMonet) {
-            lastMonetColor = 0
-            return
-        }
-        val current = getColor("a1_600")
-        if (lastMonetColor == 0) {
-            lastMonetColor = current
-            return
-        }
-        if (lastMonetColor == current) return
-
-        invalidateCache()
-        harmonizeContextColor = 0
-        val isNight = Theme.isCurrentThemeNight()
-        Theme.applyTheme(activeTheme, isNight)
-        NotificationCenter.getGlobalInstance()
-            .postNotificationName(NotificationCenter.needSetDayNightTheme, activeTheme, isNight, null, -1)
-        lastMonetColor = current
-    }
-
     private class OverlayChangeReceiver : BroadcastReceiver() {
         private var isRegistered = false
 
@@ -585,26 +531,179 @@ object MonetUtils {
             val packageFilter = IntentFilter(ACTION_OVERLAY_CHANGED)
             packageFilter.addDataScheme("package")
             packageFilter.addDataSchemeSpecificPart("android", PatternMatcher.PATTERN_LITERAL)
-            context.registerReceiver(this, packageFilter)
+            context.applicationContext.registerReceiver(this, packageFilter)
             isRegistered = true
         }
 
         fun unregister(context: Context) {
             if (!isRegistered) return
-            context.unregisterReceiver(this)
+            context.applicationContext.unregisterReceiver(this)
             isRegistered = false
         }
 
         override fun onReceive(context: Context, intent: Intent) {
             if (ACTION_OVERLAY_CHANGED == intent.action) {
                 harmonizeContextColor = 0
-                lastMonetColor = 0
-                invalidateCache()
+                clearColorCache()
                 Theme.refreshMonetColors()
                 if (Theme.isCurrentThemeMonet() || Theme.isCurrentAccentMonet()) {
                     Theme.applyTheme(Theme.getActiveTheme(), Theme.isCurrentThemeNight())
                 }
             }
         }
+    }
+
+    private class SemanticColor(
+        val light: Int,
+        val dark: Int,
+        val sinceSdk: Int,
+        val fallbackLight: String,
+        val fallbackDark: String,
+        val darkSurface: Boolean,
+        val darkMinTone: Float = -1f,
+        val darkMaxTone: Float = -1f,
+        val lightMaxTone: Float = -1f,
+        val maxChroma: Float = -1f,
+        val fallbackMaxChroma: Float = -1f,
+    )
+
+    private fun semantic(
+        name: String,
+        sinceSdk: Int,
+        light: Int,
+        dark: Int,
+        fallbackLight: String,
+        fallbackDark: String,
+        darkSurface: Boolean = false,
+        darkMinTone: Float = -1f,
+        darkMaxTone: Float = -1f,
+        lightMaxTone: Float = -1f,
+        maxChroma: Float = -1f,
+        fallbackMaxChroma: Float = -1f,
+    ) {
+        SEMANTIC_MAP[name] = SemanticColor(light, dark, sinceSdk, fallbackLight, fallbackDark, darkSurface, darkMinTone, darkMaxTone, lightMaxTone, maxChroma, fallbackMaxChroma)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private fun initSemanticColors() {
+        val u = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        val c = 37
+
+        semantic("primary", u, android.R.color.system_primary_light, android.R.color.system_primary_dark, "a1_600", "a1_200")
+        semantic("onPrimary", u, android.R.color.system_on_primary_light, android.R.color.system_on_primary_dark, "mWhite", "a1_800")
+        semantic("primaryContainer", u, android.R.color.system_primary_container_light, android.R.color.system_primary_container_dark, "a1_100", "a1_700", darkSurface = true, darkMaxTone = 45f)
+        semantic("onPrimaryContainer", u, android.R.color.system_on_primary_container_light, android.R.color.system_on_primary_container_dark, "a1_900", "a1_100", darkMinTone = 60f, fallbackMaxChroma = 12f)
+        semantic("inversePrimary", c, android.R.color.system_inverse_primary_light, android.R.color.system_inverse_primary_dark, "a1_200", "a1_600")
+        semantic("primaryFixed", u, android.R.color.system_primary_fixed, android.R.color.system_primary_fixed, "a1_100", "a1_100")
+        semantic("primaryFixedDim", u, android.R.color.system_primary_fixed_dim, android.R.color.system_primary_fixed_dim, "a1_200", "a1_200")
+        semantic("onPrimaryFixed", u, android.R.color.system_on_primary_fixed, android.R.color.system_on_primary_fixed, "a1_900", "a1_900", darkMaxTone = 50f, lightMaxTone = 50f)
+        semantic("onPrimaryFixedVariant", u, android.R.color.system_on_primary_fixed_variant, android.R.color.system_on_primary_fixed_variant, "a1_700", "a1_700", darkMaxTone = 55f, lightMaxTone = 55f)
+
+        semantic("secondary", u, android.R.color.system_secondary_light, android.R.color.system_secondary_dark, "a2_600", "a2_200")
+        semantic("onSecondary", u, android.R.color.system_on_secondary_light, android.R.color.system_on_secondary_dark, "mWhite", "a2_800")
+        semantic("secondaryContainer", u, android.R.color.system_secondary_container_light, android.R.color.system_secondary_container_dark, "a2_100", "a2_700", true)
+        semantic("onSecondaryContainer", u, android.R.color.system_on_secondary_container_light, android.R.color.system_on_secondary_container_dark, "a2_900", "a2_100")
+        semantic("secondaryFixed", u, android.R.color.system_secondary_fixed, android.R.color.system_secondary_fixed, "a2_100", "a2_100")
+        semantic("secondaryFixedDim", u, android.R.color.system_secondary_fixed_dim, android.R.color.system_secondary_fixed_dim, "a2_200", "a2_200")
+        semantic("onSecondaryFixed", u, android.R.color.system_on_secondary_fixed, android.R.color.system_on_secondary_fixed, "a2_900", "a2_900")
+        semantic("onSecondaryFixedVariant", u, android.R.color.system_on_secondary_fixed_variant, android.R.color.system_on_secondary_fixed_variant, "a2_700", "a2_700")
+
+        semantic("tertiary", u, android.R.color.system_tertiary_light, android.R.color.system_tertiary_dark, "a3_600", "a3_200")
+        semantic("onTertiary", u, android.R.color.system_on_tertiary_light, android.R.color.system_on_tertiary_dark, "mWhite", "a3_800")
+        semantic("tertiaryContainer", u, android.R.color.system_tertiary_container_light, android.R.color.system_tertiary_container_dark, "a3_100", "a3_700")
+        semantic("onTertiaryContainer", u, android.R.color.system_on_tertiary_container_light, android.R.color.system_on_tertiary_container_dark, "a3_900", "a3_100")
+        semantic("tertiaryFixed", u, android.R.color.system_tertiary_fixed, android.R.color.system_tertiary_fixed, "a3_100", "a3_100")
+        semantic("tertiaryFixedDim", u, android.R.color.system_tertiary_fixed_dim, android.R.color.system_tertiary_fixed_dim, "a3_200", "a3_200")
+        semantic("onTertiaryFixed", u, android.R.color.system_on_tertiary_fixed, android.R.color.system_on_tertiary_fixed, "a3_900", "a3_900")
+        semantic("onTertiaryFixedVariant", u, android.R.color.system_on_tertiary_fixed_variant, android.R.color.system_on_tertiary_fixed_variant, "a3_700", "a3_700")
+
+        semantic("error", u, android.R.color.system_error_light, android.R.color.system_error_dark, "mError40", "mError80")
+        semantic("onError", u, android.R.color.system_on_error_light, android.R.color.system_on_error_dark, "mWhite", "mError20")
+        semantic("errorContainer", u, android.R.color.system_error_container_light, android.R.color.system_error_container_dark, "mError90", "mError30")
+        semantic("onErrorContainer", u, android.R.color.system_on_error_container_light, android.R.color.system_on_error_container_dark, "mError10", "mError90")
+
+        semantic("background", u, android.R.color.system_background_light, android.R.color.system_background_dark, "n1:98", "n1:6", true)
+        semantic("onBackground", u, android.R.color.system_on_background_light, android.R.color.system_on_background_dark, "n1_900", "n1_100", maxChroma = 12f)
+        semantic("surface", u, android.R.color.system_surface_light, android.R.color.system_surface_dark, "n1:98", "n1:6", true)
+        semantic("onSurface", u, android.R.color.system_on_surface_light, android.R.color.system_on_surface_dark, "n1_900", "n1_100", maxChroma = 12f)
+        semantic("surfaceVariant", u, android.R.color.system_surface_variant_light, android.R.color.system_surface_variant_dark, "n2_100", "n2_700", true)
+        semantic("onSurfaceVariant", u, android.R.color.system_on_surface_variant_light, android.R.color.system_on_surface_variant_dark, "n2_700", "n2_200")
+        semantic("surfaceDim", u, android.R.color.system_surface_dim_light, android.R.color.system_surface_dim_dark, "n1:87", "n1:6", true)
+        semantic("surfaceBright", u, android.R.color.system_surface_bright_light, android.R.color.system_surface_bright_dark, "n1:98", "n1:24", true)
+        semantic("surfaceContainerLowest", u, android.R.color.system_surface_container_lowest_light, android.R.color.system_surface_container_lowest_dark, "mWhite", "n1:4", true)
+        semantic("surfaceContainerLow", u, android.R.color.system_surface_container_low_light, android.R.color.system_surface_container_low_dark, "n1:96", "n1_900", true)
+        semantic("surfaceContainer", u, android.R.color.system_surface_container_light, android.R.color.system_surface_container_dark, "n1:94", "n1:12", true)
+        semantic("surfaceContainerHigh", u, android.R.color.system_surface_container_high_light, android.R.color.system_surface_container_high_dark, "n1:92", "n1:17", true)
+        semantic("surfaceContainerHighest", u, android.R.color.system_surface_container_highest_light, android.R.color.system_surface_container_highest_dark, "n1_100", "n1:22", true)
+        semantic("inverseSurface", c, android.R.color.system_inverse_surface_light, android.R.color.system_inverse_surface_dark, "n1_800", "n1_100")
+        semantic("inverseOnSurface", c, android.R.color.system_inverse_on_surface_light, android.R.color.system_inverse_on_surface_dark, "n1_50", "n1_800")
+        semantic("surfaceTint", c, android.R.color.system_surface_tint_light, android.R.color.system_surface_tint_dark, "a1_600", "a1_200")
+        semantic("outline", u, android.R.color.system_outline_light, android.R.color.system_outline_dark, "n2_500", "n2_400")
+        semantic("outlineVariant", u, android.R.color.system_outline_variant_light, android.R.color.system_outline_variant_dark, "n2_200", "n2_700", true)
+        semantic("scrim", c, android.R.color.system_scrim_light, android.R.color.system_scrim_dark, "mBlack", "mBlack")
+        semantic("shadow", c, android.R.color.system_shadow_light, android.R.color.system_shadow_dark, "mBlack", "mBlack")
+    }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private fun initSystemColors() {
+        COLOR_MAP["a1_10"] = android.R.color.system_accent1_10
+        COLOR_MAP["a1_50"] = android.R.color.system_accent1_50
+        COLOR_MAP["a1_100"] = android.R.color.system_accent1_100
+        COLOR_MAP["a1_200"] = android.R.color.system_accent1_200
+        COLOR_MAP["a1_300"] = android.R.color.system_accent1_300
+        COLOR_MAP["a1_400"] = android.R.color.system_accent1_400
+        COLOR_MAP["a1_500"] = android.R.color.system_accent1_500
+        COLOR_MAP["a1_600"] = android.R.color.system_accent1_600
+        COLOR_MAP["a1_700"] = android.R.color.system_accent1_700
+        COLOR_MAP["a1_800"] = android.R.color.system_accent1_800
+        COLOR_MAP["a1_900"] = android.R.color.system_accent1_900
+
+        COLOR_MAP["a2_10"] = android.R.color.system_accent2_10
+        COLOR_MAP["a2_50"] = android.R.color.system_accent2_50
+        COLOR_MAP["a2_100"] = android.R.color.system_accent2_100
+        COLOR_MAP["a2_200"] = android.R.color.system_accent2_200
+        COLOR_MAP["a2_300"] = android.R.color.system_accent2_300
+        COLOR_MAP["a2_400"] = android.R.color.system_accent2_400
+        COLOR_MAP["a2_500"] = android.R.color.system_accent2_500
+        COLOR_MAP["a2_600"] = android.R.color.system_accent2_600
+        COLOR_MAP["a2_700"] = android.R.color.system_accent2_700
+        COLOR_MAP["a2_800"] = android.R.color.system_accent2_800
+        COLOR_MAP["a2_900"] = android.R.color.system_accent2_900
+
+        COLOR_MAP["a3_10"] = android.R.color.system_accent3_10
+        COLOR_MAP["a3_50"] = android.R.color.system_accent3_50
+        COLOR_MAP["a3_100"] = android.R.color.system_accent3_100
+        COLOR_MAP["a3_200"] = android.R.color.system_accent3_200
+        COLOR_MAP["a3_300"] = android.R.color.system_accent3_300
+        COLOR_MAP["a3_400"] = android.R.color.system_accent3_400
+        COLOR_MAP["a3_500"] = android.R.color.system_accent3_500
+        COLOR_MAP["a3_600"] = android.R.color.system_accent3_600
+        COLOR_MAP["a3_700"] = android.R.color.system_accent3_700
+        COLOR_MAP["a3_800"] = android.R.color.system_accent3_800
+        COLOR_MAP["a3_900"] = android.R.color.system_accent3_900
+
+        COLOR_MAP["n1_10"] = android.R.color.system_neutral1_10
+        COLOR_MAP["n1_50"] = android.R.color.system_neutral1_50
+        COLOR_MAP["n1_100"] = android.R.color.system_neutral1_100
+        COLOR_MAP["n1_200"] = android.R.color.system_neutral1_200
+        COLOR_MAP["n1_300"] = android.R.color.system_neutral1_300
+        COLOR_MAP["n1_400"] = android.R.color.system_neutral1_400
+        COLOR_MAP["n1_500"] = android.R.color.system_neutral1_500
+        COLOR_MAP["n1_600"] = android.R.color.system_neutral1_600
+        COLOR_MAP["n1_700"] = android.R.color.system_neutral1_700
+        COLOR_MAP["n1_800"] = android.R.color.system_neutral1_800
+        COLOR_MAP["n1_900"] = android.R.color.system_neutral1_900
+
+        COLOR_MAP["n2_10"] = android.R.color.system_neutral2_10
+        COLOR_MAP["n2_50"] = android.R.color.system_neutral2_50
+        COLOR_MAP["n2_100"] = android.R.color.system_neutral2_100
+        COLOR_MAP["n2_200"] = android.R.color.system_neutral2_200
+        COLOR_MAP["n2_300"] = android.R.color.system_neutral2_300
+        COLOR_MAP["n2_400"] = android.R.color.system_neutral2_400
+        COLOR_MAP["n2_500"] = android.R.color.system_neutral2_500
+        COLOR_MAP["n2_600"] = android.R.color.system_neutral2_600
+        COLOR_MAP["n2_700"] = android.R.color.system_neutral2_700
+        COLOR_MAP["n2_800"] = android.R.color.system_neutral2_800
+        COLOR_MAP["n2_900"] = android.R.color.system_neutral2_900
     }
 }

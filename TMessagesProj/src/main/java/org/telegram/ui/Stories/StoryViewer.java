@@ -39,10 +39,14 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.window.BackEvent;
+import android.window.OnBackAnimationCallback;
+import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.RequiresApi;
 import androidx.core.graphics.ColorUtils;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -52,11 +56,12 @@ import androidx.viewpager.widget.ViewPager;
 import androidx.media3.exoplayer.ExoPlayer;
 
 import com.exteragram.messenger.ExteraConfig;
-import com.radolyn.ayugram.AyuConfig;
-import com.radolyn.ayugram.utils.AyuGhostUtils;
+import com.exteragram.messenger.utils.ui.predictiveback.PredictiveBackAnimationHelper;
+import com.exteragram.messenger.utils.ui.predictiveback.PredictiveBackHandler;
 
 import org.telegram.ui.AspectRatioFrameLayout;
 
+import com.radolyn.ayugram.controllers.AyuGhostController;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.ApplicationLoader;
@@ -67,6 +72,7 @@ import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.FileStreamLoadOperation;
 import org.telegram.messenger.ImageReceiver;
+import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
@@ -79,13 +85,16 @@ import org.telegram.messenger.support.LongSparseIntArray;
 import org.telegram.messenger.video.VideoPlayerHolderBase;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_stories;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.AdjustPanLayoutHelper;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ArticleViewer;
 import org.telegram.ui.Cells.ChatActionCell;
 import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Components.Bulletin;
+import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RadialProgress;
@@ -210,7 +219,7 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
     boolean isSingleStory;
     StoriesController.StoriesList storiesList;
     public int dayStoryId;
-    TL_stories.PeerStories overrideUserStories;
+    TLGen_PeerStories overrideUserStories;
     boolean reversed;
 
     boolean singleStoryDeleted;
@@ -222,8 +231,6 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
     private boolean isPopupVisible;
     private boolean isBulletinVisible;
     public boolean isTranslating = false;
-    private boolean ownsStoryGhostSession;
-    private boolean storyAskPassed;
 
     public static float currentSpeed = 1f;
 
@@ -257,6 +264,8 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
     private boolean paused;
     private long playerSavedPosition;
     private StoriesIntro storiesIntro;
+
+    private int temporaryGhostModeAccount = -1;
 
     public static boolean isShowingImage(MessageObject messageObject) {
         if (lastStoryItem == null || messageObject.type != MessageObject.TYPE_STORY && !messageObject.isWebpage() || runOpenAnimationAfterLayout) {
@@ -359,7 +368,7 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
         open(context, null, peerIds, 0, storiesList, null, placeProvider, false);
     }
 
-    public void open(Context context, TL_stories.PeerStories userStories, PlaceProvider placeProvider) {
+    public void open(Context context, TLGen_PeerStories userStories, PlaceProvider placeProvider) {
         if (userStories == null || userStories.stories == null || userStories.stories.isEmpty()) {
             doOnAnimationReadyRunnables.clear();
             return;
@@ -379,45 +388,40 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
     }
 
     @SuppressLint("WrongConstant")
-    public void open(Context context, TL_stories.StoryItem storyItem, ArrayList<Long> peerIds, int position, StoriesController.StoriesList storiesList, TL_stories.PeerStories userStories, PlaceProvider placeProvider, boolean reversed) {
+    public void open(Context context, TL_stories.StoryItem storyItem, ArrayList<Long> peerIds, int position, StoriesController.StoriesList storiesList, TLGen_PeerStories userStories, PlaceProvider placeProvider, boolean reversed) {
         open(UserConfig.selectedAccount, context, storyItem, peerIds, position, storiesList, userStories, placeProvider, reversed);
     }
-    public void open(int account, Context context, TL_stories.StoryItem storyItem, ArrayList<Long> peerIds, int position, StoriesController.StoriesList storiesList, TL_stories.PeerStories userStories, PlaceProvider placeProvider, boolean reversed) {
-        if (!isContextSafe(context)) {
-            doOnAnimationReadyRunnables.clear();
+
+    @SuppressLint("WrongConstant")
+    public void open(int account, Context context, TL_stories.StoryItem storyItem, ArrayList<Long> peerIds, int position, StoriesController.StoriesList storiesList, TLGen_PeerStories userStories, PlaceProvider placeProvider, boolean reversed) {
+        if (!AyuGhostController.getInstance(account).isSuggestGhostModeBeforeViewingStory() || !AyuGhostController.getInstance(account).isSendReadStoryPackets() || context == null) {
+            openInner(account, context, storyItem, peerIds, position, storiesList, userStories, placeProvider, reversed);
             return;
         }
-        if (!storyAskPassed && !isShowing && shouldAskBeforeOpening(account, storyItem, peerIds, position)) {
-            final boolean[] chosen = new boolean[1];
-            new org.telegram.ui.ActionBar.AlertDialog.Builder(context)
-                    .setTitle(org.telegram.messenger.LocaleController.getString(R.string.AskBeforeOpeningStoryTitle))
-                    .setItems(new CharSequence[]{
-                            org.telegram.messenger.LocaleController.getString(R.string.AskBeforeOpeningStoryGhost),
-                            org.telegram.messenger.LocaleController.getString(R.string.AskBeforeOpeningStoryNormal)
-                    }, (dialog, which) -> {
-                        chosen[0] = true;
-                        if (which == 0) {
-                            ownsStoryGhostSession = true;
-                            AyuGhostUtils.storyGhostSession = true;
-                        }
-                        storyAskPassed = true;
-                        try {
-                            open(account, context, storyItem, peerIds, position, storiesList, userStories, placeProvider, reversed);
-                        } finally {
-                            storyAskPassed = false;
-                        }
-                        if (!isShowing) {
-                            releaseStoryGhostSession();
-                        }
-                    })
-                    .setNegativeButton(org.telegram.messenger.LocaleController.getString(R.string.Cancel), null)
-                    .setOnDismissListener(dialog -> {
-                        if (!chosen[0]) {
-                            doOnAnimationReadyRunnables.clear();
-                        }
-                    })
-                    .show();
-            return;
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setMessage(AndroidUtilities.replaceTags(LocaleController.getString(R.string.SuggestGhostModeStoryText)));
+        builder.setTitle(LocaleController.getString(R.string.SuggestGhostModeTitle));
+        builder.setNegativeButton(LocaleController.getString(R.string.SuggestGhostModeStoryActionTextNo), (dialog, which) -> {
+            openInner(account, context, storyItem, peerIds, position, storiesList, userStories, placeProvider, reversed);
+        });
+        builder.setPositiveButton(LocaleController.getString(R.string.SuggestGhostModeStoryActionTextYes), (dialog, which) -> {
+            AyuGhostController.getInstance(account).setGhostMode(true, BulletinFactory.global());
+            if (openInner(account, context, storyItem, peerIds, position, storiesList, userStories, placeProvider, reversed)) {
+                temporaryGhostModeAccount = account;
+            } else {
+                AyuGhostController.getInstance(account).setGhostMode(false, BulletinFactory.global());
+            }
+        });
+        AlertDialog dialog = builder.create();
+        fragment.showDialog(dialog);
+    }
+
+    @SuppressLint("WrongConstant")
+    public boolean openInner(int account, Context context, TL_stories.StoryItem storyItem, ArrayList<Long> peerIds, int position, StoriesController.StoriesList storiesList, TLGen_PeerStories userStories, PlaceProvider placeProvider, boolean reversed) {
+        if (!isContextSafe(context)) {
+            doOnAnimationReadyRunnables.clear();
+            return false;
         }
         if (openCloseAnimator != null) {
             openCloseAnimator.cancel();
@@ -425,7 +429,7 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
         }
         if (isShowing) {
             doOnAnimationReadyRunnables.clear();
-            return;
+            return false;
         }
         setSpeed(1f);
         ATTACH_TO_FRAGMENT = !AndroidUtilities.isTablet() && !fromBottomSheet;
@@ -444,6 +448,7 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
         currentAccount = account;
         swipeToDismissOffset = 0;
         swipeToDismissHorizontalOffset = 0;
+        predictiveBackInProgress = false;
         if (storiesViewPager != null) {
             storiesViewPager.setHorizontalProgressToDismiss(0);
             storiesViewPager.currentState = ViewPager.SCROLL_STATE_IDLE;
@@ -831,7 +836,7 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
                             }
                             if (animateAvatar) {
                                 boolean crossfade = transitionViewHolder != null && transitionViewHolder.crossfadeToAvatarImage != null;
-                                TLRPC.Chat chat = null;
+                                TLGen_Chat chat = null;
                                 PeerStoriesView peerView = storiesViewPager.getCurrentPeerView();
                                 if (peerView != null && peerView.currentStory != null && peerView.currentStory.storyItem != null) {
                                     chat = MessagesController.getInstance(currentAccount).getChat(-peerView.currentStory.storyItem.dialogId);
@@ -1435,9 +1440,9 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
                 }
 
                 @Override
-                public void requestPlayer(TL_stories.StoryItem storyItem, long dialogId, int storyId, boolean rtmp_stream, TLRPC.InputGroupCall call, PeerStoriesView.VideoPlayerSharedScope scope) {
+                public void requestPlayer(TL_stories.StoryItem storyItem, long dialogId, int storyId, boolean rtmp_stream, TLGen_InputGroupCall call, PeerStoriesView.VideoPlayerSharedScope scope) {
                     switchToLive(true, true);
-//                    call = new TLRPC.TL_inputGroupCall();
+//                    call = new TLGen_InputGroupCall_inputGroupCall();
 //                    call.access_hash = -1333869356067995675L;
 //                    call.id = -226646545204766746L;
                     if (livePlayer == null || livePlayer.dialogId != dialogId || !livePlayer.equals(call)) {
@@ -1449,9 +1454,9 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
                         final LivePlayer fromPip = LiveStoryPipContent.takePlayer(call);
                         if (livePlayer != null && livePlayer != fromPip) {
                             if (livePlayer.outgoing || LiveStoryPipContent.keepsPlayer(livePlayer)) {
-                                if (fromPip == null && livePlayer.getDisplaySink() == liveView.getSink())
+                                if (fromPip == null && liveView.isAttachedTo(livePlayer))
                                     return;
-                                livePlayer.setDisplaySink(null);
+                                livePlayer.clearDisplay();
                             } else {
                                 livePlayer.destroy();
                             }
@@ -1481,15 +1486,15 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
                             if (LivePlayer.recording != null && LivePlayer.recording.equals(call)) {
                                 livePlayer = LivePlayer.recording;
                             } else {
-                                livePlayer = new LivePlayer(context, currentAccount, storyItem, dialogId, storyId, rtmp_stream, call);
+                                livePlayer = LivePlayer.create(context, currentAccount, storyItem, dialogId, storyId, rtmp_stream, call);
                             }
                         }
-                        livePlayer.setDisplaySink(liveView.getSink());
+                        liveView.attachPlayer(livePlayer);
                         LiveStoryPipContent.onPrimary(StoryViewer.this, livePlayer);
                         currentPlayerScope = scope;
                         currentPlayerScope.firstFrameRendered = false;
                         currentPlayerScope.renderView = aspectRatioFrameLayout;
-                        currentPlayerScope.textureView = liveView.textureView;
+                        currentPlayerScope.textureView = liveView.getVideoTextureView();
                         currentPlayerScope.surfaceView = liveView.surfaceView;
                         currentPlayerScope.livePlayer = livePlayer;
                         liveView.setScope(dialogId, currentPlayerScope);
@@ -1505,7 +1510,7 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
                         }
                         if (livePlayer != null) {
                             if (livePlayer.outgoing) {
-                                livePlayer.setDisplaySink(null);
+                                livePlayer.clearDisplay();
                             } else {
                                 livePlayer.destroy();
                             }
@@ -1525,7 +1530,7 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
                         }
                         if (livePlayer != null) {
                             if (livePlayer.outgoing) {
-                                livePlayer.setDisplaySink(null);
+                                livePlayer.clearDisplay();
                             } else {
                                 livePlayer.destroy();
                             }
@@ -1840,15 +1845,16 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 final OnBackInvokedDispatcher dispatcher = windowView.findOnBackInvokedDispatcher();
                 if (dispatcher != null) {
+                    final OnBackInvokedCallback onBack = () -> {
+                        if (LaunchActivity.instance != null) {
+                            LaunchActivity.instance.onBackPressed();
+                        } else {
+                            onAttachedBackPressed();
+                        }
+                    };
                     dispatcher.registerOnBackInvokedCallback(
                         OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                        () -> {
-                            if (LaunchActivity.instance != null) {
-                                LaunchActivity.instance.onBackPressed();
-                            } else {
-                                onAttachedBackPressed();
-                            }
-                        }
+                        PredictiveBackAnimationHelper.isEnabled() ? createPredictiveBackCallback(onBack) : onBack
                     );
                 }
             }
@@ -1872,6 +1878,7 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
         if (fragment != null) {
             AndroidUtilities.hideKeyboard(fragment.getFragmentView());
         }
+        return true;
     }
 
     private void showKeyboard() {
@@ -2764,7 +2771,7 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
         }
         if (livePlayer != null && !LiveStoryPipContent.keepsPlayer(livePlayer)) {
             if (livePlayer.outgoing) {
-                livePlayer.setDisplaySink(null);
+                livePlayer.clearDisplay();
             } else {
                 livePlayer.destroy();
             }
@@ -2785,29 +2792,8 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
 
         globalInstances.remove(this);
         doOnAnimationReadyRunnables.clear();
-        releaseStoryGhostSession();
         selfStoriesViewsOffset = 0;
         lastStoryItem = null;
-    }
-
-    private boolean shouldAskBeforeOpening(int account, TL_stories.StoryItem storyItem, ArrayList<Long> peerIds, int position) {
-        if (!AyuConfig.getAskBeforeOpeningStory() || !AyuConfig.getSendReadStoriesPackets() || AyuGhostUtils.storyGhostSession) {
-            return false;
-        }
-        long dialogId = 0;
-        if (storyItem != null && storyItem.dialogId != 0) {
-            dialogId = storyItem.dialogId;
-        } else if (peerIds != null && position >= 0 && position < peerIds.size()) {
-            dialogId = peerIds.get(position);
-        }
-        return dialogId != UserConfig.getInstance(account).getClientUserId();
-    }
-
-    private void releaseStoryGhostSession() {
-        if (ownsStoryGhostSession) {
-            ownsStoryGhostSession = false;
-            AyuGhostUtils.storyGhostSession = false;
-        }
     }
 
     public void close(boolean backAnimation) {
@@ -2816,12 +2802,15 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
         invalidateOutRect = true;
         updatePlayingMode();
         requestAudioFocus(false);
-        releaseStoryGhostSession();
         startCloseAnimation(backAnimation);
         if (unreadStateChanged) {
             unreadStateChanged = false;
             //MessagesController.getInstance(currentAccount).getStoriesController().scheduleSort();
         }
+        if (temporaryGhostModeAccount >= 0) {
+            AyuGhostController.getInstance(temporaryGhostModeAccount).setGhostMode(false, BulletinFactory.global());
+        }
+        temporaryGhostModeAccount = -1;
     }
 
     @Override
@@ -2847,6 +2836,110 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
     private float getBlackoutAlpha() {
         return progressToOpen * (0.5f + 0.5f * (1f - progressToDismiss));
     }
+
+    private static final int PREDICTIVE_BACK_OFFSET_DP = 96;
+    private boolean predictiveBackInProgress;
+
+    @RequiresApi(34)
+    private OnBackInvokedCallback createPredictiveBackCallback(OnBackInvokedCallback onBack) {
+        return new OnBackAnimationCallback() {
+            @Override
+            public void onBackProgressed(@NonNull BackEvent backEvent) {
+                predictiveBackHandler.onBackProgress(backEvent.getProgress());
+            }
+
+            @Override
+            public void onBackCancelled() {
+                predictiveBackHandler.onBackCancelled();
+            }
+
+            @Override
+            public void onBackInvoked() {
+                if (!predictiveBackHandler.onBackInvoked()) {
+                    onBack.onBackInvoked();
+                }
+            }
+        };
+    }
+
+    public boolean canCloseByPredictiveBack() {
+        if (isClosed || progressToOpen != 1f || storiesViewPager == null || selfStoriesViewsOffset != 0
+            || swipeToReplyOffset != 0 || swipeToDismissHorizontalOffset != 0 || inSwipeToDissmissMode || keyboardVisible
+            || isInTextSelectionMode || isRecording) {
+            return false;
+        }
+        final PeerStoriesView peerView = storiesViewPager.getCurrentPeerView();
+        return peerView != null && !peerView.hasKeyboardOrEmojiToClose();
+    }
+
+    public final PredictiveBackHandler predictiveBackHandler = new PredictiveBackHandler() {
+        @Override
+        public void onBackProgress(float progress) {
+            if (!predictiveBackInProgress) {
+                if (!canCloseByPredictiveBack()) {
+                    return;
+                }
+                predictiveBackInProgress = true;
+            } else if (isClosed) {
+                return;
+            }
+            if (swipeToDissmissBackAnimator != null) {
+                swipeToDissmissBackAnimator.cancel();
+            }
+            final boolean wasDismissing = progressToDismiss != 0;
+            swipeToDismissOffset = dp(PREDICTIVE_BACK_OFFSET_DP) * PredictiveBackAnimationHelper.getGestureProgress(progress);
+            updateProgressToDismiss();
+            if (wasDismissing != (progressToDismiss != 0)) {
+                updatePlayingMode();
+            }
+        }
+
+        @Override
+        public void onBackCancelled() {
+            if (!predictiveBackInProgress) {
+                return;
+            }
+            predictiveBackInProgress = false;
+            if (isClosed) {
+                return;
+            }
+            swipeToDissmissBackAnimator = ValueAnimator.ofFloat(swipeToDismissOffset, 0);
+            swipeToDissmissBackAnimator.addUpdateListener(animation -> {
+                swipeToDismissOffset = (float) animation.getAnimatedValue();
+                updateProgressToDismiss();
+            });
+            swipeToDissmissBackAnimator.addListener(new AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationEnd(Animator animation) {
+                    swipeToDismissOffset = 0;
+                    updateProgressToDismiss();
+                    updatePlayingMode();
+                }
+            });
+            swipeToDissmissBackAnimator.setDuration(150);
+            swipeToDissmissBackAnimator.setInterpolator(CubicBezierInterpolator.DEFAULT);
+            swipeToDissmissBackAnimator.start();
+        }
+
+        @Override
+        public boolean onBackInvoked() {
+            if (!predictiveBackInProgress) {
+                return false;
+            }
+            if (isClosed) {
+                predictiveBackInProgress = false;
+                return true;
+            }
+            final PeerStoriesView peerView = storiesViewPager.getCurrentPeerView();
+            if (selfStoriesViewsOffset != 0 || keyboardVisible || peerView == null || peerView.hasKeyboardOrEmojiToClose()) {
+                onBackCancelled();
+                return false;
+            }
+            predictiveBackInProgress = false;
+            close(true);
+            return true;
+        }
+    };
 
     @Override
     public boolean onAttachedBackPressed() {
@@ -3016,6 +3109,8 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
     }
 
     public void allowScreenshots(boolean allowScreenshots) {
+        allowScreenshots = true;
+
         if (BuildVars.DEBUG_PRIVATE_VERSION) {
             return;
         }
@@ -3102,11 +3197,11 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
                     return;
                 }
                 StoriesController storiesController = MessagesController.getInstance(currentAccount).getStoriesController();
-                ArrayList<TL_stories.PeerStories> allStories = storiesListPlaceProvider.hiddedStories ? storiesController.getHiddenList() : storiesController.getDialogListStories();
+                ArrayList<TLGen_PeerStories> allStories = storiesListPlaceProvider.hiddedStories ? storiesController.getHiddenList() : storiesController.getDialogListStories();
                 boolean changed = false;
                 ArrayList<Long> dialogs = storiesViewPager.getDialogIds();
                 for (int i = 0; i < allStories.size(); i++) {
-                    TL_stories.PeerStories userStories = allStories.get(i);
+                    TLGen_PeerStories userStories = allStories.get(i);
                     long dialogId = DialogObject.getPeerDialogId(userStories.peer);
                     if (storiesListPlaceProvider.onlyUnreadStories && !storiesController.hasUnreadStories(dialogId)) {
                         continue;
@@ -3201,7 +3296,7 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
             }
             if (livePlayer != null) {
                 if (livePlayer.outgoing) {
-                    livePlayer.setDisplaySink(null);
+                    livePlayer.clearDisplay();
                 } else {
                     livePlayer.destroy();
                 }

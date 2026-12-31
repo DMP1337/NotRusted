@@ -26,6 +26,7 @@ import com.exteragram.messenger.components.supporter.SupporterEnterFrom
 import com.exteragram.messenger.utils.backgroundScope
 import com.exteragram.messenger.utils.chats.ChatUtils
 import com.exteragram.messenger.utils.network.RemoteUtils
+import com.exteragram.messenger.utils.network.RemoteUtils.Ayu
 import com.exteragram.messenger.utils.text.LocaleUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -38,7 +39,8 @@ import org.telegram.messenger.R
 import org.telegram.messenger.UserConfig
 import org.telegram.messenger.UserObject
 import org.telegram.tgnet.TLObject
-import org.telegram.tgnet.TLRPC
+import org.telegram.tlgen.*;
+import org.telegram.tlgen.*
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Components.AnimatedEmojiDrawable
@@ -78,8 +80,8 @@ object BadgesController {
         }
     }
 
-    fun onProfilesSynced(profiles: List<ProfileDTO>) {
-        apiBadgeSource.applySync(profiles)
+    fun onProfilesSynced(idsToDelete: List<Long>, profilesToInsert: List<ProfileDTO>) {
+        apiBadgeSource.applySync(idsToDelete, profilesToInsert)
         AndroidUtilities.runOnUIThread {
             notifyBadgesChanged()
             SupporterWelcomeController.check()
@@ -97,9 +99,17 @@ object BadgesController {
     @JvmOverloads
     fun getBadge(obj: TLObject? = UserConfig.getInstance(UserConfig.selectedAccount).currentUser): BadgeDTO? {
         try {
-            val (id, isUser) = when (obj) {
-                is TLRPC.User -> obj.id to true
-                is TLRPC.Chat -> obj.id to false
+            val id: Long
+            val isUser: Boolean
+            when (obj) {
+                is TLGen_User -> {
+                    id = obj.id
+                    isUser = true
+                }
+                is TLGen_Chat -> {
+                    id = obj.id
+                    isUser = false
+                }
                 else -> return null
             }
             if (!isUser && isTrusted(id)) {
@@ -148,7 +158,7 @@ object BadgesController {
         return apiBadgeSource.isDeveloper(id)
     }
 
-    fun isExtera(chat: TLRPC.Chat?): Boolean {
+    fun isExtera(chat: TLGen_Chat?): Boolean {
         return chat?.let { isExtera(it.id) } == true
     }
 
@@ -163,19 +173,20 @@ object BadgesController {
         return if (badge.documentId != defaultBadge.documentId) badge.documentId else 0
     }
 
-    fun shouldUseSecondaryBadgeSlot(user: TLRPC.User?, badge: BadgeDTO? = getBadge(user)): Boolean {
+    fun shouldUseSecondaryBadgeSlot(user: TLGen_User?, badge: BadgeDTO? = getBadge(user)): Boolean {
         user ?: return false
         badge ?: return false
-        return canChangeBadge(user) && (badge != getDefaultBadge(user) || isDeveloper(user))
+        if (!apiBadgeSource.canChangeBadge(user.id)) return false
+        return apiBadgeSource.isDeveloper(user.id) || badge != SUPPORTER_BADGE
     }
 
-    fun getSecondaryBadge(user: TLRPC.User?): BadgeDTO? {
+    fun getSecondaryBadge(user: TLGen_User?): BadgeDTO? {
         val badge = getBadge(user) ?: return null
         return badge.takeIf { shouldUseSecondaryBadgeSlot(user, it) }
     }
 
     @JvmOverloads
-    fun canChangeBadge(user: TLRPC.User = UserConfig.getInstance(UserConfig.selectedAccount).currentUser): Boolean {
+    fun canChangeBadge(user: TLGen_User = UserConfig.getInstance(UserConfig.selectedAccount).currentUser): Boolean {
         return user.let { apiBadgeSource.canChangeBadge(it.id) }
     }
 
@@ -209,8 +220,16 @@ object BadgesController {
     }
 
     @JvmOverloads
-    fun isDeveloper(user: TLRPC.User = UserConfig.getInstance(UserConfig.selectedAccount).currentUser): Boolean {
+    fun isDeveloper(user: TLGen_User = UserConfig.getInstance(UserConfig.selectedAccount).currentUser): Boolean {
         return user.let { apiBadgeSource.isDeveloper(it.id) }
+    }
+
+    fun isAyuModerator(user: TLGen_User?): Boolean {
+        return user?.let { isAyuModerator(it.id) } == true
+    }
+
+    fun isAyuModerator(id: Long): Boolean {
+        return RemoteUtils.getStringSetConfigValue(Ayu.MODERATORS, emptySet()).contains(id.toString())
     }
 
     fun hasCustomBadge(peer: TLObject?): Boolean {
@@ -219,15 +238,15 @@ object BadgesController {
     }
 
     private fun peerId(peer: TLObject?): Long? = when (peer) {
-        is TLRPC.User -> peer.id
-        is TLRPC.Chat -> peer.id
+        is TLGen_User -> peer.id
+        is TLGen_Chat -> peer.id
         else -> null
     }
 
     @JvmOverloads
     fun openProfileBadge(
         fragment: BaseFragment,
-        user: TLRPC.User?,
+        user: TLGen_User?,
         resourcesProvider: Theme.ResourcesProvider?,
         enterFrom: SupporterEnterFrom? = null
     ) {
@@ -251,7 +270,7 @@ object BadgesController {
     @JvmOverloads
     fun showBadgeBulletin(
         fragment: BaseFragment,
-        chat: TLRPC.Chat?,
+        chat: TLGen_Chat?,
         resourcesProvider: Theme.ResourcesProvider? = fragment.getResourceProvider(),
         account: Int = fragment.getCurrentAccount(),
         containerLayout: FrameLayout? = null,
@@ -266,7 +285,7 @@ object BadgesController {
     fun showBadgeBulletin(
         fragment: BaseFragment,
         badge: BadgeDTO,
-        chat: TLRPC.Chat?,
+        chat: TLGen_Chat?,
         resourcesProvider: Theme.ResourcesProvider? = fragment.getResourceProvider(),
         account: Int = fragment.getCurrentAccount(),
         containerLayout: FrameLayout? = null,

@@ -20,6 +20,12 @@ public class FlagSecureReason {
     private boolean attached = false;
     private boolean value = false;
 
+    private boolean ayuReallySecure = false;
+
+    public void setAyuReallySecure(boolean ayuReallySecure) {
+        this.ayuReallySecure = ayuReallySecure;
+    }
+
     public void invalidate() {
         boolean newValue = attached && condition != null && condition.run();
         if (newValue != value) {
@@ -28,7 +34,7 @@ public class FlagSecureReason {
     }
 
     public void attach() {
-        if (attached) {
+        if (attached || !ayuReallySecure) {
             return;
         }
         attached = true;

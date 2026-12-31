@@ -17,6 +17,8 @@ API_KEYS
 TMessagesProj/.cxx/
 TMessagesProj/jniRes/
 **/.DS_Store
+reference/
+docs/
 TMessagesProj/afat/
 TMessagesProj/jni/ffmpeg/build_android
 
@@ -45,6 +47,7 @@ API_KEYS*
 **/.settings
 **.classpath
 
-# Built tgwsproxy Rust artifacts
+# Local Rust build outputs
+native/*/target/
 TMessagesProj/jniLibs/arm64-v8a/libtgwsproxy.so
-native/tgwsproxy/target/
+TMessagesProj/jni/prebuild/lib/arm64-v8a/libnotrusted_jni.a

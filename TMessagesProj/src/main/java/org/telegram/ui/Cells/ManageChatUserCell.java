@@ -19,6 +19,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 
 import com.exteragram.messenger.ExteraConfig;
+import com.radolyn.ayugram.controllers.AyuGhostController;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
@@ -33,6 +34,7 @@ import org.telegram.messenger.UserObject;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_stories;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
@@ -200,8 +202,8 @@ public class ManageChatUserCell extends FrameLayout implements Theme.Colorable {
     }
 
     public long getUserId() {
-        if (currentObject instanceof TLRPC.User) {
-            return ((TLRPC.User) currentObject).id;
+        if (currentObject instanceof TLGen_User) {
+            return ((TLGen_User) currentObject).id;
         }
         return 0;
     }
@@ -258,12 +260,99 @@ public class ManageChatUserCell extends FrameLayout implements Theme.Colorable {
         dividerColor = key;
     }
 
-    public void update(int mask) {
-        if (currentObject == null) {
+    private boolean observingSelfStatus;
+    private final Runnable selfStatusListener = this::updateSelfStatusText;
+
+    private boolean isShowingSelfStatus() {
+        if (currentStatus != null || !(currentObject instanceof TLGen_User)) {
+            return false;
+        }
+        TLGen_User user = (TLGen_User) currentObject;
+        if (user.bot || user.id != UserConfig.getInstance(currentAccount).getClientUserId()) {
+            return false;
+        }
+        return !subtitleUsername || TextUtils.isEmpty(DialogObject.getPublicUsername(user));
+    }
+
+    private void updateUserStatus(TLGen_User currentUser, boolean requestRefresh) {
+        final String username = DialogObject.getPublicUsername(currentUser);
+        if (currentUser.bot) {
+            statusTextView.setTextColor(statusColor);
+            if (subtitleUsername && !TextUtils.isEmpty(username)) {
+                statusTextView.setText(username);
+            } else if (currentUser.bot_chat_history || isAdmin) {
+                statusTextView.setText(LocaleController.getString(R.string.BotStatusRead));
+            } else {
+                statusTextView.setText(LocaleController.getString(R.string.BotStatusCantRead));
+            }
             return;
         }
-        if (currentObject instanceof TLRPC.User) {
-            TLRPC.User currentUser = (TLRPC.User) currentObject;
+        if (subtitleUsername && !TextUtils.isEmpty(username)) {
+            statusTextView.setText(username);
+            statusTextView.setTextColor(statusColor);
+            return;
+        }
+        boolean isOnline;
+        if (currentUser.id == UserConfig.getInstance(currentAccount).getClientUserId()) {
+            AyuGhostController ghost = AyuGhostController.getInstance(currentAccount);
+            if (requestRefresh) {
+                ghost.refreshSelfLastOnline(false);
+            }
+            isOnline = ghost.isSelfOnline();
+        } else {
+            isOnline = currentUser.status != null && currentUser.status.expires > ConnectionsManager.getInstance(currentAccount).getCurrentTime()
+                    || MessagesController.getInstance(currentAccount).onlinePrivacy.containsKey(currentUser.id);
+        }
+        if (isOnline) {
+            statusTextView.setTextColor(statusOnlineColor);
+            statusTextView.setText(LocaleController.getString(R.string.Online));
+        } else {
+            statusTextView.setTextColor(statusColor);
+            statusTextView.setText(LocaleController.formatUserStatus(currentAccount, currentUser));
+        }
+    }
+
+    private void updateSelfStatusText() {
+        if (isShowingSelfStatus()) {
+            updateUserStatus((TLGen_User) currentObject, false);
+        }
+    }
+
+    private void updateSelfStatusObserver(boolean attached) {
+        boolean shouldObserve = attached && isShowingSelfStatus();
+        if (shouldObserve == observingSelfStatus) {
+            return;
+        }
+        observingSelfStatus = shouldObserve;
+        if (shouldObserve) {
+            AyuGhostController.getInstance(currentAccount).addSelfStatusListener(selfStatusListener);
+        } else {
+            AyuGhostController.getInstance(currentAccount).removeSelfStatusListener(selfStatusListener);
+        }
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        updateSelfStatusObserver(true);
+        if (observingSelfStatus) {
+            updateUserStatus((TLGen_User) currentObject, true);
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        updateSelfStatusObserver(false);
+    }
+
+    public void update(int mask) {
+        if (currentObject == null) {
+            updateSelfStatusObserver(false);
+            return;
+        }
+        if (currentObject instanceof TLGen_User) {
+            TLGen_User currentUser = (TLGen_User) currentObject;
 
             TLRPC.FileLocation photo = null;
             String newName = null;
@@ -316,33 +405,12 @@ public class ManageChatUserCell extends FrameLayout implements Theme.Colorable {
                 statusTextView.setTextColor(statusColor);
                 statusTextView.setText(currentStatus);
             } else {
-                final String username = DialogObject.getPublicUsername(currentUser);
-                if (currentUser.bot) {
-                    statusTextView.setTextColor(statusColor);
-                    if (subtitleUsername && !TextUtils.isEmpty(username)) {
-                        statusTextView.setText(username);
-                    } else if (currentUser.bot_chat_history || isAdmin) {
-                        statusTextView.setText(LocaleController.getString(R.string.BotStatusRead));
-                    } else {
-                        statusTextView.setText(LocaleController.getString(R.string.BotStatusCantRead));
-                    }
-                } else {
-                    if (subtitleUsername && !TextUtils.isEmpty(username)) {
-                        statusTextView.setText(username);
-                        statusTextView.setTextColor(statusColor);
-                    } else if (currentUser.id == UserConfig.getInstance(currentAccount).getClientUserId() || currentUser.status != null && currentUser.status.expires > ConnectionsManager.getInstance(currentAccount).getCurrentTime() || MessagesController.getInstance(currentAccount).onlinePrivacy.containsKey(currentUser.id)) {
-                        statusTextView.setTextColor(statusOnlineColor);
-                        statusTextView.setText(LocaleController.getString(R.string.Online));
-                    } else {
-                        statusTextView.setTextColor(statusColor);
-                        statusTextView.setText(LocaleController.formatUserStatus(currentAccount, currentUser));
-                    }
-                }
+                updateUserStatus(currentUser, true);
             }
             lastAvatar = photo;
             avatarImageView.setForUserOrChat(currentUser, avatarDrawable);
-        } else if (currentObject instanceof TLRPC.Chat) {
-            TLRPC.Chat currentChat = (TLRPC.Chat) currentObject;
+        } else if (currentObject instanceof TLGen_Chat) {
+            TLGen_Chat currentChat = (TLGen_Chat) currentObject;
 
             TLRPC.FileLocation photo = null;
             String newName = null;
@@ -405,6 +473,7 @@ public class ManageChatUserCell extends FrameLayout implements Theme.Colorable {
             avatarDrawable.setAvatarType(AvatarDrawable.AVATAR_TYPE_SHARES);
             avatarImageView.setImage(null, "50_50", avatarDrawable);
         }
+        updateSelfStatusObserver(isAttachedToWindow());
     }
 
     public void recycle() {

@@ -132,7 +132,7 @@ class GeneralPreferencesActivity : BasePreferencesActivity() {
         items.add(UItem.asShadow(customSavePathInfo))
 
         items.add(UItem.asHeader(getString(R.string.MainTabsProfile)))
-        items.add(uCheck(GeneralItem.RELATIVE_LAST_SEEN, getString(R.string.RelativeLastSeen), relativeLastSeen, LocaleController.formatDateOnline(fiveMinutesAgo.toLong(), null, BooleanArray(1)), linkAlias = "relativeLastSeen", multiline = false))
+        items.add(uCheck(GeneralItem.RELATIVE_LAST_SEEN, getString(R.string.RelativeLastSeen), relativeLastSeen, LocaleController.formatDateOnline(fiveMinutesAgo.toLong(), null, BooleanArray(1), false), linkAlias = "relativeLastSeen", multiline = false))
         items.add(uCheck(GeneralItem.HIDE_PHONE_NUMBER, getString(R.string.HidePhoneNumber), hidePhoneNumber, linkAlias = "hidePhoneNumber"))
         items.add(uButton(GeneralItem.DEFAULT_PROFILE_TAB, getString(R.string.DefaultProfileTab), value = profileTabs[defaultProfileTab.ordinal], linkAlias = "defaultProfileTab"))
         items.add(uButton(GeneralItem.SHOW_ID_AND_DC, getString(R.string.ShowIdAndDc), value = idOptions[showIdAndDc], linkAlias = "showIdAndDc"))
@@ -156,8 +156,7 @@ class GeneralPreferencesActivity : BasePreferencesActivity() {
             GeneralItem.SHOW_TRANSLATE_CHAT_BUTTON -> handleChatTranslateClick(item)
             GeneralItem.TRANSLATION_PROVIDERS ->
                 showListDialog(item, translationProviders, getString(R.string.TranslationProvider), translationProvider) { i ->
-                    translationProvider = i
-                    TranslatorUtils.ensureTargetLanguageCompatibleWithProvider()
+                    TranslatorUtils.setTranslationProvider(i)
                     parentLayout.rebuildFragments(0)
                 }
             GeneralItem.TRANSLATION_TARGET_LANGUAGE ->

@@ -69,7 +69,6 @@ public final class ProxyController {
     private static final ProxyController INSTANCE = new ProxyController();
 
     private final ArrayList<SharedConfig.ProxyInfo> proxyList = new ArrayList<>();
-    private final HashSet<String> pinnedProxies = new HashSet<>();
     private final ArrayList<String> pinnedProxyOrder = new ArrayList<>();
     private final HashMap<String, String> proxyNames = new HashMap<>();
     private SharedConfig.ProxyInfo currentProxy;
@@ -298,12 +297,7 @@ public final class ProxyController {
             if (updatedSettings.equals(existing.settings)) {
                 return existing;
             }
-            String oldLink = existing.settings.getLink();
             existing.settings = updatedSettings;
-            moveMetadata(oldLink, updatedSettings.getLink());
-        }
-        if (currentProxy == existing) {
-            SharedConfig.currentProxy = existing;
             SharedPreferences prefs = MessagesController.getGlobalMainSettings();
             if (prefs.getBoolean("proxy_enabled", false)) {
                 ProxySettings saved = ProxySettings.fromSharedPreferences(prefs);
@@ -391,11 +385,9 @@ public final class ProxyController {
         int pinnedIndex = pinnedProxyOrder.indexOf(oldProxyKey);
         if (pinnedIndex >= 0) {
             pinnedProxyOrder.remove(pinnedIndex);
-            pinnedProxies.remove(oldProxyKey);
             if (!pinnedProxyOrder.contains(newProxyKey)) {
                 pinnedProxyOrder.add(Math.min(pinnedIndex, pinnedProxyOrder.size()), newProxyKey);
             }
-            pinnedProxies.add(newProxyKey);
             changed = true;
         }
         if (changed) {
@@ -409,7 +401,7 @@ public final class ProxyController {
 
     public synchronized boolean isPinned(String proxyKey) {
         ensureLoaded();
-        return !TextUtils.isEmpty(proxyKey) && pinnedProxies.contains(proxyKey);
+        return !TextUtils.isEmpty(proxyKey) && pinnedProxyOrder.contains(proxyKey);
     }
 
     public synchronized int getPinnedIndex(SharedConfig.ProxyInfo proxyInfo) {
@@ -460,27 +452,22 @@ public final class ProxyController {
             ArrayList<String> keysToPin = new ArrayList<>();
             for (SharedConfig.ProxyInfo proxyInfo : selectedItems) {
                 String proxyKey = getProxyKey(proxyInfo);
-                if (!TextUtils.isEmpty(proxyKey) && !pinnedProxies.contains(proxyKey) && !keysToPin.contains(proxyKey)) {
+                if (!TextUtils.isEmpty(proxyKey) && !pinnedProxyOrder.contains(proxyKey) && !keysToPin.contains(proxyKey)) {
                     keysToPin.add(proxyKey);
                 }
             }
             if (pinnedProxyOrder.size() + keysToPin.size() > MAX_PINNED_PROXIES) {
                 return PinOperationResult.LIMIT_REACHED;
             }
-            for (String proxyKey : keysToPin) {
-                if (pinnedProxies.add(proxyKey)) {
-                    pinnedProxyOrder.add(proxyKey);
-                    changed = true;
-                }
+            if (!keysToPin.isEmpty()) {
+                pinnedProxyOrder.addAll(keysToPin);
+                changed = true;
             }
         } else {
             for (SharedConfig.ProxyInfo proxyInfo : selectedItems) {
                 String proxyKey = getProxyKey(proxyInfo);
                 if (TextUtils.isEmpty(proxyKey)) {
                     continue;
-                }
-                if (pinnedProxies.remove(proxyKey)) {
-                    changed = true;
                 }
                 if (pinnedProxyOrder.remove(proxyKey)) {
                     changed = true;
@@ -501,9 +488,6 @@ public final class ProxyController {
         if (TextUtils.isEmpty(fromProxyKey) || TextUtils.isEmpty(toProxyKey) || TextUtils.equals(fromProxyKey, toProxyKey)) {
             return false;
         }
-        if (!pinnedProxies.contains(fromProxyKey) || !pinnedProxies.contains(toProxyKey)) {
-            return false;
-        }
         int fromPinnedIndex = pinnedProxyOrder.indexOf(fromProxyKey);
         int toPinnedIndex = pinnedProxyOrder.indexOf(toProxyKey);
         if (fromPinnedIndex < 0 || toPinnedIndex < 0) {
@@ -522,7 +506,6 @@ public final class ProxyController {
             return;
         }
         boolean changed = proxyNames.remove(proxyKey) != null;
-        changed |= pinnedProxies.remove(proxyKey);
         changed |= pinnedProxyOrder.remove(proxyKey);
         if (changed) {
             save();
@@ -531,10 +514,9 @@ public final class ProxyController {
 
     public synchronized void clearAll() {
         ensureLoaded();
-        if (pinnedProxies.isEmpty() && pinnedProxyOrder.isEmpty() && proxyNames.isEmpty()) {
+        if (pinnedProxyOrder.isEmpty() && proxyNames.isEmpty()) {
             return;
         }
-        pinnedProxies.clear();
         pinnedProxyOrder.clear();
         proxyNames.clear();
         save();
@@ -542,7 +524,15 @@ public final class ProxyController {
 
     public synchronized void sortProxyList(List<SharedConfig.ProxyInfo> proxyList, boolean isChecking, SharedConfig.ProxyInfo currentProxy) {
         ensureLoaded();
-        final ArrayList<SharedConfig.ProxyInfo> originalOrder = new ArrayList<>(proxyList);
+        final HashMap<SharedConfig.ProxyInfo, Integer> originalOrder;
+        if (isChecking) {
+            originalOrder = new HashMap<>(proxyList.size());
+            for (int i = 0; i < proxyList.size(); i++) {
+                originalOrder.putIfAbsent(proxyList.get(i), i);
+            }
+        } else {
+            originalOrder = null;
+        }
         Collections.sort(proxyList, (o1, o2) -> {
             int pinnedIndex1 = getPinnedIndex(o1);
             int pinnedIndex2 = getPinnedIndex(o2);
@@ -562,8 +552,9 @@ public final class ProxyController {
             if (!o2.available) {
                 bias2 += 100000;
             }
-            return Long.compare(isChecking && o1 != currentProxy ? originalOrder.indexOf(o1) * 10000L : o1.ping + bias1,
-                    isChecking && o2 != currentProxy ? originalOrder.indexOf(o2) * 10000L : o2.ping + bias2);
+            long key1 = isChecking && o1 != currentProxy ? originalOrder.getOrDefault(o1, -1) * 10000L : o1.ping + bias1;
+            long key2 = isChecking && o2 != currentProxy ? originalOrder.getOrDefault(o2, -1) * 10000L : o2.ping + bias2;
+            return Long.compare(key1, key2);
         });
     }
 
@@ -580,7 +571,6 @@ public final class ProxyController {
     private void load() {
         proxyList.clear();
         currentProxy = null;
-        pinnedProxies.clear();
         pinnedProxyOrder.clear();
         proxyNames.clear();
         SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE);
@@ -599,33 +589,25 @@ public final class ProxyController {
                 if (version == PROXY_SERIALIZATION_VERSION || version == 5) {
                     count = data.readInt32(false);
                     for (int i = 0; i < count; i++) {
-                        final String address = data.readString(false);
-                        final int port = data.readInt32(false);
-                        final String user = data.readString(false);
-                        final String password = data.readString(false);
-                        final String secret = data.readString(false);
-                        final long ping = data.readInt64(false);
-                        final long availableCheckTime = SharedConfig.ProxyInfo.normalizeAvailableCheckTime(data.readInt64(false));
+                        final SharedConfig.ProxyInfo info = readProxyInfo(data);
+                        info.ping = data.readInt64(false);
+                        info.availableCheckTime = SharedConfig.ProxyInfo.normalizeAvailableCheckTime(data.readInt64(false));
                         final ProxySettings.Type type;
                         if (version == PROXY_SERIALIZATION_VERSION) {
                             type = ProxySettings.intToType(data.readInt32(false));
                         } else {
                             type = data.readBool(false)
                                     ? ProxySettings.Type.WEB
-                                    : (TextUtils.isEmpty(secret) ? ProxySettings.Type.SOCKS5 : ProxySettings.Type.MTPROTO);
+                                    : (TextUtils.isEmpty(info.settings.getSecret()) ? ProxySettings.Type.SOCKS5 : ProxySettings.Type.MTPROTO);
                         }
-                        final SharedConfig.ProxyInfo info = new SharedConfig.ProxyInfo(
-                                ProxySettings.builder()
-                                        .setType(type)
-                                        .setAddress(address)
-                                        .setPort(port)
-                                        .setUser(user)
-                                        .setPassword(password)
-                                        .setSecret(secret)
-                                        .build()
-                        );
-                        info.ping = ping;
-                        info.availableCheckTime = availableCheckTime;
+                        info.settings = ProxySettings.builder()
+                                .setType(type)
+                                .setAddress(info.settings.getAddress())
+                                .setPort(info.settings.getPort())
+                                .setUser(info.settings.getUser())
+                                .setPassword(info.settings.getPassword())
+                                .setSecret(info.settings.getSecret())
+                                .build();
 
                         proxyList.add(0, info);
                         if (currentProxy == null && hasProxySettings) {
@@ -705,7 +687,7 @@ public final class ProxyController {
         if (!TextUtils.isEmpty(orderedKeys)) {
             String[] keysArray = orderedKeys.split("\\n");
             for (String key : keysArray) {
-                if (!TextUtils.isEmpty(key) && pinnedProxies.add(key)) {
+                if (!TextUtils.isEmpty(key) && !pinnedProxyOrder.contains(key)) {
                     pinnedProxyOrder.add(key);
                 }
             }
@@ -713,7 +695,7 @@ public final class ProxyController {
         java.util.Set<String> keys = preferences.getStringSet(PINNED_PROXIES, preferences.getStringSet(PINNED_PROXIES + "_links", null));
         if (keys != null) {
             for (String key : keys) {
-                if (!TextUtils.isEmpty(key) && pinnedProxies.add(key)) {
+                if (!TextUtils.isEmpty(key) && !pinnedProxyOrder.contains(key)) {
                     pinnedProxyOrder.add(key);
                 }
             }
@@ -745,7 +727,7 @@ public final class ProxyController {
 
     private void save() {
         SharedPreferences.Editor editor = MessagesController.getGlobalMainSettings().edit();
-        editor.putStringSet(PINNED_PROXIES, new HashSet<>(pinnedProxies));
+        editor.putStringSet(PINNED_PROXIES, new HashSet<>(pinnedProxyOrder));
         if (pinnedProxyOrder.isEmpty()) {
             editor.remove(PINNED_PROXIES_ORDER);
         } else {

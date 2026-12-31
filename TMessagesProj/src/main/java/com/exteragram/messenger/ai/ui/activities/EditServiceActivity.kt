@@ -30,11 +30,8 @@ import com.exteragram.messenger.ai.data.Service
 import com.exteragram.messenger.ai.data.Suggestions
 import com.exteragram.messenger.ai.network.Client
 import com.exteragram.messenger.ai.network.GenerationCallback
-import com.exteragram.messenger.ai.ui.AiModelPicker
 import com.exteragram.messenger.preferences.BasePreferencesActivity
-import com.exteragram.messenger.preferences.utils.SettingsRegistry
 import com.exteragram.messenger.utils.addIf
-import com.exteragram.messenger.utils.text.LocaleUtils
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.BotWebViewVibrationEffect
 import org.telegram.messenger.LocaleController
@@ -61,13 +58,11 @@ class EditServiceActivity @JvmOverloads constructor(
         PRESET_OPENAI,
         PRESET_OPENROUTER,
         PRESET_PERPLEXITY,
-        PRESET_DEEPSEEK,
         PRESET_CUSTOM,
         PASTE,
         SAVE,
         DELETE,
-        REASONING,
-        PICK_MODEL;
+        REASONING;
 
         val id: Int = ordinal + 1
     }
@@ -78,7 +73,6 @@ class EditServiceActivity @JvmOverloads constructor(
             ServicePreset("OpenAI", "https://api.openai.com/v1", "gpt-5.4-mini"),
             ServicePreset("OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-5.4-mini"),
             ServicePreset("Perplexity", "https://api.perplexity.ai/v1/agent", "perplexity/glm-5.3-flash"),
-            ServicePreset("DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat"),
             ServicePreset(null, null, null)
         )
     }
@@ -104,8 +98,8 @@ class EditServiceActivity @JvmOverloads constructor(
     private var initialUrl: String? = null
     private var initialModel: String? = null
     private var initialKey: String? = null
-    private var initialReasoningEffort = Service.REASONING_OFF
-    private var reasoningEffort = Service.REASONING_OFF
+    private var initialReasoningEnabled = false
+    private var reasoningEnabled = false
 
     private var testingClient: Client? = null
     private var testingRequestId: String? = null
@@ -144,8 +138,6 @@ class EditServiceActivity @JvmOverloads constructor(
         getString(if (currentService != null) R.string.EditService else R.string.NewService)
 
     override fun fillItems(items: ArrayList<UItem>, adapter: UniversalAdapter) {
-        val reasoningText = if (SettingsRegistry.markAsNewFeature("AI-Service-Reasoning")) LocaleUtils.applyNewSpan(getString(R.string.AIReasoning)) else getString(R.string.AIReasoning)
-
         items.add(UItem.asHeader(getString(R.string.ServiceProvider)))
         SERVICE_PRESETS.indices.forEach { i ->
             val itemId = when (i) {
@@ -153,7 +145,6 @@ class EditServiceActivity @JvmOverloads constructor(
                 1 -> ServiceItem.PRESET_OPENAI.id
                 2 -> ServiceItem.PRESET_OPENROUTER.id
                 3 -> ServiceItem.PRESET_PERPLEXITY.id
-                4 -> ServiceItem.PRESET_DEEPSEEK.id
                 else -> ServiceItem.PRESET_CUSTOM.id
             }
             items.add(UItem.asRadio(itemId, getPresetTitle(i)).setChecked(i == selectedPresetIndex).setEnabled(!isTesting))
@@ -164,10 +155,7 @@ class EditServiceActivity @JvmOverloads constructor(
         items.add(UItem.asCustom(urlCell))
         items.add(UItem.asCustom(modelCell))
         items.add(UItem.asCustom(keyCell))
-        items.add(uButton(ServiceItem.PICK_MODEL, getString(R.string.AiPickModel), R.drawable.msg_search, accent = true, searchable = false).apply {
-            setEnabled(!isTesting)
-        })
-        items.add(uButton(ServiceItem.REASONING, reasoningText, R.drawable.msg_info, subtext = reasoningLabel(reasoningEffort), searchable = false).apply {
+        items.add(uCheck(ServiceItem.REASONING, getString(R.string.AIReasoning), reasoningEnabled, getString(R.string.AIReasoningInfo), searchable = false).apply {
             setEnabled(!isTesting)
         })
         items.add(UItem.asShadow())
@@ -202,50 +190,19 @@ class EditServiceActivity @JvmOverloads constructor(
             ServiceItem.PRESET_OPENAI -> applyPreset(1)
             ServiceItem.PRESET_OPENROUTER -> applyPreset(2)
             ServiceItem.PRESET_PERPLEXITY -> applyPreset(3)
-            ServiceItem.PRESET_DEEPSEEK -> applyPreset(4)
-            ServiceItem.PRESET_CUSTOM -> applyPreset(5)
+            ServiceItem.PRESET_CUSTOM -> applyPreset(4)
             ServiceItem.PASTE -> {
                 val input = pasteInput ?: parseServiceInput(pasteString)
                 input?.let { applyParsedServiceInput(it) }
             }
             ServiceItem.SAVE -> saveConfig()
             ServiceItem.DELETE -> confirmDeleteService()
-            ServiceItem.REASONING -> showReasoningDialog()
-            ServiceItem.PICK_MODEL -> {
-                val ctx = parentActivity ?: return
-                AiModelPicker.show(ctx, resourceProvider, Service(getFieldText(urlCell), getFieldText(modelCell), getFieldText(keyCell)), getFieldText(modelCell)) { picked ->
-                    modelCell.setText(picked)
-                    updateFormState()
-                }
-            }
-        }
-    }
-
-    private fun reasoningLabel(effort: Int): String = getString(
-        when (effort) {
-            Service.REASONING_LOW -> R.string.AiReasoningLow
-            Service.REASONING_MEDIUM -> R.string.AiReasoningMedium
-            Service.REASONING_HIGH -> R.string.AiReasoningHigh
-            else -> R.string.AiReasoningOff
-        }
-    )
-
-    private fun showReasoningDialog() {
-        val ctx = parentActivity ?: return
-        val values = intArrayOf(Service.REASONING_OFF, Service.REASONING_LOW, Service.REASONING_MEDIUM, Service.REASONING_HIGH)
-        val labels = values.map { reasoningLabel(it) as CharSequence }.toTypedArray()
-        val dialog = AlertDialog.Builder(ctx).apply {
-            setTitle(getString(R.string.AIReasoning))
-            setItems(labels) { _, which ->
-                reasoningEffort = values[which]
+            ServiceItem.REASONING -> {
+                toggleBooleanSettingAndRefresh(item) { reasoningEnabled = it }
                 updateFormState()
-                listView.adapter?.update(true)
             }
-            setNegativeButton(getString(R.string.Cancel), null)
-        }.create()
-        showDialog(dialog)
+        }
     }
-
 
     override fun onResume() {
         super.onResume()
@@ -338,9 +295,9 @@ class EditServiceActivity @JvmOverloads constructor(
         initialUrl = service.url
         initialModel = service.model
         initialKey = service.key
-        initialReasoningEffort = service.reasoningEffort
+        initialReasoningEnabled = service.isReasoningEnabled
 
-        reasoningEffort = initialReasoningEffort
+        reasoningEnabled = initialReasoningEnabled
         urlCell.setText(safeString(initialUrl))
         modelCell.setText(safeString(initialModel))
         keyCell.setText(safeString(initialKey))
@@ -360,7 +317,7 @@ class EditServiceActivity @JvmOverloads constructor(
         hasChanges = !TextUtils.equals(getFieldText(urlCell), safeString(initialUrl)) ||
             !TextUtils.equals(getFieldText(modelCell), safeString(initialModel)) ||
             !TextUtils.equals(getFieldText(keyCell), safeString(initialKey)) ||
-            reasoningEffort != initialReasoningEffort
+            reasoningEnabled != initialReasoningEnabled
         val detectedPresetIndex = findPresetIndex(getFieldText(urlCell), getFieldText(modelCell))
         selectedPresetIndex = if (forceCustomPreset) getCustomPresetIndex() else detectedPresetIndex
         updateClipboardState(false)
@@ -422,9 +379,9 @@ class EditServiceActivity @JvmOverloads constructor(
     private fun saveConfig() {
         if (isTesting || !validateFields()) return
 
-        val service = Service(getFieldText(urlCell), getFieldText(modelCell), getFieldText(keyCell)).apply { reasoningEffort = this@EditServiceActivity.reasoningEffort }
+        val service = Service(getFieldText(urlCell), getFieldText(modelCell), getFieldText(keyCell), reasoningEnabled)
         val existingService = findExistingService(service)
-        val reasoningChanged = currentService != null && currentService.reasoningEffort != reasoningEffort
+        val reasoningChanged = currentService != null && currentService.isReasoningEnabled != reasoningEnabled
 
         if (existingService != null && existingService != currentService) {
             if (currentService != null) {
@@ -471,8 +428,8 @@ class EditServiceActivity @JvmOverloads constructor(
     }
 
     private fun useExistingService(existingService: Service) {
-        if (existingService.reasoningEffort != reasoningEffort) {
-            existingService.reasoningEffort = reasoningEffort
+        if (existingService.isReasoningEnabled != reasoningEnabled) {
+            existingService.isReasoningEnabled = reasoningEnabled
             AiController.getInstance().saveServices()
         }
         applySelection(existingService)

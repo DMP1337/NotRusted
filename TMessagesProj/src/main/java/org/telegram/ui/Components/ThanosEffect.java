@@ -920,7 +920,7 @@ public class ThanosEffect extends TextureView {
                             MessageObject.GroupedMessages group = cell.getCurrentMessagesGroup();
                             MessageObject.GroupedMessagePosition position = group == null || group.positions == null ? null : group.getPosition(cell.getMessageObject());
                             if (k == 0) {
-                                if (position != null || cell.getTransitionParams().animateBackgroundBoundsInner) {
+                                if (position != null || cell.shouldDrawBoundsAnimationInParent()) {
                                     if (position == null || (position.last || position.minX == 0 && position.minY == 0)) {
                                         if (position == null || position.last) {
                                             drawTimeAfter.add(cell);
@@ -1080,7 +1080,7 @@ public class ThanosEffect extends TextureView {
                 if (size > 0) {
                     for (int a = 0; a < size; a++) {
                         ChatMessageCell cell = drawCaptionAfter.get(a);
-                        if (cell.getCurrentPosition() == null && !cell.getTransitionParams().animateBackgroundBoundsInner) {
+                        if (cell.getCurrentPosition() == null && !cell.shouldDrawBoundsAnimationInParent()) {
                             continue;
                         }
                         drawChildElement(chatListView, chatActivity, canvas, listTop, cell, 2,  cell.getX() - mleft, cell.getY() - mtop);
@@ -1091,7 +1091,7 @@ public class ThanosEffect extends TextureView {
                 if (size > 0) {
                     for (int a = 0; a < size; a++) {
                         ChatMessageCell cell = drawReactionsAfter.get(a);
-                        if (cell.getCurrentPosition() == null && !cell.getTransitionParams().animateBackgroundBoundsInner) {
+                        if (cell.getCurrentPosition() == null && !cell.shouldDrawBoundsAnimationInParent()) {
                             continue;
                         }
                         drawChildElement(chatListView, chatActivity, canvas, listTop, cell, 3,  cell.getX() - mleft, cell.getY() - mtop);
@@ -1122,9 +1122,9 @@ public class ThanosEffect extends TextureView {
                 } else if (type == 1) {
                     cell.drawNamesLayout(canvas, alpha);
                 } else if (type == 2) {
-                    cell.drawCaptionLayout(canvas, cell.getCurrentPosition() != null && (cell.getCurrentPosition().flags & MessageObject.POSITION_FLAG_LEFT) == 0, alpha);
+                    cell.drawCaptionLayout(canvas, cell.getCurrentPosition() != null && (cell.getCurrentPosition().flags & MessageObject.POSITION_FLAG_LEFT) == 0, cell.shouldDrawAlphaLayer() ? cell.getCaptionAlpha() : 1f);
                 } else if (!(cell.getCurrentPosition() != null && (cell.getCurrentPosition().flags & MessageObject.POSITION_FLAG_LEFT) == 0)) {
-                    cell.drawReactionsLayout(canvas, alpha, null);
+                    cell.drawReactionsLayout(canvas, cell.shouldDrawAlphaLayer() ? cell.getGroupAlpha() : 1f, null);
                     cell.drawCommentLayout(canvas, alpha);
                 }
                 cell.setInvalidatesParent(false);

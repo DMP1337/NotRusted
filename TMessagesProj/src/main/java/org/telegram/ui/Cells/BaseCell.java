@@ -10,9 +10,7 @@ package org.telegram.ui.Cells;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
-import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.RippleDrawable;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
@@ -21,10 +19,9 @@ import android.view.ViewGroup;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import org.telegram.messenger.FileLog;
-import org.telegram.ui.Components.SizeNotifierFrameLayout;
+import org.telegram.messenger.MessageObject;
 
-public abstract class BaseCell extends ViewGroup implements SizeNotifierFrameLayout.IViewWithInvalidateCallback {
+public abstract class BaseCell extends ViewGroup {
 
     private final class CheckForTap implements Runnable {
         public void run() {
@@ -129,43 +126,22 @@ public abstract class BaseCell extends ViewGroup implements SizeNotifierFrameLay
     public int getBoundsRight() {
         return getWidth();
     }
-
-    protected Runnable invalidateCallback;
-    @Override
-    public void listenInvalidate(Runnable callback) {
-        invalidateCallback = callback;
-    }
-
     public void invalidateLite() {
         super.invalidate();
     }
-    @Override
-    public void invalidate() {
-        if (invalidateCallback != null) {
-            invalidateCallback.run();
-        }
-        super.invalidate();
-    }
 
-    public static class RippleDrawableSafe extends RippleDrawable {
-
-        public Drawable mask;
-
+    public static class RippleDrawableSafe extends org.telegram.ui.Cells.RippleDrawableSafe {
         public RippleDrawableSafe(@NonNull ColorStateList color, @Nullable Drawable content, @Nullable Drawable mask) {
             super(color, content, mask);
-            this.mask = mask;
         }
+    }
 
-        @Override
-        public void draw(@NonNull Canvas canvas) {
-            final int save = canvas.save();
-            try {
-                super.draw(canvas);
-            } catch (Exception e) {
-                FileLog.e("probably forgot to put setCallback", e);
-            } finally {
-                canvas.restoreToCount(save);
-            }
+    public MessageObject getMessageObject2() {
+        if (this instanceof ChatActionCell cell) {
+            return cell.getMessageObject();
+        } else if (this instanceof ChatMessageCell cell) {
+            return cell.getMessageObject();
         }
+        return null;
     }
 }

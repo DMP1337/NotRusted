@@ -17,11 +17,13 @@ package com.exteragram.messenger.preferences.appearance
 import android.content.Context
 import android.os.Build
 import android.view.View
+import androidx.annotation.StringRes
 import com.exteragram.messenger.*
 import com.exteragram.messenger.appicons.AppIcon
 import com.exteragram.messenger.appicons.AppIconController
 import com.exteragram.messenger.appicons.AppIconPreviewDrawable
 import com.exteragram.messenger.appicons.ui.AppIconsActivity
+import com.exteragram.messenger.fonts.ui.FontsActivity
 import com.exteragram.messenger.icons.ui.IconPacksActivity
 import com.exteragram.messenger.pillstack.ui.PillStackPreferencesActivity
 import com.exteragram.messenger.preferences.BasePreferencesActivity
@@ -30,20 +32,16 @@ import com.exteragram.messenger.preferences.appearance.components.AvatarCornersP
 import com.exteragram.messenger.preferences.appearance.components.ChatListPreviewCell
 import com.exteragram.messenger.preferences.appearance.components.FabShapeCell
 import com.exteragram.messenger.preferences.appearance.components.FilterTabsPreviewCell
-import com.exteragram.messenger.preferences.utils.SettingsRegistry
 import com.exteragram.messenger.utils.addIf
 import com.exteragram.messenger.utils.folders.FolderCounters
 import com.exteragram.messenger.utils.network.RemoteUtils
-import com.exteragram.messenger.utils.text.LocaleUtils
 import org.telegram.messenger.AndroidUtilities
+import org.telegram.messenger.LiteMode
 import org.telegram.messenger.LocaleController
 import org.telegram.messenger.LocaleController.getString
-import org.telegram.messenger.MessagesController
 import org.telegram.messenger.NotificationCenter
 import org.telegram.messenger.R
 import org.telegram.messenger.SharedConfig
-import org.telegram.tgnet.ConnectionsManager
-import org.telegram.ui.ActionBar.INavigationLayout.REBUILD_FLAG_REBUILD_LAST
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.Cells.TextCell
 import org.telegram.ui.Components.BulletinFactory
@@ -51,17 +49,7 @@ import org.telegram.ui.Components.UItem
 import org.telegram.ui.Components.UniversalAdapter
 import java.util.ArrayList
 
-class AppearancePreferencesActivity(
-    val section: Section
-) : BasePreferencesActivity() {
-
-    constructor() : this(Section.ALL)
-
-    enum class Section {
-        ALL,
-        STYLE,
-        CHAT_LIST_AND_NAV
-    }
+class AppearancePreferencesActivity : BasePreferencesActivity() {
 
     companion object {
         private const val APP_ICON_PREVIEW_SIZE_DP = 34
@@ -95,25 +83,19 @@ class AppearancePreferencesActivity(
         NEW_LOADING_STYLE,
         NEW_SLIDER_STYLE,
         NEW_SWITCH_STYLE,
-        USE_SYSTEM_FONTS,
+        FONTS,
         USE_SYSTEM_EMOJI,
         GOOEY_AVATAR_ANIMATION,
         CUSTOM_THEMES,
         GLASS_OUTLINE_STYLE,
         HEADER_BLUR_STYLE,
-        GLASS_MESSAGE_MENU,
         NEW_CHAT_HEADER_STYLE,
         NEW_NAVIGATION_BAR_STYLE,
         NEW_FAB_STYLE,
         NEW_PROFILE_ACTIONS_STYLE,
         NEW_PLAYER_STYLE,
-        RELATIVE_LAST_SEEN,
-        HIDE_PHONE_NUMBER,
-        DEFAULT_PROFILE_TAB,
-        SHOW_ID_AND_DC,
-        HIDE_ARCHIVE_FOLDER,
-        ARCHIVE_ON_PULL,
-        DISABLE_UNARCHIVE_SWIPE;
+        NEW_ATTACH_TOOLBAR_STYLE,
+        NEW_SETTINGS_STYLE;
 
         val id: Int = ordinal + 1
     }
@@ -123,10 +105,7 @@ class AppearancePreferencesActivity(
     private lateinit var tabCounterModes: Array<CharSequence>
     private lateinit var dividerStyles: Array<CharSequence>
     private lateinit var glassOutlineStyles: Array<CharSequence>
-    private lateinit var idOptions: Array<CharSequence>
-    private lateinit var profileTabs: Array<CharSequence>
     private val headerBlurStyles = HeaderBlurStyle.entries.filter { it != HeaderBlurStyle.PROGRESSIVE || Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU }
-    private val fiveMinutesAgo by lazy { ConnectionsManager.getInstance(currentAccount).currentTime - 60 * 5 }
 
     private var avatarCornersPreviewCell: AvatarCornersPreviewCell? = null
     private var chatListPreviewCell: ChatListPreviewCell? = null
@@ -140,19 +119,18 @@ class AppearancePreferencesActivity(
     private val md3Styles =
         SwitchGroup(this, AppearanceItem.MD3_STYLES, R.string.MaterialDesign3, linkAlias = "md3Styles").apply {
             onChanged(this@AppearancePreferencesActivity::updateMD3Styles)
-            add(AppearanceItem.NEW_LOADING_STYLE, R.string.NewLoadingStyle, ::newLoadingStyle)
-            add(AppearanceItem.NEW_SLIDER_STYLE, R.string.NewSliderStyle, ::newSliderStyle)
-            add(AppearanceItem.NEW_SWITCH_STYLE, R.string.NewSwitchStyle, ::newSwitchStyle)
-            add(AppearanceItem.NEW_CHAT_HEADER_STYLE, R.string.ChatHeader, ::newChatHeaderStyle)
-            markNew("Appearance-M3Styles-ChatHeader")
-            add(AppearanceItem.NEW_NAVIGATION_BAR_STYLE, R.string.BottomNavigationBarMode, ::newNavigationBarStyle)
-            markNew("Appearance-M3Styles-NavigationBar")
-            add(AppearanceItem.NEW_FAB_STYLE, R.string.NewFabStyle, ::newFabStyle)
-            markNew("Appearance-M3Styles-FloatingButton")
-            add(AppearanceItem.NEW_PROFILE_ACTIONS_STYLE, R.string.NewProfileActionsStyle, ::newProfileActionsStyle)
-            markNew("Appearance-M3Styles-ProfileButtons")
-            add(AppearanceItem.NEW_PLAYER_STYLE, R.string.NewPlayerStyle, ::newPlayerStyle)
-            markNew("Appearance-M3Styles-Player")
+            add(AppearanceItem.NEW_LOADING_STYLE, R.string.NewLoadingStyle, ::newLoadingStyle, linkAlias = "newLoadingStyle")
+            add(AppearanceItem.NEW_SLIDER_STYLE, R.string.NewSliderStyle, ::newSliderStyle, linkAlias = "newSliderStyle")
+            add(AppearanceItem.NEW_SWITCH_STYLE, R.string.NewSwitchStyle, ::newSwitchStyle, linkAlias = "newSwitchStyle")
+            add(AppearanceItem.NEW_CHAT_HEADER_STYLE, R.string.ChatHeader, ::newChatHeaderStyle, linkAlias = "newChatHeaderStyle")
+            add(AppearanceItem.NEW_NAVIGATION_BAR_STYLE, R.string.BottomNavigationBarMode, ::newNavigationBarStyle, linkAlias = "newNavigationBarStyle")
+            add(AppearanceItem.NEW_FAB_STYLE, R.string.NewFabStyle, ::newFabStyle, linkAlias = "newFabStyle")
+            add(AppearanceItem.NEW_PROFILE_ACTIONS_STYLE, R.string.NewProfileActionsStyle, ::newProfileActionsStyle, linkAlias = "newProfileActionsStyle")
+            add(AppearanceItem.NEW_PLAYER_STYLE, R.string.NewPlayerStyle, ::newPlayerStyle, linkAlias = "newPlayerStyle")
+            add(AppearanceItem.NEW_ATTACH_TOOLBAR_STYLE, R.string.NewAttachToolbarStyle, ::newAttachToolbarStyle, linkAlias = "newAttachToolbarStyle")
+            markNew("Appearance-M3Styles-AttachToolbar")
+            add(AppearanceItem.NEW_SETTINGS_STYLE, R.string.NewSettingsStyle, ::newSettingsStyle, linkAlias = "newSettingsStyle")
+            markNew("Appearance-M3Styles-Settings")
         }
 
     override fun initializeOptionStrings() {
@@ -182,140 +160,89 @@ class AppearancePreferencesActivity(
             getString(R.string.GlassOutlineSolid),
             getString(R.string.GlassOutlineHidden)
         )
-        idOptions = arrayOf(
-            getString(R.string.Hide),
-            "Telegram API",
-            "Bot API"
-        )
-        profileTabs = arrayOf(
-            getString(R.string.Default),
-            getString(R.string.SharedMediaTab2),
-            getString(R.string.SharedGroupsTab2)
-        )
     }
 
     override fun createView(context: Context): View {
-        if (section == Section.ALL || section == Section.STYLE) {
-            avatarCornersPreviewCell = AvatarCornersPreviewCell(context, this, resourceProvider, RemoteUtils.getIntConfigValue(RemoteUtils.PREFERENCES_PREVIEW_STYLE, 0))
-            fabShapeCell = object : FabShapeCell(context) {
-                override fun rebuildFragments() = parentLayout.rebuildFragments(0)
-            }
-        }
-        if (section == Section.ALL || section == Section.CHAT_LIST_AND_NAV) {
-            chatListPreviewCell = ChatListPreviewCell(context)
-            filterTabsPreviewCell = FilterTabsPreviewCell(context)
+        avatarCornersPreviewCell = AvatarCornersPreviewCell(context, this, resourceProvider, RemoteUtils.getIntConfigValue(RemoteUtils.PREFERENCES_PREVIEW_STYLE, 0))
+        chatListPreviewCell = ChatListPreviewCell(context)
+        filterTabsPreviewCell = FilterTabsPreviewCell(context)
+        fabShapeCell = object : FabShapeCell(context) {
+            override fun rebuildFragments() = parentLayout.rebuildFragments(0)
         }
         return super.createView(context)
     }
 
-    override fun getTitle(): String = when (section) {
-        Section.ALL -> getString(R.string.Appearance)
-        Section.STYLE -> getString(R.string.PersonalizationStyleTitle)
-        Section.CHAT_LIST_AND_NAV -> getString(R.string.PersonalizationChatListNavTitle)
+    override fun clearViews() {
+        avatarCornersPreviewCell = null
+        chatListPreviewCell = null
+        filterTabsPreviewCell = null
+        fabShapeCell = null
+        super.clearViews()
     }
 
+    override fun getTitle(): String = getString(R.string.Appearance)
+
     override fun fillItems(items: ArrayList<UItem>, adapter: UniversalAdapter) {
-        if (section == Section.ALL || section == Section.STYLE) {
-            items.add(UItem.asCustom(AppearanceItem.AVATAR_CORNERS_PREVIEW.id, avatarCornersPreviewCell).setLinkAlias("avatarCorners", this))
-            items.add(uCheck(AppearanceItem.SINGLE_CORNER_RADIUS, getString(R.string.SingleCornerRadius), singleCornerRadius, linkAlias = "singleCornerRadius"))
-            items.add(UItem.asShadow(getString(R.string.SingleCornerRadiusInfo)))
-        }
+        items.add(UItem.asCustom(AppearanceItem.AVATAR_CORNERS_PREVIEW.id, avatarCornersPreviewCell).setLinkAlias("avatarCorners", this))
+        items.add(uCheck(AppearanceItem.SINGLE_CORNER_RADIUS, getString(R.string.SingleCornerRadius), singleCornerRadius, linkAlias = "singleCornerRadius"))
+        items.add(UItem.asShadow(getString(R.string.SingleCornerRadiusInfo)))
 
-        if (section == Section.ALL || section == Section.CHAT_LIST_AND_NAV) {
-            items.add(UItem.asHeader(getString(R.string.ListOfChats)))
-            items.add(UItem.asCustom(AppearanceItem.CHAT_LIST_PREVIEW.id, chatListPreviewCell))
-            items.add(uCheck(AppearanceItem.FORCE_SNOW, getString(R.string.ForceSnow), forceSnow, subtext = getString(R.string.ForceSnowInfo), linkAlias = "forceSnow"))
-            items.addIf(userConfig.isPremium, uCheck(AppearanceItem.HIDE_ACTION_BAR_STATUS, getString(R.string.HideActionBarStatus), hideActionBarStatus, linkAlias = "hideActionBarStatus"))
-            items.add(uCheck(AppearanceItem.CENTER_TITLE, getString(R.string.CenterTitle), centerTitle, linkAlias = "centerTitle"))
-            items.add(uCheck(AppearanceItem.HIDE_STORIES, getString(R.string.HideStories), hideStories, linkAlias = "hideStories"))
-            items.add(uCheck(AppearanceItem.HIDE_FLOATING_BUTTON, getString(R.string.HideFloatingButton), hideFloatingButton, linkAlias = "hideFloatingButton"))
-            items.add(uCheck(AppearanceItem.HIDE_DIALOGS_SEARCH_BAR, getString(R.string.HideDialogsSearchBar), hideDialogsSearchBar, linkAlias = "hideDialogsSearchBar"))
-            items.add(uCheck(AppearanceItem.SENDER_MINI_AVATARS, getString(R.string.SenderMiniAvatars), senderMiniAvatars, linkAlias = "senderMiniAvatars"))
-            items.add(uButton(AppearanceItem.ACTION_BAR_TITLE, getString(R.string.ActionBarTitle), value = titles[titleText], linkAlias = "actionBarTitle"))
-            items.add(UItem.asShadow(getString(R.string.ListOfChatsInfo)))
+        items.add(UItem.asHeader(getString(R.string.ListOfChats)))
+        items.add(UItem.asCustom(AppearanceItem.CHAT_LIST_PREVIEW.id, chatListPreviewCell))
+        items.add(uCheck(AppearanceItem.FORCE_SNOW, getString(R.string.ForceSnow), forceSnow, subtext = getString(R.string.ForceSnowInfo), linkAlias = "forceSnow"))
+        items.addIf(userConfig.isPremium, uCheck(AppearanceItem.HIDE_ACTION_BAR_STATUS, getString(R.string.HideActionBarStatus), hideActionBarStatus, linkAlias = "hideActionBarStatus"))
+        items.add(uCheck(AppearanceItem.CENTER_TITLE, getString(R.string.CenterTitle), centerTitle, linkAlias = "centerTitle"))
+        items.add(uCheck(AppearanceItem.HIDE_STORIES, getString(R.string.HideStories), hideStories, linkAlias = "hideStories"))
+        items.add(uCheck(AppearanceItem.HIDE_FLOATING_BUTTON, getString(R.string.HideFloatingButton), hideFloatingButton, linkAlias = "hideFloatingButton"))
+        items.add(uCheck(AppearanceItem.HIDE_DIALOGS_SEARCH_BAR, getString(R.string.HideDialogsSearchBar), hideDialogsSearchBar, linkAlias = "hideDialogsSearchBar"))
+        items.add(uCheck(AppearanceItem.SENDER_MINI_AVATARS, getString(R.string.SenderMiniAvatars), senderMiniAvatars, linkAlias = "senderMiniAvatars"))
+        items.add(uButton(AppearanceItem.ACTION_BAR_TITLE, getString(R.string.ActionBarTitle), value = titles[titleText], linkAlias = "actionBarTitle"))
+        items.add(UItem.asShadow(getString(R.string.ListOfChatsInfo)))
 
-            items.add(UItem.asHeader(getString(R.string.Filters)))
-            items.add(UItem.asCustom(AppearanceItem.FOLDERS_PREVIEW.id, filterTabsPreviewCell))
-            items.add(uButton(AppearanceItem.TAB_TITLE, getString(R.string.TabTitleStyle), value = tabIconsOptions[TabIconsMode.entries.indexOf(tabIcons)], linkAlias = "tabTitleStyle"))
-            items.add(uButton(AppearanceItem.TAB_COUNTER, getString(R.string.TabCounter), value = tabCounterModes[tabCounterMode.ordinal], linkAlias = "tabCounter"))
-            items.add(uCheck(AppearanceItem.HIDE_ALL_CHATS, LocaleController.formatString(R.string.HideAllChats, getString(R.string.FilterAllChats)), hideAllChats, linkAlias = "hideAllChats"))
-            items.add(UItem.asShadow(getString(R.string.FoldersInfo)))
-        }
+        items.add(UItem.asHeader(getString(R.string.Filters)))
+        items.add(UItem.asCustom(AppearanceItem.FOLDERS_PREVIEW.id, filterTabsPreviewCell))
+        items.add(uButton(AppearanceItem.TAB_TITLE, getString(R.string.TabTitleStyle), value = tabIconsOptions[TabIconsMode.entries.indexOf(tabIcons)], linkAlias = "tabTitleStyle"))
+        items.add(uButton(AppearanceItem.TAB_COUNTER, getString(R.string.TabCounter), value = tabCounterModes[tabCounterMode.ordinal], linkAlias = "tabCounter"))
+        items.add(uCheck(AppearanceItem.HIDE_ALL_CHATS, LocaleController.formatString(R.string.HideAllChats, getString(R.string.FilterAllChats)), hideAllChats, linkAlias = "hideAllChats"))
+        items.add(UItem.asShadow(getString(R.string.FoldersInfo)))
 
-        if (section == Section.ALL) {
-            items.add(uButton(AppearanceItem.APP_NAVIGATION_SETTINGS, getString(R.string.AppNavigation), R.drawable.msg_newphone, subtext = getString(R.string.AppNavigationInfo), linkAlias = "appNavigationSettings"))
-            items.add(uButton(AppearanceItem.APP_ICON, getString(R.string.AppIcon), R.drawable.menu_edit_appearance, subtext = AppIconController.getSelectedIcon().getTitle(), linkAlias = "appIcon")
-                .onBind { view ->
-                    if (view !is TextCell) return@onBind
-                    view.apply {
-                        valueImageView.visibility = View.VISIBLE
-                        valueImageView.setImageDrawable(getAppIconDrawable())
-                        valueImageRight = (view.heightDp - APP_ICON_PREVIEW_SIZE_DP) / 2
-                    }
+        items.add(uButton(AppearanceItem.APP_NAVIGATION_SETTINGS, getString(R.string.AppNavigation), R.drawable.msg_newphone, subtext = getString(R.string.AppNavigationInfo), linkAlias = "appNavigationSettings"))
+        items.add(uButton(AppearanceItem.APP_ICON, getString(R.string.AppIcon), R.drawable.menu_edit_appearance, subtext = AppIconController.getSelectedIcon().getTitle(), linkAlias = "appIcon")
+            .onBind { view ->
+                if (view !is TextCell) return@onBind
+                view.apply {
+                    valueImageView.visibility = View.VISIBLE
+                    valueImageView.setImageDrawable(getAppIconDrawable())
+                    valueImageRight = (view.heightDp - APP_ICON_PREVIEW_SIZE_DP) / 2
                 }
-            )
-            items.add(uButton(AppearanceItem.ICON_PACKS, getString(R.string.IconPacks), R.drawable.msg_sticker, subtext = getString(R.string.IconPacksInfo), linkAlias = "iconPacks"))
-            items.add(uButton(AppearanceItem.PILL_STACK, getString(R.string.PillStackPills), R.drawable.outline_header_search, subtext = getString(R.string.PillStackPillsInfo), linkAlias = "pillStack"))
-            items.add(UItem.asShadow())
-        } else if (section == Section.CHAT_LIST_AND_NAV) {
-            items.add(uButton(AppearanceItem.APP_NAVIGATION_SETTINGS, getString(R.string.AppNavigation), R.drawable.msg_newphone, subtext = getString(R.string.AppNavigationInfo), linkAlias = "appNavigationSettings"))
-            items.add(uButton(AppearanceItem.PILL_STACK, getString(R.string.PillStackPills), R.drawable.outline_header_search, subtext = getString(R.string.PillStackPillsInfo), linkAlias = "pillStack"))
-            items.add(UItem.asShadow())
-        }
-
-        if (section == Section.ALL || section == Section.STYLE) {
-            items.add(UItem.asHeader(getString(R.string.Appearance)))
-            items.add(UItem.asCustom(AppearanceItem.FAB_SHAPE.id, fabShapeCell).setLinkAlias("fabShape", this))
-            if (section == Section.STYLE) {
-                items.add(uButton(AppearanceItem.APP_ICON, getString(R.string.AppIcon), R.drawable.menu_edit_appearance, subtext = AppIconController.getSelectedIcon().getTitle(), linkAlias = "appIcon")
-                    .onBind { view ->
-                        if (view !is TextCell) return@onBind
-                        view.apply {
-                            valueImageView.visibility = View.VISIBLE
-                            valueImageView.setImageDrawable(getAppIconDrawable())
-                            valueImageRight = (view.heightDp - APP_ICON_PREVIEW_SIZE_DP) / 2
-                        }
-                    }
-                )
-                items.add(uButton(AppearanceItem.ICON_PACKS, getString(R.string.IconPacks), R.drawable.msg_sticker, subtext = getString(R.string.IconPacksInfo), linkAlias = "iconPacks"))
             }
-            items.add(uCheck(AppearanceItem.USE_SYSTEM_FONTS, getString(R.string.UseSystemFonts), useSystemFonts, linkAlias = "useSystemFonts"))
-            items.add(uCheck(AppearanceItem.USE_SYSTEM_EMOJI, getString(R.string.UseSystemEmoji), SharedConfig.useSystemEmoji, linkAlias = "useSystemEmoji"))
-            md3Styles.fill(items)
-            items.add(uCheck(AppearanceItem.GOOEY_AVATAR_ANIMATION, getString(R.string.GooeyAvatarAnimation), gooeyAvatarAnimation, linkAlias = "gooeyAvatarAnimation"))
-            items.add(uCheck(AppearanceItem.CUSTOM_THEMES, getString(R.string.CustomChatThemes), customThemes, linkAlias = "customThemes"))
-            items.add(UItem.asShadow(getString(R.string.CustomChatThemesInfo)))
+        )
+        items.add(uButton(AppearanceItem.ICON_PACKS, getString(R.string.IconPacks), R.drawable.msg_sticker, subtext = getString(R.string.IconPacksInfo), linkAlias = "iconPacks"))
+        items.add(uButton(AppearanceItem.FONTS, getString(R.string.Fonts), R.drawable.msg_fonts, subtext = FontsActivity.currentFontName(), linkAlias = "fonts").setLinkAlias("useSystemFonts", this))
+        items.add(uButton(AppearanceItem.PILL_STACK, getString(R.string.PillStackPills), R.drawable.outline_header_search, subtext = getString(R.string.PillStackPillsInfo), linkAlias = "pillStack"))
+        items.add(UItem.asShadow())
 
-            items.add(UItem.asHeader(if (SettingsRegistry.markAsNewFeature("Appearance-Sections")) LocaleUtils.applyNewSpan(getString(R.string.Sections)) else getString(R.string.Sections)))
-            items.add(createSectionRadiusSliderItem().setSearchable(this).setLinkAlias("sectionRadius", this))
-            val segmentedDividers = dividerStyle == DividerStyle.SEGMENTS
-            val separatedHeadersCheck = uCheck(AppearanceItem.SEPARATED_HEADERS, getString(R.string.SeparateHeaders), sectionsSeparatedHeaders, linkAlias = "sectionsSeparatedHeaders")
-            separatedHeadersCheck.setEnabled(!segmentedDividers)
-            items.add(separatedHeadersCheck)
-            items.add(uButton(AppearanceItem.DIVIDER_STYLE, getString(R.string.DividerStyle), value = dividerStyles[dividerStyle.ordinal], linkAlias = "dividerStyle"))
-            items.add(UItem.asShadow())
+        items.add(UItem.asHeader(getString(R.string.Appearance)))
+        items.add(UItem.asCustom(AppearanceItem.FAB_SHAPE.id, fabShapeCell).setLinkAlias("fabShape", this))
+        items.add(uCheck(AppearanceItem.USE_SYSTEM_EMOJI, getString(R.string.UseSystemEmoji), SharedConfig.useSystemEmoji, linkAlias = "useSystemEmoji"))
+        md3Styles.fill(items)
+        items.add(uCheck(AppearanceItem.GOOEY_AVATAR_ANIMATION, getString(R.string.GooeyAvatarAnimation), gooeyAvatarAnimation, linkAlias = "gooeyAvatarAnimation"))
+        items.add(uCheck(AppearanceItem.CUSTOM_THEMES, getString(R.string.CustomChatThemes), customThemes, linkAlias = "customThemes"))
+        items.add(UItem.asShadow(getString(R.string.CustomChatThemesInfo)))
 
-            items.add(UItem.asHeader(getString(R.string.BlurOptions)))
-            items.add(uButton(AppearanceItem.GLASS_OUTLINE_STYLE, getString(R.string.GlassOutlineStyle), value = glassOutlineStyles[glassOutlineStyle.ordinal], linkAlias = "glassOutlineStyle"))
-            items.add(uCheck(AppearanceItem.GLASS_MESSAGE_MENU, getString(R.string.GlassMessageMenu), glassMessageMenu, getString(R.string.GlassMessageMenuInfo), linkAlias = "glassMessageMenu"))
-            items.addIf(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S, uButton(AppearanceItem.HEADER_BLUR_STYLE, getString(R.string.HeaderBlurStyle), value = getHeaderBlurStyleName(currentHeaderBlurStyle()), linkAlias = "headerBlurStyle"))
-            items.add(UItem.asShadow())
-        }
+        items.add(UItem.asHeader(getString(R.string.Sections)))
+        items.add(createSectionRadiusSliderItem().setSearchable(this).setLinkAlias("sectionRadius", this))
+        val segmentedDividers = dividerStyle == DividerStyle.SEGMENTS
+        val separatedHeadersCheck = uCheck(AppearanceItem.SEPARATED_HEADERS, getString(R.string.SeparateHeaders), sectionsSeparatedHeaders, linkAlias = "sectionsSeparatedHeaders")
+        separatedHeadersCheck.setEnabled(!segmentedDividers)
+        items.add(separatedHeadersCheck)
+        items.add(uButton(AppearanceItem.DIVIDER_STYLE, getString(R.string.DividerStyle), value = dividerStyles[dividerStyle.ordinal], linkAlias = "dividerStyle"))
+        items.add(UItem.asShadow())
 
-        if (section == Section.ALL || section == Section.CHAT_LIST_AND_NAV) {
-            items.add(UItem.asHeader(getString(R.string.MainTabsProfile)))
-            items.add(uCheck(AppearanceItem.RELATIVE_LAST_SEEN, getString(R.string.RelativeLastSeen), relativeLastSeen, LocaleController.formatDateOnline(fiveMinutesAgo.toLong(), null, BooleanArray(1)), linkAlias = "relativeLastSeen", multiline = false))
-            items.add(uCheck(AppearanceItem.HIDE_PHONE_NUMBER, getString(R.string.HidePhoneNumber), hidePhoneNumber, linkAlias = "hidePhoneNumber"))
-            items.add(uButton(AppearanceItem.DEFAULT_PROFILE_TAB, getString(R.string.DefaultProfileTab), value = profileTabs[defaultProfileTab.ordinal], linkAlias = "defaultProfileTab"))
-            items.add(uButton(AppearanceItem.SHOW_ID_AND_DC, getString(R.string.ShowIdAndDc), value = idOptions[showIdAndDc], linkAlias = "showIdAndDc"))
-            items.add(UItem.asShadow(getString(R.string.ShowIdAndDcInfo)))
-
-            items.add(UItem.asHeader(getString(R.string.ArchivedChats)))
-            items.add(uCheck(AppearanceItem.HIDE_ARCHIVE_FOLDER, getString(R.string.HideArchiveFolder), hideArchiveFolder, linkAlias = "hideArchiveFolder"))
-            items.addIf(!hideArchiveFolder, uCheck(AppearanceItem.ARCHIVE_ON_PULL, getString(R.string.ArchiveOnPull), archiveOnPull, linkAlias = "archiveOnPull"))
-            items.add(uCheck(AppearanceItem.DISABLE_UNARCHIVE_SWIPE, getString(R.string.DisableUnarchiveSwipe), disableUnarchiveSwipe, linkAlias = "disableUnarchiveSwipe"))
-            items.add(UItem.asShadow(getString(R.string.DisableUnarchiveSwipeInfo)))
-        }
+        items.add(UItem.asHeader(getString(R.string.BlurOptions)))
+        items.add(uButton(AppearanceItem.GLASS_OUTLINE_STYLE, getString(R.string.GlassOutlineStyle), value = glassOutlineStyles[glassOutlineStyle.ordinal], linkAlias = "glassOutlineStyle"))
+        items.addIf(LiteMode.isBlurSupported(), uButton(AppearanceItem.HEADER_BLUR_STYLE, getString(R.string.HeaderBlurStyle), value = getHeaderBlurStyleName(currentHeaderBlurStyle()), linkAlias = "headerBlurStyle"))
+        items.add(UItem.asShadow())
     }
 
     override fun onClick(item: UItem, view: View, position: Int, x: Float, y: Float) {
@@ -374,6 +301,7 @@ class AppearancePreferencesActivity(
             AppearanceItem.APP_NAVIGATION_SETTINGS -> presentFragment(AppNavigationPreferencesActivity())
             AppearanceItem.APP_ICON -> presentFragment(AppIconsActivity())
             AppearanceItem.ICON_PACKS -> presentFragment(IconPacksActivity())
+            AppearanceItem.FONTS -> presentFragment(FontsActivity())
             AppearanceItem.SEPARATED_HEADERS -> {
                 if (dividerStyle == DividerStyle.SEGMENTS) return
                 toggleBooleanSettingAndRefresh(item) { sectionsSeparatedHeaders = it }
@@ -385,16 +313,16 @@ class AppearancePreferencesActivity(
                     if (dividerStyle == DividerStyle.SEGMENTS) sectionsSeparatedHeaders = true
                     handleDividerStyleChange()
                 }
-            AppearanceItem.USE_SYSTEM_FONTS -> {
-                toggleBooleanSettingAndRefresh(item) { useSystemFonts = it }
-                handleUseSystemFontsClick()
-            }
             AppearanceItem.USE_SYSTEM_EMOJI -> handleUseSystemEmojiClick(item)
             AppearanceItem.MD3_STYLES, AppearanceItem.NEW_LOADING_STYLE, AppearanceItem.NEW_SLIDER_STYLE, AppearanceItem.NEW_SWITCH_STYLE,
             AppearanceItem.NEW_CHAT_HEADER_STYLE, AppearanceItem.NEW_NAVIGATION_BAR_STYLE, AppearanceItem.NEW_FAB_STYLE,
-            AppearanceItem.NEW_PROFILE_ACTIONS_STYLE, AppearanceItem.NEW_PLAYER_STYLE -> md3Styles.onClick(item)
+            AppearanceItem.NEW_PROFILE_ACTIONS_STYLE, AppearanceItem.NEW_PLAYER_STYLE,
+            AppearanceItem.NEW_ATTACH_TOOLBAR_STYLE, AppearanceItem.NEW_SETTINGS_STYLE -> md3Styles.onClick(item)
             AppearanceItem.GOOEY_AVATAR_ANIMATION -> toggleBooleanSettingAndRefresh(item) { gooeyAvatarAnimation = it }
-            AppearanceItem.CUSTOM_THEMES -> toggleBooleanSettingAndRefresh(item) { customThemes = it }
+            AppearanceItem.CUSTOM_THEMES -> {
+                toggleBooleanSettingAndRefresh(item) { customThemes = it }
+                parentLayout.rebuildFragments(0)
+            }
             AppearanceItem.FORCE_SNOW -> {
                 toggleBooleanSettingAndRefresh(item) { forceSnow = it }
                 chatListPreviewCell?.invalidate()
@@ -409,41 +337,10 @@ class AppearancePreferencesActivity(
                     headerBlurStyle = headerBlurStyles[i]
                     updateHeaderFade()
                     parentLayout.rebuildFragments(0)
+                    showBlurOffBulletin(R.string.HeaderBlurStyleBlurOff)
                 }
-            AppearanceItem.GLASS_MESSAGE_MENU -> {
-                toggleBooleanSettingAndRefresh(item) { glassMessageMenu = it }
-                handleGlassMessageMenuChange()
-            }
-            AppearanceItem.RELATIVE_LAST_SEEN ->
-                toggleBooleanSettingAndRefresh(item) { relativeLastSeen = it }
-            AppearanceItem.HIDE_PHONE_NUMBER -> {
-                toggleBooleanSettingAndRefresh(item) { hidePhoneNumber = it }
-                handleHidePhoneNumberClick()
-            }
-            AppearanceItem.DEFAULT_PROFILE_TAB ->
-                showListDialog(item, profileTabs, getString(R.string.DefaultProfileTab), defaultProfileTab.ordinal) { i ->
-                    defaultProfileTab = DefaultProfileTab.entries[i]
-                }
-            AppearanceItem.SHOW_ID_AND_DC ->
-                showListDialog(item, idOptions, getString(R.string.ShowIdAndDc), showIdAndDc) { i ->
-                    showIdAndDc = i
-                    parentLayout.rebuildFragments(0)
-                }
-            AppearanceItem.HIDE_ARCHIVE_FOLDER -> {
-                toggleBooleanSettingAndRefresh(item) { hideArchiveFolder = it }
-                MessagesController.getInstance(currentAccount).checkArchiveFolder()
-            }
-            AppearanceItem.ARCHIVE_ON_PULL ->
-                toggleBooleanSettingAndRefresh(item) { archiveOnPull = it }
-            AppearanceItem.DISABLE_UNARCHIVE_SWIPE ->
-                toggleBooleanSettingAndRefresh(item) { disableUnarchiveSwipe = it }
             else -> {}
         }
-    }
-
-    private fun handleHidePhoneNumberClick() {
-        notificationCenter.postNotificationName(NotificationCenter.mainUserInfoChanged)
-        parentLayout.rebuildFragments(0)
     }
 
     private fun createSectionRadiusSliderItem(): UItem {
@@ -524,11 +421,6 @@ class AppearancePreferencesActivity(
         notificationCenter.postNotificationName(NotificationCenter.mainUserInfoChanged)
     }
 
-    private fun handleUseSystemFontsClick() {
-        AndroidUtilities.clearTypefaceCache()
-        parentLayout.rebuildFragments(REBUILD_FLAG_REBUILD_LAST)
-    }
-
     private fun currentHeaderBlurStyle() = if (headerBlurStyle in headerBlurStyles) headerBlurStyle else HeaderBlurStyle.DEFAULT
 
     private fun getHeaderBlurStyleName(style: HeaderBlurStyle): CharSequence = getString(
@@ -539,14 +431,13 @@ class AppearancePreferencesActivity(
         }
     )
 
-    private fun handleGlassMessageMenuChange() {
-        if (!glassMessageMenu || SharedConfig.chatBlurEnabled()) return
+    private fun showBlurOffBulletin(@StringRes text: Int) {
+        if (SharedConfig.chatBlurEnabled() || !LiteMode.isBlurSupported()) return
         BulletinFactory.of(this).createSimpleBulletin(
             R.raw.info,
-            getString(R.string.GlassMessageMenuBlurOff),
-            getString(R.string.Enable),
-            SharedConfig::toggleChatBlur
-        ).show()
+            getString(text),
+            getString(R.string.Enable)
+        ) { LiteMode.toggleFlag(LiteMode.FLAG_CHAT_BLUR) }.show()
     }
 
     private fun handleUseSystemEmojiClick(item: UItem) {

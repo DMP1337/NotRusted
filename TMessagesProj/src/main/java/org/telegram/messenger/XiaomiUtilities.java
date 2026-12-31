@@ -38,6 +38,10 @@ public class XiaomiUtilities {
 		return !TextUtils.isEmpty(AndroidUtilities.getSystemProperty("ro.miui.ui.version.name"));
 	}
 
+	public static boolean isHyperOS() {
+		return !TextUtils.isEmpty(AndroidUtilities.getSystemProperty("ro.mi.os.version.name"));
+	}
+
 	@SuppressWarnings("JavaReflectionMemberAccess")
 	public static boolean isCustomPermissionGranted(int permission) {
 		try {

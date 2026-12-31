@@ -23,7 +23,7 @@ ALLOWED_KEYS = {
     "__version__", "__icon__",
     "__min_version__", "__requirements__",
     "__app_version__", "__sdk_version__",
-    "__category__", "__permissions__"
+    "__category__"
 }
 
 
@@ -80,20 +80,20 @@ def get_metadata(file_path):
                         if isinstance(target, ast.Name) and target.id in ALLOWED_KEYS:
                             key = target.id[2:-2]
                             if isinstance(node.value, ast.Constant):
-                                if node.value.value is not None:
-                                    metadata[key] = node.value.value
-                            elif isinstance(node.value, (ast.List, ast.Tuple)):
+                                metadata[key] = node.value.value
+                            elif isinstance(node.value, ast.List):
                                 try:
-                                    items = [
-                                        elt.value for elt in node.value.elts
-                                        if isinstance(elt, ast.Constant) and elt.value is not None
-                                    ]
+                                    items = [elt.value for elt in node.value.elts if isinstance(elt, ast.Constant)]
                                     metadata[key] = ",".join(map(str, items))
                                 except:
                                     pass
 
     except Exception as e:
         raise Exception(f"Failed to parse metadata: {e}\n{traceback.format_exc()}")
+
+    icon = metadata.get("icon")
+    if isinstance(icon, int) and not isinstance(icon, bool):
+        metadata["icon"] = str(icon)
 
     if "min_version" in metadata:
         metadata.setdefault("app_version", ">=" + str(metadata.pop("min_version")))

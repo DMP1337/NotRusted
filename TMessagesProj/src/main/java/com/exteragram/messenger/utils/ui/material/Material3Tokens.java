@@ -22,9 +22,9 @@ import org.telegram.messenger.Utilities;
 
 public final class Material3Tokens {
 
-    public static final float FAST_SPATIAL_DAMPING = 0.78f;
+    public static final float FAST_SPATIAL_DAMPING = 0.6f;
     public static final float FAST_SPATIAL_STIFFNESS = 800f;
-    public static final float DEFAULT_SPATIAL_DAMPING = 0.88f;
+    public static final float DEFAULT_SPATIAL_DAMPING = 0.8f;
     public static final float DEFAULT_SPATIAL_STIFFNESS = 380f;
     public static final float STANDARD_SPATIAL_DAMPING = 0.9f;
     public static final float STANDARD_SPATIAL_STIFFNESS = 700f;
@@ -47,10 +47,10 @@ public final class Material3Tokens {
     public static void animate(SpringAnimation spring, float from, float to) {
         if (spring.isRunning()) {
             spring.animateToFinalPosition(to);
-        } else {
-            spring.setStartValue(from);
-            spring.getSpring().setFinalPosition(to);
-            spring.start();
+            return;
         }
+        spring.setStartValue(from);
+        spring.getSpring().setFinalPosition(to);
+        spring.start();
     }
 }

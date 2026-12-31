@@ -5,14 +5,18 @@ mod jni_impl {
     use jni::sys::{jdouble, jint, jlong, jstring};
     use jni::JNIEnv;
     use std::ffi::{CStr, CString};
+    use std::sync::Mutex;
 
     const SQLITE_OK: c_int = 0;
     const SQLITE_BUSY: c_int = 5;
     const SQLITE_ROW: c_int = 100;
     const SQLITE_DONE: c_int = 101;
     const SQLITE_NULL: c_int = 5;
+    const SQLITE_DBCONFIG_FP_DIGITS: c_int = 1023;
     const SQLITE_STATIC: isize = 0;
     const SQLITE_TRANSIENT: isize = -1;
+
+    static BUILD_PAIR: Mutex<(usize, usize)> = Mutex::new((0, 0));
 
     #[repr(C)]
     struct Sqlite3 {
@@ -24,12 +28,30 @@ mod jni_impl {
         _private: [u8; 0],
     }
 
+    #[repr(C)]
+    struct Sqlite3Mutex {
+        _private: [u8; 0],
+    }
+
     extern "C" {
         static mut sqlite3_temp_directory: *mut c_char;
         fn sqlite3_free(ptr: *mut c_void);
         fn sqlite3_mprintf(fmt: *const c_char, ...) -> *mut c_char;
         fn sqlite3_errmsg(db: *mut Sqlite3) -> *const c_char;
         fn sqlite3_db_handle(stmt: *mut Sqlite3Stmt) -> *mut Sqlite3;
+        fn sqlite3_extended_errcode(db: *mut Sqlite3) -> c_int;
+        fn sqlite3_interrupt(db: *mut Sqlite3);
+        fn sqlite3_sleep(ms: c_int) -> c_int;
+        fn sqlite3_db_mutex(db: *mut Sqlite3) -> *mut Sqlite3Mutex;
+        fn sqlite3_mutex_try(mutex: *mut Sqlite3Mutex) -> c_int;
+        fn sqlite3_mutex_leave(mutex: *mut Sqlite3Mutex);
+        fn sqlite3_txn_state(db: *mut Sqlite3, z_schema: *const c_char) -> c_int;
+        fn sqlite3_busy_handler(
+            db: *mut Sqlite3,
+            cb: Option<unsafe extern "C" fn(*mut c_void, c_int) -> c_int>,
+            arg: *mut c_void,
+        ) -> c_int;
+        fn sqlite3_db_config(db: *mut Sqlite3, op: c_int, ...) -> c_int;
 
         fn sqlite3_step(stmt: *mut Sqlite3Stmt) -> c_int;
         fn sqlite3_prepare_v2(
@@ -96,6 +118,28 @@ mod jni_impl {
         let _ = env.throw_new("org/telegram/SQLite/SQLiteException", msg);
     }
 
+    unsafe fn interrupt_build_for(db: *mut Sqlite3) -> bool {
+        let Ok(pair) = BUILD_PAIR.lock() else {
+            return false;
+        };
+        if pair.1 != 0 && pair.0 == db as usize {
+            sqlite3_interrupt(pair.1 as *mut Sqlite3);
+            return true;
+        }
+        false
+    }
+
+    unsafe extern "C" fn interrupt_other_on_busy(other: *mut c_void, count: c_int) -> c_int {
+        if !other.is_null() {
+            sqlite3_interrupt(other as *mut Sqlite3);
+        }
+        if count >= 4000 {
+            return 0;
+        }
+        sqlite3_sleep(5);
+        1
+    }
+
     #[unsafe(no_mangle)]
     pub unsafe extern "system" fn Java_org_telegram_SQLite_SQLitePreparedStatement_step(
         mut env: JNIEnv,
@@ -103,7 +147,20 @@ mod jni_impl {
         statement_handle: jlong,
     ) -> jint {
         let handle = statement_handle as usize as *mut Sqlite3Stmt;
-        let errcode = sqlite3_step(handle);
+        let mut errcode = sqlite3_step(handle);
+        if errcode == SQLITE_BUSY {
+            let db = sqlite3_db_handle(handle);
+            let mut i = 0;
+            while i < 2000
+                && errcode == SQLITE_BUSY
+                && sqlite3_extended_errcode(db) == SQLITE_BUSY
+                && interrupt_build_for(db)
+            {
+                sqlite3_sleep(5);
+                errcode = sqlite3_step(handle);
+                i += 1;
+            }
+        }
         if errcode == SQLITE_ROW {
             return 0;
         } else if errcode == SQLITE_DONE {
@@ -306,6 +363,63 @@ mod jni_impl {
     }
 
     #[unsafe(no_mangle)]
+    pub unsafe extern "system" fn Java_org_telegram_SQLite_SQLiteDatabase_interrupt(
+        _env: JNIEnv,
+        _obj: JObject,
+        sqlite_handle: jlong,
+    ) {
+        let handle = sqlite_handle as usize as *mut Sqlite3;
+        if !handle.is_null() {
+            sqlite3_interrupt(handle);
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "system" fn Java_org_telegram_SQLite_SQLiteDatabase_tryTransactionState(
+        _env: JNIEnv,
+        _obj: JObject,
+        sqlite_handle: jlong,
+    ) -> jint {
+        let handle = sqlite_handle as usize as *mut Sqlite3;
+        if handle.is_null() {
+            return -1;
+        }
+        let mutex = sqlite3_db_mutex(handle);
+        if sqlite3_mutex_try(mutex) != SQLITE_OK {
+            return -1;
+        }
+        let state = sqlite3_txn_state(handle, core::ptr::null());
+        sqlite3_mutex_leave(mutex);
+        state
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "system" fn Java_org_telegram_SQLite_SQLiteDatabase_setInterruptOnBusy(
+        _env: JNIEnv,
+        _obj: JObject,
+        sqlite_handle: jlong,
+        other_handle: jlong,
+    ) {
+        let handle = sqlite_handle as usize as *mut Sqlite3;
+        if let Ok(mut pair) = BUILD_PAIR.lock() {
+            *pair = if other_handle != 0 {
+                (handle as usize, other_handle as usize)
+            } else {
+                (0, 0)
+            };
+        }
+        if other_handle != 0 {
+            sqlite3_busy_handler(
+                handle,
+                Some(interrupt_other_on_busy),
+                other_handle as usize as *mut c_void,
+            );
+        } else {
+            sqlite3_busy_handler(handle, None, core::ptr::null_mut());
+        }
+    }
+
+    #[unsafe(no_mangle)]
     pub unsafe extern "system" fn Java_org_telegram_SQLite_SQLiteDatabase_opendb(
         mut env: JNIEnv,
         _obj: JObject,
@@ -340,6 +454,13 @@ mod jni_impl {
         let err = sqlite3_open(c_fn.as_ptr(), &mut handle);
         if err != SQLITE_OK {
             throw_sqlite3_exception(&mut env, handle);
+        } else {
+            sqlite3_db_config(
+                handle,
+                SQLITE_DBCONFIG_FP_DIGITS,
+                15 as c_int,
+                core::ptr::null_mut::<c_int>(),
+            );
         }
         handle as usize as jlong
     }

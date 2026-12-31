@@ -31,7 +31,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.exteragram.messenger.ExteraConfig;
-import com.exteragram.messenger.preferences.components.AltSeekbar;
+import com.exteragram.messenger.preferences.components.SliderCell;
 import com.exteragram.messenger.preferences.components.CustomPreferenceCell;
 import com.exteragram.messenger.preferences.components.PreviewBackgroundDrawable;
 import com.exteragram.messenger.preferences.components.PreviewColors;
@@ -43,6 +43,7 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.DialogCell;
 import org.telegram.ui.Cells.ProfileChannelCell;
@@ -66,7 +67,7 @@ public class AvatarCornersPreviewCell extends FrameLayout implements CustomPrefe
     private final FrameLayout preview;
     private DialogCell dialogCell = null;
 
-    private final AltSeekbar seekBar;
+    private final SliderCell seekBar;
     private ProfileChannelCell.ChannelMessageFetcher fetcher;
     private int lastWidth;
 
@@ -78,12 +79,34 @@ public class AvatarCornersPreviewCell extends FrameLayout implements CustomPrefe
     private LoadingDrawable loadingDrawable;
     private Paint mockPaint;
     private Paint brightMockPaint;
+    private final Path onlinePath = new Path();
+    private final BaseFragment parentFragment;
+    private final INavigationLayout parentLayout;
+    private boolean pendingRebuild;
+    private final Runnable rebuildRunnable = () -> flushRebuild(false);
 
-    private static final long EXTERAGRAM_ID = 1571726392;
-    private static final String EXTERAGRAM_USERNAME = "exteraGram";
+    private void flushRebuild(boolean detaching) {
+        if (!pendingRebuild) {
+            return;
+        }
+        pendingRebuild = false;
+        AndroidUtilities.cancelRunOnUIThread(rebuildRunnable);
+        INavigationLayout layout = parentFragment != null && parentFragment.getParentLayout() != null
+                ? parentFragment.getParentLayout() : parentLayout;
+        if (layout != null) {
+            int flags = detaching && (parentFragment == null || parentFragment.getParentLayout() == null)
+                    ? INavigationLayout.REBUILD_FLAG_REBUILD_LAST : 0;
+            layout.rebuildFragments(flags);
+        }
+    }
+
+    private static final long AYUGRAM_RELEASES_ID = 2331068091L;
+    private static final String AYUGRAM_RELEASES_USERNAME = "AyuGramReleases";
 
     public AvatarCornersPreviewCell(Context context, BaseFragment fragment, Theme.ResourcesProvider resourcesProvider, int mode) {
         super(context);
+        this.parentFragment = fragment;
+        this.parentLayout = fragment != null ? fragment.getParentLayout() : null;
         this.currentMode = Mode.values()[mode];
         setWillNotDraw(false);
         setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
@@ -104,22 +127,34 @@ public class AvatarCornersPreviewCell extends FrameLayout implements CustomPrefe
         };
         if (currentMode == Mode.REAL) {
             ScaleStateListAnimator.apply(preview, 0.03f, 1.5f);
-            preview.setOnClickListener(v -> messagesController.openByUserName(EXTERAGRAM_USERNAME, fragment, 1));
+            preview.setOnClickListener(v -> messagesController.openByUserName(AYUGRAM_RELEASES_USERNAME, fragment, 1));
         }
         preview.setWillNotDraw(false);
         preview.setBackground(new PreviewBackgroundDrawable());
 
         int startCornersSize = 0, endCornersSize = 28;
-        seekBar = new AltSeekbar(context, (float p) -> {
-            ExteraConfig.setAvatarCorners(p);
-            invalidate();
-            preview.invalidate();
-            if (dialogCell != null) {
-                dialogCell.update(0);
-            }
-            fragment.getParentLayout().rebuildFragments(0);
-        }, startCornersSize, endCornersSize, LocaleController.getString(R.string.AvatarCorners), LocaleController.getString(R.string.CropSquare), LocaleController.getString(R.string.PaintCircle));
-        seekBar.setProgress(ExteraConfig.getAvatarCorners());
+        seekBar = new SliderCell(context, SliderCell.Style.HEADER, resourcesProvider);
+        seekBar.bind(SliderCell.Data.continuous(
+                "avatarCorners",
+                LocaleController.getString(R.string.AvatarCorners),
+                startCornersSize,
+                endCornersSize,
+                ExteraConfig.getAvatarCorners(),
+                LocaleController.getString(R.string.CropSquare),
+                LocaleController.getString(R.string.PaintCircle),
+                p -> {
+                    ExteraConfig.setAvatarCorners(p);
+                    invalidate();
+                    preview.invalidate();
+                    if (dialogCell != null) {
+                        dialogCell.update(0);
+                    }
+                    pendingRebuild = true;
+                    AndroidUtilities.cancelRunOnUIThread(rebuildRunnable);
+                    AndroidUtilities.runOnUIThread(rebuildRunnable, 250);
+                },
+                28.0f
+        ), false);
         addView(seekBar, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         if (currentMode == Mode.REAL) {
@@ -162,14 +197,18 @@ public class AvatarCornersPreviewCell extends FrameLayout implements CustomPrefe
         dialogCell.avatarStart = 15;
         dialogCell.messagePaddingStart = 83;
 
-        if (messagesController.getChat(EXTERAGRAM_ID) != null) {
-            setDialogId(EXTERAGRAM_ID);
+        if (messagesController.getChat(AYUGRAM_RELEASES_ID) != null) {
+            setDialogId(AYUGRAM_RELEASES_ID);
         } else {
             loadingChannel = true;
             loadingMessages = true;
-            messagesController.getUserNameResolver().resolve(EXTERAGRAM_USERNAME, id -> {
+            messagesController.getUserNameResolver().resolve(AYUGRAM_RELEASES_USERNAME, id -> {
                 loadingChannel = false;
-                if (id != null) setDialogId(-id);
+                if (id != null) {
+                    setDialogId(-id);
+                } else {
+                    loadingMessages = false;
+                }
                 invalidate();
             });
         }
@@ -213,10 +252,9 @@ public class AvatarCornersPreviewCell extends FrameLayout implements CustomPrefe
 
         canvas.save();
 
-        @SuppressLint("DrawAllocation")
-        Path online = new Path();
-        online.addCircle(dotX, dotY, outerR, Path.Direction.CCW);
-        canvas.clipPath(online, Region.Op.DIFFERENCE);
+        onlinePath.rewind();
+        onlinePath.addCircle(dotX, dotY, outerR, Path.Direction.CCW);
+        canvas.clipPath(onlinePath, Region.Op.DIFFERENCE);
 
         canvas.drawRoundRect(rect, ExteraConfig.getAvatarCorners(56), ExteraConfig.getAvatarCorners(56), brightMockPaint);
 
@@ -355,7 +393,7 @@ public class AvatarCornersPreviewCell extends FrameLayout implements CustomPrefe
                     if (!firstSet) {
                         dialogCell.setDialog(-dialogId, null, 0, false, true);
                     }
-                    loadingMessages = true;
+                    loadingMessages = fetcher.loading && !fetcher.loaded && !fetcher.error;
                 } else {
                     final MessageObject lastMessage = fetcher.messageObjects.get(fetcher.messageObjects.size() - 1);
                     dialogCell.setDialog(-dialogId, lastMessage, fetcher.messageObjects, lastMessage.messageOwner.date, false, !firstSet);
@@ -371,6 +409,12 @@ public class AvatarCornersPreviewCell extends FrameLayout implements CustomPrefe
 
             set = true;
         });
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        flushRebuild(true);
     }
 
     @Override

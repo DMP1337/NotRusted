@@ -30,12 +30,12 @@ import com.exteragram.messenger.ExteraConfig;
 import com.exteragram.messenger.utils.network.RemoteUtils;
 import com.exteragram.messenger.utils.system.SystemUtils;
 
+import com.radolyn.ayugram.controllers.AyuAttachments;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.DispatchQueue;
-import org.telegram.messenger.Emoji;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
@@ -53,12 +53,13 @@ import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.RequestDelegate;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
+import org.telegram.ui.ChatActivity;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ChannelAdminLogActivity;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
 import org.telegram.ui.Components.ColoredImageSpan;
 import org.telegram.ui.Components.Reactions.ReactionsLayoutInBubble;
-import org.telegram.ui.Components.TranscribeButton;
 import org.telegram.ui.ProfileActivity;
 
 import java.io.File;
@@ -77,7 +78,7 @@ public class ChatUtils {
     private static final ChatUtils[] Instance = new ChatUtils[UserConfig.MAX_ACCOUNT_COUNT];
     private static final Object[] lockObjects = new Object[UserConfig.MAX_ACCOUNT_COUNT];
     private static final CharsetDecoder textDecoder = StandardCharsets.UTF_8.newDecoder();
-    private static SpannableStringBuilder editedIcon, channelIcon, deletedIcon;
+    private static SpannableStringBuilder editedIcon, channelIcon;
     private static final int MESSAGE_FLAG_HAS_REACTIONS = TLObject.FLAG_20;
 
     static {
@@ -102,19 +103,6 @@ public class ChatUtils {
         return editedIcon;
     }
 
-    public static CharSequence getDeletedIcon() {
-        if (deletedIcon == null) {
-            var drawable = androidx.core.content.ContextCompat.getDrawable(org.telegram.messenger.ApplicationLoader.applicationContext, R.drawable.msg_delete_solar_12);
-            if (drawable != null) {
-                deletedIcon = new SpannableStringBuilder("\u200D");
-                var span = new ColoredImageSpan(drawable.mutate());
-                span.setTranslateX(-AndroidUtilities.dp(1));
-                deletedIcon.setSpan(span, 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
-        }
-        return deletedIcon != null ? deletedIcon : LocaleController.getString(R.string.DeletedMessage);
-    }
-
     public static CharSequence getChannelIcon() {
         if (channelIcon == null) {
             channelIcon = new SpannableStringBuilder("\u200D");
@@ -123,13 +111,13 @@ public class ChatUtils {
         return channelIcon;
     }
 
-    public static boolean hasRestrictionReason(ArrayList<TLRPC.RestrictionReason> reasons, String reasonKey) {
+    public static boolean hasRestrictionReason(ArrayList<TLGen_RestrictionReason> reasons, String reasonKey) {
         if (reasons == null || TextUtils.isEmpty(reasonKey)) {
             return false;
         }
 
         for (int i = 0; i < reasons.size(); ++i) {
-            TLRPC.RestrictionReason reason = reasons.get(i);
+            TLGen_RestrictionReason reason = reasons.get(i);
             if (reason != null && reasonKey.equals(reason.reason)) {
                 return true;
             }
@@ -143,7 +131,7 @@ public class ChatUtils {
 
     public static void moveSelfToTop(ArrayList<TLObject> peers) {
         for (var i = 1; i < peers.size(); i++) {
-            if (peers.get(i) instanceof TLRPC.User user && UserObject.isUserSelf(user)) {
+            if (peers.get(i) instanceof TLGen_User user && UserObject.isUserSelf(user)) {
                 peers.add(0, peers.remove(i));
                 return;
             }
@@ -177,7 +165,7 @@ public class ChatUtils {
         return changed;
     }
 
-    private static boolean reactionsChanged(TLRPC.MessageReactions oldReactions, TLRPC.MessageReactions newReactions) {
+    private static boolean reactionsChanged(TLGen_MessageReactions oldReactions, TLGen_MessageReactions newReactions) {
         if (oldReactions == newReactions) {
             return false;
         }
@@ -306,71 +294,21 @@ public class ChatUtils {
     }
 
     public CharSequence getMessageText(MessageObject selectedObject, MessageObject.GroupedMessages selectedObjectGroup) {
-        CharSequence messageTextToTranslate = null;
-        if (selectedObject.type != MessageObject.TYPE_EMOJIS && selectedObject.type != MessageObject.TYPE_ANIMATED_STICKER && selectedObject.type != MessageObject.TYPE_STICKER) {
-            messageTextToTranslate = getMessageCaption(selectedObject, selectedObjectGroup);
-            if (messageTextToTranslate == null && selectedObject.isPoll()) {
-                try {
-                    TLRPC.Poll poll = ((TLRPC.TL_messageMediaPoll) selectedObject.messageOwner.media).poll;
-                    StringBuilder pollText;
-                    pollText = new StringBuilder(poll.question.text).append("\n");
-                    for (TLRPC.PollAnswer answer : poll.answers)
-                        pollText.append("\n\uD83D\uDD18 ").append(answer.text == null ? "" : answer.text.text);
-                    messageTextToTranslate = pollText.toString();
-                } catch (Exception ignored) {
-                }
-            }
-            if (messageTextToTranslate == null && MessageObject.isMediaEmpty(selectedObject.messageOwner)) {
-                messageTextToTranslate = getMessageContent(selectedObject);
-            }
-            if (messageTextToTranslate != null && Emoji.fullyConsistsOfEmojis(messageTextToTranslate)) {
-                messageTextToTranslate = null;
-            }
-        }
-        if (selectedObject.translated || selectedObject.isRestrictedMessage) {
-            messageTextToTranslate = null;
-        }
-        return messageTextToTranslate;
-    }
-
-    private CharSequence getMessageCaption(MessageObject messageObject, MessageObject.GroupedMessages group) {
-        String restrictionReason = MessagesController.getInstance(selectedAccount).getRestrictionReason(messageObject.messageOwner.restriction_reason);
-        if (!TextUtils.isEmpty(restrictionReason)) {
-            return restrictionReason;
-        }
-        if (messageObject.isVoiceTranscriptionOpen() && !TranscribeButton.isTranscribing(messageObject)) {
-            return messageObject.getVoiceTranscription();
-        }
-        if (messageObject.caption != null) {
-            return messageObject.caption;
-        }
-        if (group == null) {
+        if (selectedObject == null) {
             return null;
         }
-        CharSequence caption = null;
-        for (int a = 0, N = group.messages.size(); a < N; a++) {
-            MessageObject message = group.messages.get(a);
-            if (message.caption != null) {
-                if (caption != null) {
-                    return null;
+        if (selectedObject.isPoll() && !selectedObject.translated && !selectedObject.isRestrictedMessage && ChatActivity.getMessageCaption(selectedObject, selectedObjectGroup, null) == null) {
+            try {
+                TLGen_Poll poll = ((TLRPC.TL_messageMediaPoll) selectedObject.messageOwner.media).poll;
+                StringBuilder pollText = new StringBuilder("\uD83D\uDCCA ").append(poll.question.text).append("\n");
+                for (TLRPC.PollAnswer answer : poll.answers) {
+                    pollText.append("• ").append(answer.text == null ? "" : answer.text.text).append("\n");
                 }
-                caption = message.caption;
+                return pollText.toString();
+            } catch (Exception ignored) {
             }
         }
-        return caption;
-    }
-
-    private CharSequence getMessageContent(MessageObject messageObject) {
-        SpannableStringBuilder str = new SpannableStringBuilder();
-        String restrictionReason = MessagesController.getInstance(selectedAccount).getRestrictionReason(messageObject.messageOwner.restriction_reason);
-        if (!TextUtils.isEmpty(restrictionReason)) {
-            str.append(restrictionReason);
-        } else if (messageObject.caption != null) {
-            str.append(messageObject.caption);
-        } else {
-            str.append(messageObject.messageText);
-        }
-        return str.toString();
+        return selectedObject.getMessageTextToTranslate(selectedObjectGroup, null);
     }
 
     public ArrayList<TLRPC.MessageEntity> copyMessageEntities(ArrayList<TLRPC.MessageEntity> originalEntities) {
@@ -435,20 +373,20 @@ public class ChatUtils {
         }
     }
 
-    public long getEmojiIdFrom(MessageObject messageObject, TLRPC.User currentUser) {
+    public long getEmojiIdFrom(MessageObject messageObject, TLGen_User currentUser) {
         if (messageObject != null && messageObject.messageOwner != null && messageObject.replyMessageObject != null && messageObject.replyMessageObject.messageOwner != null && messageObject.replyMessageObject.messageOwner.from_id != null) {
             if (DialogObject.isEncryptedDialog(messageObject.replyMessageObject.getDialogId())) {
-                TLRPC.User user = messageObject.replyMessageObject.isOutOwner() ? getUserConfig().getCurrentUser() : currentUser;
+                TLGen_User user = messageObject.replyMessageObject.isOutOwner() ? getUserConfig().getCurrentUser() : currentUser;
                 if (user != null) {
                     return UserObject.getEmojiId(user);
                 }
             } else if (messageObject.replyMessageObject.isFromUser()) {
-                TLRPC.User user = getMessagesController().getUser(messageObject.replyMessageObject.messageOwner.from_id.user_id);
+                TLGen_User user = getMessagesController().getUser(messageObject.replyMessageObject.messageOwner.from_id.user_id);
                 if (user != null) {
                     return UserObject.getEmojiId(user);
                 }
             } else if (messageObject.replyMessageObject.isFromChannel()) {
-                TLRPC.Chat chat = getMessagesController().getChat(messageObject.replyMessageObject.messageOwner.from_id.channel_id);
+                TLGen_Chat chat = getMessagesController().getChat(messageObject.replyMessageObject.messageOwner.from_id.channel_id);
                 if (chat != null) {
                     return ChatObject.getEmojiId(chat);
                 }
@@ -457,28 +395,28 @@ public class ChatUtils {
         return 0;
     }
 
-    public TLRPC.InputStickerSet getSetFrom(MessageObject messageObject, TLRPC.User currentUser) {
+    public TLGen_InputStickerSet getSetFrom(MessageObject messageObject, TLGen_User currentUser) {
         return AnimatedEmojiDrawable.findStickerSet(selectedAccount, getEmojiIdFrom(messageObject, currentUser));
     }
 
-    public TLRPC.InputStickerSet getSetFrom(TLRPC.User user) {
+    public TLGen_InputStickerSet getSetFrom(TLGen_User user) {
         return AnimatedEmojiDrawable.findStickerSet(selectedAccount, UserObject.getProfileEmojiId(user));
     }
 
-    public TLRPC.InputStickerSet getSetFrom(TLRPC.Chat chat) {
+    public TLGen_InputStickerSet getSetFrom(TLGen_Chat chat) {
         return AnimatedEmojiDrawable.findStickerSet(selectedAccount, ChatObject.getProfileEmojiId(chat));
     }
 
-    public String getDC(TLRPC.User user) {
+    public String getDC(TLGen_User user) {
         return getDC(user, null);
     }
 
-    public String getDC(TLRPC.Chat chat) {
+    public String getDC(TLGen_Chat chat) {
         return getDC(null, chat);
     }
 
-    private int getUserProfileDC(TLRPC.User user) {
-        TLRPC.UserFull userFull = getMessagesController().getUserFull(user.id);
+    private int getUserProfileDC(TLGen_User user) {
+        TLGen_UserFull userFull = getMessagesController().getUserFull(user.id);
         if (userFull != null && userFull.profile_photo != null && !(userFull.profile_photo instanceof TLRPC.TL_photoEmpty) && userFull.profile_photo.dc_id > 0) {
             return userFull.profile_photo.dc_id;
         }
@@ -488,7 +426,7 @@ public class ChatUtils {
         return user.photo != null ? user.photo.dc_id : -1;
     }
 
-    public String getDC(TLRPC.User user, TLRPC.Chat chat) {
+    public String getDC(TLGen_User user, TLGen_Chat chat) {
         int DC = 0, myDC = getConnectionsManager().getCurrentDatacenterId();
         if (user != null) {
             if (UserObject.isUserSelf(user) && myDC != -1) {
@@ -511,29 +449,61 @@ public class ChatUtils {
         if (DialogObject.isEncryptedDialog(did)) {
             TLRPC.EncryptedChat encryptedChat = getMessagesController().getEncryptedChat(DialogObject.getEncryptedChatId(did));
             if (encryptedChat != null) {
-                TLRPC.User user = getMessagesController().getUser(encryptedChat.user_id);
+                TLGen_User user = getMessagesController().getUser(encryptedChat.user_id);
                 if (user != null)
                     name = ContactsController.formatName(user.first_name, user.last_name);
             }
         } else if (DialogObject.isUserDialog(did)) {
-            TLRPC.User user = getMessagesController().getUser(did);
+            TLGen_User user = getMessagesController().getUser(did);
             if (user != null) name = ContactsController.formatName(user);
         } else {
-            TLRPC.Chat chat = getMessagesController().getChat(-did);
+            TLGen_Chat chat = getMessagesController().getChat(-did);
             if (chat != null) name = chat.title;
         }
         return did == getUserConfig().getClientUserId() ? LocaleController.getString(R.string.SavedMessages) : name;
     }
 
-    public Runnable searchUserById(Long userId, Utilities.Callback<TLRPC.User> callback) {
+    public static boolean hasFullSenderInfo(TLGen_User user) {
+        return user != null && !user.min && user.access_hash != 0;
+    }
+
+    public void searchCachedSender(String query, Utilities.Callback<TLGen_User> onFound) {
+        if (TextUtils.isEmpty(query) || !TextUtils.isDigitsOnly(query)) {
+            return;
+        }
+        long userId = Utilities.tryParseLong(query, 0);
+        if (userId <= 0) {
+            return;
+        }
+        TLGen_User user = getMessagesController().getUser(userId);
+        if (hasFullSenderInfo(user)) {
+            onFound.run(user);
+            return;
+        }
+        MessagesStorage storage = getMessageStorage();
+        storage.getStorageQueue().postRunnable(() -> {
+            TLGen_User stored = storage.getUser(userId);
+            AndroidUtilities.runOnUIThread(() -> {
+                TLGen_User current = getMessagesController().getUser(userId);
+                if (current == null || !hasFullSenderInfo(current) && hasFullSenderInfo(stored)) {
+                    current = stored;
+                }
+                if (current != null) {
+                    onFound.run(current);
+                }
+            });
+        });
+    }
+
+    public Runnable searchUserById(Long userId, Utilities.Callback<TLGen_User> callback) {
         return searchUserById(userId, callback, null);
     }
 
-    public Runnable searchUserById(Long userId, Utilities.Callback<TLRPC.User> callback, Utilities.Callback<Runnable> setCancelRequest) {
+    public Runnable searchUserById(Long userId, Utilities.Callback<TLGen_User> callback, Utilities.Callback<Runnable> setCancelRequest) {
         if (userId == 0) {
             return null;
         }
-        TLRPC.User user = getMessagesController().getUser(userId);
+        TLGen_User user = getMessagesController().getUser(userId);
         if (user != null) {
             callback.run(user);
             return null;
@@ -549,7 +519,7 @@ public class ChatUtils {
     }
 
     public void refreshStickerSet(TLRPC.StickerSet set, Utilities.Callback<TLRPC.TL_messages_stickerSet> callback) {
-        final TLRPC.TL_messages_getStickerSet req = new TLRPC.TL_messages_getStickerSet();
+        final TLMethod_messages_getStickerSet req = new TLMethod_messages_getStickerSet();
         req.stickerset = MediaDataController.getInputStickerSet(set);
         getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (response instanceof TLRPC.TL_messages_stickerSet stickerSet) {
@@ -566,7 +536,7 @@ public class ChatUtils {
         long botId = botInfo.first;
         String botUsername = botInfo.second;
 
-        TLRPC.User bot = getMessagesController().getUser(botId);
+        TLGen_User bot = getMessagesController().getUser(botId);
         if (bot != null) {
             sendInlineBotRequest(bot, query, cache, res -> processBotResponse(res, callback));
         } else {
@@ -580,9 +550,9 @@ public class ChatUtils {
         }
     }
 
-    private void processBotResponse(TLRPC.messages_BotResults res, Utilities.Callback<String> callback) {
+    private void processBotResponse(TLGen_messages_BotResults res, Utilities.Callback<String> callback) {
         if (res != null && !res.results.isEmpty()) {
-            TLRPC.BotInlineResult result = res.results.get(0);
+            TLGen_BotInlineResult result = res.results.get(0);
             if (result.send_message != null && result.send_message.message != null) {
                 callback.run(result.send_message.message);
                 return;
@@ -591,11 +561,11 @@ public class ChatUtils {
         callback.run(null);
     }
 
-    public Runnable sendInlineBotRequest(TLRPC.User bot, String query, boolean cache, Utilities.Callback<TLRPC.messages_BotResults> callback) {
+    public Runnable sendInlineBotRequest(TLGen_User bot, String query, boolean cache, Utilities.Callback<TLGen_messages_BotResults> callback) {
         return sendInlineBotRequest(bot, query, cache, callback, null);
     }
 
-    public Runnable sendInlineBotRequest(TLRPC.User bot, String query, boolean cache, Utilities.Callback<TLRPC.messages_BotResults> callback, Utilities.Callback<Runnable> setCancelRequest) {
+    public Runnable sendInlineBotRequest(TLGen_User bot, String query, boolean cache, Utilities.Callback<TLGen_messages_BotResults> callback, Utilities.Callback<Runnable> setCancelRequest) {
         if (bot == null) {
             callback.run(null);
             return null;
@@ -603,7 +573,7 @@ public class ChatUtils {
 
         String key = "bot_inline_query_" + bot.id + "_" + query;
         RequestDelegate requestDelegate = (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            if (cache && (!(response instanceof TLRPC.messages_BotResults) || ((TLRPC.messages_BotResults) response).results.isEmpty())) {
+            if (cache && (!(response instanceof TLGen_messages_BotResults) || ((TLGen_messages_BotResults) response).results.isEmpty())) {
                 Runnable cancelRequest = sendInlineBotRequest(bot, query, false, callback);
                 if (setCancelRequest != null) {
                     setCancelRequest.run(cancelRequest);
@@ -611,7 +581,7 @@ public class ChatUtils {
                 return;
             }
 
-            if (response instanceof TLRPC.messages_BotResults res) {
+            if (response instanceof TLGen_messages_BotResults res) {
                 if (!cache && res.cache_time != 0) {
                     getMessageStorage().saveBotCache(key, res);
                 }
@@ -625,11 +595,11 @@ public class ChatUtils {
             getMessageStorage().getBotCache(key, requestDelegate);
             return null;
         } else {
-            TLRPC.TL_messages_getInlineBotResults req = new TLRPC.TL_messages_getInlineBotResults();
+            TLMethod_messages_getInlineBotResults req = new TLMethod_messages_getInlineBotResults();
             req.query = query;
             req.bot = getMessagesController().getInputUser(bot);
             req.offset = "";
-            req.peer = new TLRPC.TL_inputPeerEmpty();
+            req.peer = new TLGen_InputPeer_inputPeerEmpty();
             int requestId = getConnectionsManager().sendRequest(req, requestDelegate, ConnectionsManager.RequestFlagFailOnServerErrors);
             return () -> getConnectionsManager().cancelRequest(requestId, false);
         }
@@ -652,14 +622,14 @@ public class ChatUtils {
         return new Pair<>(7424190611L, "tgdb_search_bot");
     }
 
-    private Runnable searchUser(long userId, boolean searchUser, boolean cache, Utilities.Callback<TLRPC.User> callback) {
+    private Runnable searchUser(long userId, boolean searchUser, boolean cache, Utilities.Callback<TLGen_User> callback) {
         return searchUser(userId, searchUser, cache, callback, null);
     }
 
-    private Runnable searchUser(long userId, boolean searchUser, boolean cache, Utilities.Callback<TLRPC.User> callback, Utilities.Callback<Runnable> setCancelRequest) {
+    private Runnable searchUser(long userId, boolean searchUser, boolean cache, Utilities.Callback<TLGen_User> callback, Utilities.Callback<Runnable> setCancelRequest) {
         var botInfo = getBotInfo();
         final long bot_id = botInfo.first;
-        TLRPC.User bot = getMessagesController().getUser(bot_id);
+        TLGen_User bot = getMessagesController().getUser(bot_id);
         if (bot == null) {
             if (searchUser) {
                 return resolveUser(botInfo.second, bot_id, user -> searchUser(userId, false, false, callback));
@@ -674,7 +644,7 @@ public class ChatUtils {
                 callback.run(null);
                 return;
             }
-            TLRPC.BotInlineResult result = res.results.get(0);
+            TLGen_BotInlineResult result = res.results.get(0);
             if (result.send_message == null || TextUtils.isEmpty(result.send_message.message)) {
                 callback.run(null);
                 return;
@@ -684,7 +654,7 @@ public class ChatUtils {
                 callback.run(null);
                 return;
             }
-            var user1 = new TLRPC.TL_user();
+            var user1 = new TLGen_User_user();
             for (String line : lines) {
                 line = line.replaceAll("\\p{C}", "").trim();
                 if (line.startsWith("\uD83C\uDD94")) {
@@ -712,7 +682,7 @@ public class ChatUtils {
         }, setCancelRequest);
     }
 
-    public Runnable resolveUser(String username, long userId, Utilities.Callback<TLRPC.User> callback) {
+    public Runnable resolveUser(String username, long userId, Utilities.Callback<TLGen_User> callback) {
         return getMessagesController().getUserNameResolver().resolve(username, (peerId) -> {
             if (peerId != null && peerId > 0 && peerId == userId) {
                 callback.run(getMessagesController().getUser(userId));
@@ -722,12 +692,12 @@ public class ChatUtils {
         });
     }
 
-    public void searchChatById(long shortId, Utilities.Callback<TLRPC.Chat> callback) {
+    public void searchChatById(long shortId, Utilities.Callback<TLGen_Chat> callback) {
         if (shortId == 0) {
             callback.run(null);
             return;
         }
-        TLRPC.Chat chat = getMessagesController().getChat(shortId);
+        TLGen_Chat chat = getMessagesController().getChat(shortId);
         if (chat != null) {
             callback.run(chat);
             return;
@@ -742,10 +712,10 @@ public class ChatUtils {
         searchChat(botQueryId, true, true, callback);
     }
 
-    private void searchChat(long chatId, boolean search, boolean cache, Utilities.Callback<TLRPC.Chat> callback) {
+    private void searchChat(long chatId, boolean search, boolean cache, Utilities.Callback<TLGen_Chat> callback) {
         var botInfo = getBotInfo();
         final long bot_id = botInfo.first;
-        TLRPC.User bot = getMessagesController().getUser(bot_id);
+        TLGen_User bot = getMessagesController().getUser(bot_id);
         if (bot == null) {
             if (search) {
                 resolveUser(botInfo.second, bot_id, user -> searchChat(chatId, false, false, callback));
@@ -760,7 +730,7 @@ public class ChatUtils {
                 callback.run(null);
                 return;
             }
-            TLRPC.BotInlineResult result = res.results.get(0);
+            TLGen_BotInlineResult result = res.results.get(0);
             if (result.send_message == null || TextUtils.isEmpty(result.send_message.message)) {
                 callback.run(null);
                 return;
@@ -770,7 +740,7 @@ public class ChatUtils {
                 callback.run(null);
                 return;
             }
-            var chat1 = new TLRPC.TL_channel();
+            var chat1 = new TLGen_Chat_channel();
             for (String line : lines) {
                 line = line.replaceAll("\\p{C}", "").trim();
                 if (line.startsWith("\uD83C\uDD94")) {
@@ -874,6 +844,11 @@ public class ChatUtils {
             }
         }
 
+        path = AyuAttachments.getInstance(selectedAccount).getExistingPath(messageObject, false);
+        if (fileExists(path)) {
+            return path;
+        }
+
         return null;
     }
 
@@ -926,19 +901,26 @@ public class ChatUtils {
         saveGifToGallery(activity, document, null, callback);
     }
 
-    public void saveGifToGallery(Activity activity, TLRPC.BotInlineResult inlineResult, Utilities.Callback<Uri> callback) {
+    public void saveGifToGallery(Activity activity, TLGen_BotInlineResult inlineResult, Utilities.Callback<Uri> callback) {
         saveGifToGallery(activity, null, inlineResult, callback);
     }
 
-    public void saveGifToGallery(Activity activity, TLRPC.Document document, TLRPC.BotInlineResult inlineResult, Utilities.Callback<Uri> callback) {
-        String path = getGifPath(document, inlineResult);
-        if (TextUtils.isEmpty(path)) {
-            return;
-        }
-        utilsQueue.postRunnable(() -> AndroidUtilities.runOnUIThread(() -> MediaController.saveFile(path, activity, 1, null, null, callback)));
+    public void saveGifToGallery(Activity activity, TLRPC.Document document, TLGen_BotInlineResult inlineResult, Utilities.Callback<Uri> callback) {
+        utilsQueue.postRunnable(() -> {
+            String path = getGifPath(document, inlineResult);
+            if (TextUtils.isEmpty(path)) {
+                return;
+            }
+            AndroidUtilities.runOnUIThread(() -> {
+                if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+                    return;
+                }
+                MediaController.saveFile(path, activity, 1, null, null, callback);
+            });
+        });
     }
 
-    private String getGifPath(TLRPC.Document document, TLRPC.BotInlineResult inlineResult) {
+    private String getGifPath(TLRPC.Document document, TLGen_BotInlineResult inlineResult) {
         if (document != null) {
             String path = getExistingPath(getFileLoader().getPathToAttach(document, false));
             if (path != null) {
@@ -961,7 +943,7 @@ public class ChatUtils {
         return file != null && file.exists() ? file.toString() : null;
     }
 
-    public void resolveChannel(String username, Utilities.Callback<TLRPC.Chat> callback) {
+    public void resolveChannel(String username, Utilities.Callback<TLGen_Chat> callback) {
         getMessagesController().getUserNameResolver().resolve(username, (peerId) -> {
             if (peerId != null && peerId < 0) {
                 callback.run(getMessagesController().getChat(-peerId));
@@ -969,6 +951,31 @@ public class ChatUtils {
                 callback.run(null);
             }
         });
+    }
+
+    public void resolveChannelInputPeer(long channelId, String username, Utilities.Callback<TLGen_InputPeer> callback) {
+        TLGen_InputPeer peer = getMessagesController().getInputPeer(-channelId);
+        if (isUsableChannelPeer(peer, channelId)) {
+            callback.run(peer);
+            return;
+        }
+        resolveChannel(username, chat -> {
+            if (chat != null && chat.id == channelId && ChatObject.isChannel(chat)) {
+                TLGen_InputPeer resolved = getMessagesController().getInputPeer(-chat.id);
+                if (isUsableChannelPeer(resolved, channelId)) {
+                    callback.run(resolved);
+                    return;
+                }
+            }
+            callback.run(null);
+        });
+    }
+
+    private static boolean isUsableChannelPeer(TLGen_InputPeer peer, long channelId) {
+        if (peer instanceof TLGen_InputPeer_inputPeerChannelFromMessage) {
+            return peer.channel_id == channelId;
+        }
+        return peer instanceof TLGen_InputPeer_inputPeerChannel && peer.channel_id == channelId && peer.access_hash != 0L;
     }
 
     public boolean hasArchivedChats() {
@@ -984,10 +991,10 @@ public class ChatUtils {
     }
 
     public boolean hasBotsInSideMenu() {
-        TLRPC.TL_attachMenuBots menuBots = MediaDataController.getInstance(selectedAccount).getAttachMenuBots();
+        TLGen_AttachMenuBots_attachMenuBots menuBots = MediaDataController.getInstance(selectedAccount).getAttachMenuBots();
         if (menuBots != null && menuBots.bots != null) {
             for (int i = 0; i < menuBots.bots.size(); i++) {
-                TLRPC.TL_attachMenuBot bot = menuBots.bots.get(i);
+                TLGen_AttachMenuBot bot = menuBots.bots.get(i);
                 if (bot.show_in_side_menu) {
                     return true;
                 }

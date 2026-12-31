@@ -72,6 +72,7 @@ import android.widget.TextView;
 import androidx.media3.common.C;
 import androidx.media3.exoplayer.ExoPlayer;
 
+import com.radolyn.ayugram.AyuConfig;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.Emoji;
 import org.telegram.messenger.ImageLocation;
@@ -88,6 +89,7 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.utils.WindowVisibilityManager;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
@@ -106,8 +108,6 @@ import org.telegram.ui.Components.VideoPlayer;
 import org.telegram.ui.Components.VideoPlayerSeekBar;
 import org.telegram.ui.Stories.DarkThemeResourceProvider;
 import org.telegram.ui.Stories.recorder.HintView2;
-
-import com.radolyn.ayugram.proprietary.AyuMessageUtils;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -472,6 +472,9 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.messagesDeleted) {
+            if (AyuConfig.getSaveDeletedMessages()) {
+                return;
+            }
             boolean scheduled = (Boolean) args[2];
             if (scheduled) {
                 return;
@@ -967,7 +970,6 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
                 WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR |
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
                 WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS;
-        windowLayoutParams.flags |= WindowManager.LayoutParams.FLAG_SECURE;
         AndroidUtilities.logFlagSecure();
         centerImage.setParentView(containerView);
         centerImage.setForceCrossfade(true);
@@ -1282,13 +1284,13 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
 //                        }
 //
 //                        if (DialogObject.isChatDialog(dialogId)) {
-//                            TLRPC.Chat currentChat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
+//                            TLGen_Chat currentChat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
 //                            String username = ChatObject.getPublicUsername(currentChat);
 //                            if (username != null) {
 //                                url1 = "https://t.me/" + username + "/" + messageId + "?t=" + finalTimestamp;
 //                            }
 //                        } else {
-//                            TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(dialogId);
+//                            TLGen_User user = MessagesController.getInstance(currentAccount).getUser(dialogId);
 //                            String username = UserObject.getPublicUsername(user);
 //                            if (user != null && username != null) {
 //                                url1 = "https://t.me/" + username + "/" + messageId + "?t=" + finalTimestamp;
@@ -1355,7 +1357,13 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
 
     private void showSecretHint() {
         secretHint.setMultilineText(true);
-        CharSequence text = LocaleController.getString(isVideo ? R.string.VideoShownOnce : R.string.PhotoShownOnce);
+        int id;
+        if (AyuConfig.getSaveDeletedMessages()) {
+            id = isVideo ? R.string.OnceVideoMessageNote : R.string.OncePhotoMessageNote;
+        } else {
+            id = isVideo ? R.string.VideoShownOnce : R.string.PhotoShownOnce;
+        }
+        CharSequence text = LocaleController.getString(id);
         secretHint.setMaxWidthPx(HintView2.cutInFancyHalf(text, secretHint.getTextPaint()));
         secretHint.setText(text);
         secretHint.setInnerPadding(12, 7, 11, 7);
@@ -1373,7 +1381,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
     private boolean ignoreDelete;
 
     public void openMedia(MessageObject messageObject, PhotoViewer.PhotoViewerProvider provider, Runnable onOpen, Runnable onClose) {
-        if (parentActivity == null || messageObject == null || !messageObject.needDrawBluredPreview() || provider == null) {
+        if (parentActivity == null || messageObject == null || !messageObject.needDrawBluredPreview(true) || provider == null) {
             return;
         }
         final PhotoViewer.PlaceProviderObject object = provider.getPlaceForPhoto(messageObject, null, 0, true, false);
@@ -1512,24 +1520,14 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
             } else {
                 playerRetryPlayCount = 1;
                 actionBar.setTitle(LocaleController.getString(R.string.DisappearingVideo));
-                File f = !TextUtils.isEmpty(messageObject.messageOwner.attachPath) ? new File(messageObject.messageOwner.attachPath) : null;
-                if (f != null && f.exists()) {
+                File f = new File(messageObject.messageOwner.attachPath);
+                if (f.exists()) {
                     preparePlayer(f);
                 } else {
                     File file = messageObject.isLivePhoto() ? FileLoader.getInstance(currentAccount).getPathToAttach(document, null, true) : FileLoader.getInstance(currentAccount).getPathToMessage(messageObject.messageOwner);
-                    File encryptedFile = file != null ? new File(file.getAbsolutePath() + ".enc") : null;
-                    if (encryptedFile != null && encryptedFile.exists()) {
-                        File decryptedFile = AyuMessageUtils.decryptAndSaveMedia(file.getName(), encryptedFile, messageObject);
-                        if (decryptedFile != null && decryptedFile.exists() && decryptedFile.length() > 0) {
-                            file = decryptedFile;
-                        } else {
-                            file = encryptedFile;
-                        }
-                    } else if (file == null || !file.exists() || file.length() <= 0) {
-                        String filePath = AyuMessageUtils.getPathToMessage(messageObject, currentAccount);
-                        if (!TextUtils.isEmpty(filePath)) {
-                            file = new File(filePath);
-                        }
+                    File encryptedFile = new File(file.getAbsolutePath() + ".enc");
+                    if (encryptedFile.exists()) {
+                        file = encryptedFile;
                     }
                     preparePlayer(file);
                 }
@@ -1541,24 +1539,6 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
             actionBar.setTitle(LocaleController.getString(R.string.DisappearingPhoto));
             TLRPC.PhotoSize sizeFull = FileLoader.getClosestPhotoSizeWithSize(messageObject.photoThumbs, AndroidUtilities.getPhotoSize());
             centerImage.setImage(ImageLocation.getForObject(sizeFull, messageObject.photoThumbsObject), null, currentThumb != null ? new BitmapDrawable(currentThumb.bitmap) : null, -1, null, messageObject, 2);
-            if (sizeFull != null) {
-                File photoFile = FileLoader.getInstance(currentAccount).getPathToAttach(sizeFull, true);
-                File encryptedPhotoFile = new File(photoFile.getAbsolutePath() + ".enc");
-                if (encryptedPhotoFile.exists()) {
-                    File decryptedFile = AyuMessageUtils.decryptAndSaveMedia(photoFile.getName(), encryptedPhotoFile, messageObject);
-                    if (decryptedFile != null && decryptedFile.exists() && decryptedFile.length() > 0) {
-                        centerImage.setImage(decryptedFile.getAbsolutePath(), null, currentThumb != null ? new BitmapDrawable(currentThumb.bitmap) : null, "jpg", 0);
-                    }
-                } else {
-                    String filePath = AyuMessageUtils.getPathToMessage(messageObject, currentAccount);
-                    if (!TextUtils.isEmpty(filePath)) {
-                        photoFile = new File(filePath);
-                        if (photoFile.exists() && photoFile.length() > 0) {
-                            centerImage.setImage(photoFile.getAbsolutePath(), null, currentThumb != null ? new BitmapDrawable(currentThumb.bitmap) : null, "jpg", 0);
-                        }
-                    }
-                }
-            }
 
             if (sizeFull != null) {
                 videoWidth = sizeFull.w;

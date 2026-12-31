@@ -45,12 +45,13 @@ const TON_CONNECT_SUBMIT_CONNECT_RESULT: u32 = 0xc2c00779;
 const TON_CONNECT_SUBMIT_RESPONSE: u32 = 0xfac67d3c;
 
 const SEND_MESSAGE: u32 = 0xfef48f62;
-const SEND_MEDIA: u32 = 0x0330e77f;
+const SEND_MEDIA: u32 = 0x57af76ca;
 const FORWARD_MESSAGES: u32 = 0x13704a7c;
 const SEND_MULTI_MEDIA: u32 = 0x1bf89d74;
 const SEND_INLINE_BOT_RESULT: u32 = 0xc0cf7646;
 const SEARCH_POSTS: u32 = 0xf2c4f24d;
 const SEND_GROUP_CALL_MESSAGE: u32 = 0xb1d11410;
+const ASSIGN_USERNAME: u32 = 0x62c97de4;
 
 const CONFIRM_REQUIRED: &[(u32, &[u8])] = &[
     (TRANSFER_STAR_GIFT, b"payments.transferStarGift\0"),
@@ -105,6 +106,7 @@ const FLAGGED_REQUESTS: &[(u32, u32, &[u8])] = &[
     (SEND_INLINE_BOT_RESULT, 1u32 << 21, b"messages.sendInlineBotResult\0"),
     (SEARCH_POSTS, 1u32 << 2, b"channels.searchPosts\0"),
     (SEND_GROUP_CALL_MESSAGE, 1u32 << 0, b"phone.sendGroupCallMessage\0"),
+    (ASSIGN_USERNAME, 1u32 << 0, b"fragment.assignUsername\0"),
 ];
 
 const REJECTED_WRAPPERS: &[u32] = &[
@@ -175,7 +177,7 @@ pub enum DetailKind {
     SavedGiftId = 14,
 }
 
-const PROTECTED_CONSTRUCTORS: [u32; 49] = [
+const PROTECTED_CONSTRUCTORS: [u32; 50] = [
     TRANSFER_STAR_GIFT,
     UPDATE_STAR_GIFT_PRICE,
     CONVERT_STAR_GIFT,
@@ -225,6 +227,7 @@ const PROTECTED_CONSTRUCTORS: [u32; 49] = [
     SEND_INLINE_BOT_RESULT,
     SEARCH_POSTS,
     SEND_GROUP_CALL_MESSAGE,
+    ASSIGN_USERNAME,
 ];
 
 #[inline]
@@ -655,6 +658,12 @@ pub fn describe(data: &[u8], ctor: u32) -> Vec<(DetailKind, i64, Vec<u8>)> {
         SEND_MESSAGE | SEND_MEDIA | SEND_MULTI_MEDIA | SEND_INLINE_BOT_RESULT => {
             reader.skip(4);
             add_peer(&mut reader, &mut details, DetailKind::Recipient);
+        }
+        ASSIGN_USERNAME => {
+            let flags = reader.u32();
+            if (flags & (1u32 << 0)) != 0 {
+                add_peer(&mut reader, &mut details, DetailKind::Recipient);
+            }
         }
         FORWARD_MESSAGES => {
             reader.skip(4);

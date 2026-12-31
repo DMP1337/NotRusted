@@ -29,6 +29,7 @@ import org.telegram.tgnet.TLRPC;
 import java.io.EOFException;
 import java.io.File;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.io.RandomAccessFile;
 import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
@@ -42,15 +43,17 @@ public class FileStreamLoadOperation implements DataSource, FileLoadOperationStr
 
     public static final ConcurrentHashMap<Long, FileStreamLoadOperation> allStreams = new ConcurrentHashMap<>();
 
+    private static final long FAILED_RETRY_DELAY_MS = 1000;
+
     private FileLoadOperation loadOperation;
 
     private Uri uri;
     private long bytesRemaining;
     private long bytesTransferred;
     private long requestedLength;
-    private boolean opened;
+    private volatile boolean opened;
     private long currentOffset;
-    private CountDownLatch countDownLatch;
+    private volatile CountDownLatch countDownLatch;
     private RandomAccessFile file;
     private TLRPC.Document document;
     private Object parentObject;
@@ -160,7 +163,7 @@ public class FileStreamLoadOperation implements DataSource, FileLoadOperationStr
                 if (bytesRemaining < readLength) {
                     readLength = (int) bytesRemaining;
                 }
-                while ((availableLength == 0 && opened) || file == null) {
+                while (opened && (availableLength == 0 || file == null)) {
                     availableLength = (int) loadOperation.getDownloadedLengthFromOffset(currentOffset, readLength)[0];
                     if (availableLength == 0) {
                         countDownLatch = new CountDownLatch(1);
@@ -171,9 +174,16 @@ public class FileStreamLoadOperation implements DataSource, FileLoadOperationStr
                             this.loadOperation = loadOperation;
                         }
 //                        FileLog.e("FileStreamLoadOperation " + document.id + " read sleeping.... Zzz");
-                        if (countDownLatch != null) {
-                            countDownLatch.await();
+                        CountDownLatch latch = countDownLatch;
+                        if (latch != null && opened) {
+                            latch.await();
                             countDownLatch = null;
+                        }
+                        if (opened && this.loadOperation.isFailed()) { // the next one may fail as fast: don't spin
+                            Thread.sleep(FAILED_RETRY_DELAY_MS);
+                        }
+                        if (!opened) {
+                            return 0;
                         }
                     }
 //                    FileLog.e("FileStreamLoadOperation " + document.id + " read availableLength=" + availableLength);
@@ -230,8 +240,8 @@ public class FileStreamLoadOperation implements DataSource, FileLoadOperationStr
                     bytesTransferred(bytesRead);
                 }
             } catch (InterruptedException e) {
-                FileLog.e(e);
-                return C.RESULT_NOTHING_READ;
+                // the player reads again after "nothing read", so a cancelled load would never end
+                throw new InterruptedIOException();
             } catch (Exception e) {
                 throw new IOException(e);
             }

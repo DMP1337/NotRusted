@@ -55,6 +55,8 @@ android {
         }
         afat { dimension = "minApi" }
         beta { dimension = "minApi" }
+        fcm { dimension = "minApi" }
+        fcmweb { dimension = "minApi" }
     }
 
 }

@@ -110,12 +110,9 @@ class PyMethodHook : XC_MethodHook, AutoCloseable {
         }
 
         val callback = beforeHook ?: return
-        val controller = PluginsController.getInstance()
-        if (!controller.isPluginActive(pluginId)) {
+        if (!PluginsController.getInstance().isPluginActive(pluginId)) {
             return
         }
-        val watchdog = controller.watchdog
-        watchdog.notePluginEnter(pluginId)
         try {
             if (!executeFilters(beforeHookedFilters, param, true)) {
                 return
@@ -123,8 +120,6 @@ class PyMethodHook : XC_MethodHook, AutoCloseable {
             callback.call(param)
         } catch (t: Throwable) {
             handleHookError("beforeHookedMethod", t)
-        } finally {
-            watchdog.notePluginExit(pluginId)
         }
     }
 
@@ -134,12 +129,9 @@ class PyMethodHook : XC_MethodHook, AutoCloseable {
         }
 
         val callback = afterHook ?: return
-        val controller = PluginsController.getInstance()
-        if (!controller.isPluginActive(pluginId)) {
+        if (!PluginsController.getInstance().isPluginActive(pluginId)) {
             return
         }
-        val watchdog = controller.watchdog
-        watchdog.notePluginEnter(pluginId)
         try {
             if (!executeFilters(afterHookedFilters, param, false)) {
                 return
@@ -147,8 +139,6 @@ class PyMethodHook : XC_MethodHook, AutoCloseable {
             callback.call(param)
         } catch (t: Throwable) {
             handleHookError("afterHookedMethod", t)
-        } finally {
-            watchdog.notePluginExit(pluginId)
         }
     }
 
@@ -191,10 +181,6 @@ class PyMethodHook : XC_MethodHook, AutoCloseable {
         if (t is PyException && t.message != null && t.message!!.contains("closed")) {
             disabled = true
             FileLog.e("Attempted to call a closed PyObject callback in $pluginId")
-            return
-        }
-        if (t is SecurityException || (t is PyException && t.message?.startsWith("PermissionError:") == true)) {
-            FileLog.w("Plugin '$pluginId' permission denied in $hookMethodName: ${t.message}")
             return
         }
         FileLog.e("Plugin '$pluginId' crashed in $hookMethodName: ${t.message}", t)

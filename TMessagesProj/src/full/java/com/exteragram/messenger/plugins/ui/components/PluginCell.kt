@@ -32,6 +32,7 @@ import android.widget.TextView
 import androidx.annotation.DrawableRes
 import com.exteragram.messenger.getSectionRadiusDp
 import com.exteragram.messenger.plugins.Plugin
+import com.exteragram.messenger.plugins.PluginIcon
 import com.exteragram.messenger.plugins.PluginsController
 import com.exteragram.messenger.pluginsCompactView
 import com.exteragram.messenger.utils.AppUtils
@@ -39,7 +40,6 @@ import com.exteragram.messenger.utils.text.LocaleUtils
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.AndroidUtilities.dp
 import org.telegram.messenger.LocaleController
-import org.telegram.messenger.MediaDataController
 import org.telegram.messenger.NotificationCenter
 import org.telegram.messenger.R
 import org.telegram.messenger.UserConfig
@@ -67,7 +67,6 @@ class PluginCell(context: Context) : FrameLayout(context),
     private val requirementsLayout: PluginRequirementsView
     private val checkBox: Switch
     private val settingsButton: ImageView
-    private val permissionsButton: ImageView
     private val shareButton: ImageView
     private val openInButton: ImageView
     private val deleteButton: ImageView
@@ -248,14 +247,6 @@ class PluginCell(context: Context) : FrameLayout(context),
             LayoutHelper.createFrame(40, 40f, Gravity.LEFT or Gravity.TOP, 0f, 0f, 8f, 0f)
         )
 
-        permissionsButton = createButton(context, R.drawable.msg_permissions, false) {
-            pluginCellDelegate?.openPluginPermissions()
-        }
-        buttonsLayout.addView(
-            permissionsButton,
-            LayoutHelper.createFrame(40, 40f, Gravity.LEFT or Gravity.TOP, 0f, 0f, 8f, 0f)
-        )
-
         deleteButton = createButton(context, R.drawable.msg_delete, true) {
             pluginCellDelegate?.deletePlugin()
         }
@@ -320,7 +311,7 @@ class PluginCell(context: Context) : FrameLayout(context),
         pluginNameView.isSingleLine = compactMode
         subtitleView.isSingleLine = compactMode
 
-        val showImage = plugin.getPack() != null && plugin.getIndex() >= 0
+        val showImage = plugin.hasIcon()
         val paddingRight =
             if ((compactMode && !plugin.hasError()) || (!compactMode && !showImage && !plugin.hasError())) dp(
                 61f
@@ -347,20 +338,8 @@ class PluginCell(context: Context) : FrameLayout(context),
         openInButton.visibility =
             if (pluginCellDelegate.canOpenInExternalApp()) VISIBLE else GONE
 
-        val showImage = plugin.getPack() != null && plugin.getIndex() >= 0
+        val showImage = PluginIcon.load(imageView, plugin.getIcon(), UserConfig.selectedAccount, "100_100")
         imageView.visibility = if (showImage) VISIBLE else GONE
-
-        if (showImage) {
-            MediaDataController.getInstance(UserConfig.selectedAccount)
-                .setPlaceholderImageByIndex(
-                    imageView,
-                    plugin.getPack(),
-                    plugin.getIndex(),
-                    "100_100"
-                )
-        } else {
-            imageView.setImageDrawable(null)
-        }
 
         pluginNameView.text = plugin.getName()
         subtitleView.text =

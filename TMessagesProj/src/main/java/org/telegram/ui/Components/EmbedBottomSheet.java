@@ -29,8 +29,6 @@ import android.graphics.SurfaceTexture;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.net.Uri;
-import android.os.Build;
-import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -288,7 +286,7 @@ public class EmbedBottomSheet extends BottomSheet {
 
         @Override
         public boolean isOverlayAllowed() {
-            return pipView != webView || !(isYouTube && "inapp".equals(MessagesController.getInstance(currentAccount).youtubePipType));
+            return pipView != webView || !(isYouTube && "inapp".equals(MessagesController.getInstance(currentAccount).config.youtubePipType.get()));
         }
 
         @Override
@@ -1142,15 +1140,23 @@ public class EmbedBottomSheet extends BottomSheet {
             if (videoView.getTextureImageView() != null) {
                 videoView.getTextureImageView().setVisibility(View.INVISIBLE);
             }
-            if (currentYoutubeId != null && "disabled".equals(MessagesController.getInstance(currentAccount).youtubePipType)) {
+            if (currentYoutubeId != null && "disabled".equals(MessagesController.getInstance(currentAccount).config.youtubePipType.get())) {
                 pipButton.setVisibility(View.GONE);
             }
         }
 
         if (orientationEventListener.canDetectOrientation()) {
-            orientationEventListener.enable();
+            try {
+                orientationEventListener.enable();
+            } catch (Throwable e) {
+                // throws on some devices
+            }
         } else {
-            orientationEventListener.disable();
+            try {
+                orientationEventListener.disable();
+            } catch (Throwable e) {
+                // throws on some devices
+            }
             orientationEventListener = null;
         }
         instance = this;
@@ -1158,18 +1164,6 @@ public class EmbedBottomSheet extends BottomSheet {
 
     private void runJsCode(String code) {
         webView.evaluateJavascript(code, null);
-    }
-
-    public boolean checkInlinePermissions() {
-        if (parentActivity == null) {
-            return false;
-        }
-        if (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(parentActivity)) {
-            return true;
-        } else {
-            AlertsCreator.createDrawOverlayPermissionDialog(parentActivity, null);
-        }
-        return false;
     }
 
     @Override
@@ -1215,7 +1209,11 @@ public class EmbedBottomSheet extends BottomSheet {
     public void dismissInternal() {
         super.dismissInternal();
         if (orientationEventListener != null) {
-            orientationEventListener.disable();
+            try {
+                orientationEventListener.disable();
+            } catch (Throwable e) {
+                // throws on some devices
+            }
             orientationEventListener = null;
         }
     }

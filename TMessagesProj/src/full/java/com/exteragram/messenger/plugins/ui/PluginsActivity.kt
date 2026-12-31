@@ -14,10 +14,8 @@
 
 package com.exteragram.messenger.plugins.ui
 
-import android.app.Activity
 import android.content.Context
 import android.content.DialogInterface
-import android.content.Intent
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
@@ -25,32 +23,29 @@ import android.view.Gravity
 import android.view.View
 import android.widget.EditText
 import android.widget.TextView
-import androidx.core.content.FileProvider
 import androidx.recyclerview.widget.RecyclerView
 import com.exteragram.messenger.editor
 import com.exteragram.messenger.pinnedPlugins
 import com.exteragram.messenger.plugins.Plugin
 import com.exteragram.messenger.plugins.PluginsController
-import com.exteragram.messenger.plugins.backup.PluginsBackup
 import com.exteragram.messenger.plugins.catalog.ui.PluginRepositoriesActivity
+import com.exteragram.messenger.plugins.debug.console.DebugConsoleController
 import com.exteragram.messenger.plugins.ui.components.EmptyPluginsView
 import com.exteragram.messenger.plugins.ui.components.PluginCell
 import com.exteragram.messenger.plugins.ui.components.PluginCellDelegate
+import com.exteragram.messenger.plugins.ui.components.SafeModeBottomSheet
 import com.exteragram.messenger.plugins.utils.PluginsWatchdog
 import com.exteragram.messenger.pluginsEngine
+import com.exteragram.messenger.pluginsSafeMode
 import com.exteragram.messenger.preferences.BasePreferencesActivity
 import com.exteragram.messenger.utils.text.LocaleUtils
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.AndroidUtilities.dp
-import org.telegram.messenger.ApplicationLoader
-import org.telegram.messenger.FileLog
 import org.telegram.messenger.LocaleController
 import org.telegram.messenger.MediaDataController
 import org.telegram.messenger.NotificationCenter
 import org.telegram.messenger.R
 import org.telegram.messenger.UserConfig
-import org.telegram.messenger.Utilities
-import org.telegram.ui.ActionBar.ActionBar
 import org.telegram.ui.ActionBar.ActionBarMenuItem
 import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.Theme
@@ -70,15 +65,12 @@ import org.telegram.utils.glass.source.GlassSourceColor
 import android.widget.FrameLayout
 import me.vkryl.android.animator.BoolAnimator
 import me.vkryl.android.animator.FactorAnimator
-import java.io.File
-import java.io.FileOutputStream
 
 class PluginsActivity : BasePreferencesActivity(), NotificationCenter.NotificationCenterDelegate {
     private var searching = false
     private var query: String? = null
     private var searchItem: ActionBarMenuItem? = null
     private var infoItem: ActionBarMenuItem? = null
-    private var otherItem: ActionBarMenuItem? = null
     private var emptyView: EmptyPluginsView? = null
     private var isSwitchingEngineState = false
     private var catalogButton: ProfileActivity.Button2? = null
@@ -105,7 +97,6 @@ class PluginsActivity : BasePreferencesActivity(), NotificationCenter.Notificati
                     listView.adapter.update(true)
                     listView.scrollToPosition(0)
                     infoItem?.visibility = View.GONE
-                    otherItem?.visibility = View.GONE
                     updateCatalogButton(true)
                 }
 
@@ -115,7 +106,6 @@ class PluginsActivity : BasePreferencesActivity(), NotificationCenter.Notificati
                     listView.adapter.update(true)
                     listView.scrollToPosition(0)
                     infoItem?.visibility = View.VISIBLE
-                    otherItem?.visibility = View.VISIBLE
                     catalogButtonScrollShown = true
                     updateCatalogButton(true)
                 }
@@ -137,23 +127,6 @@ class PluginsActivity : BasePreferencesActivity(), NotificationCenter.Notificati
 
         infoItem = actionBar.menu.addItem(1, R.drawable.msg_info)
         infoItem?.setOnClickListener { presentFragment(PluginsInfoActivity()) }
-
-        otherItem = actionBar.menu.addItem(2, R.drawable.ic_ab_other).apply {
-            addSubItem(MENU_AUDIT_LOG, R.drawable.msg_log, LocaleController.getString(R.string.PluginActivityLog))
-            addSubItem(MENU_EXPORT, R.drawable.msg_shareout, LocaleController.getString(R.string.PluginsExportAll))
-            addSubItem(MENU_IMPORT, R.drawable.msg_download, LocaleController.getString(R.string.PluginsImportAll))
-        }
-        actionBar.setActionBarMenuOnItemClick(object : ActionBar.ActionBarMenuOnItemClick() {
-            override fun onItemClick(id: Int) {
-                when (id) {
-                    -1 -> finishFragment()
-                    1 -> presentFragment(PluginsInfoActivity())
-                    MENU_AUDIT_LOG -> presentFragment(PluginActivityLogActivity(null))
-                    MENU_EXPORT -> exportPlugins()
-                    MENU_IMPORT -> startImportPlugins()
-                }
-            }
-        })
 
         val catalogText = SpannableStringBuilder("C " + LocaleController.getString(R.string.PluginCatalog)).apply {
             setSpan(ColoredImageSpan(R.drawable.settings_business), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -361,6 +334,16 @@ class PluginsActivity : BasePreferencesActivity(), NotificationCenter.Notificati
 
                 val cell = view as PluginCell
                 val targetValue = !plugin.isEnabled()
+                if (targetValue && pluginsSafeMode) {
+                    BulletinFactory.of(this@PluginsActivity)
+                        .createSimpleBulletin(
+                            R.raw.error,
+                            LocaleController.getString(R.string.PluginsSafeModeEnableError),
+                            LocaleController.getString(R.string.Details),
+                        ) { SafeModeBottomSheet(this@PluginsActivity, false).show() }
+                        .show()
+                    return
+                }
                 PluginsController.getInstance()
                     .setPluginEnabled(plugin.getId(), targetValue) { error ->
                         AndroidUtilities.runOnUIThread {
@@ -395,10 +378,6 @@ class PluginsActivity : BasePreferencesActivity(), NotificationCenter.Notificati
                 PluginsController.openPluginSettings(plugin.getId())
             }
 
-            override fun openPluginPermissions() {
-                presentFragment(PluginPermissionsActivity(plugin.getId()))
-            }
-
             override fun pinPlugin(view: View) {
                 val isPinned = PluginsController.isPluginPinned(plugin.getId())
                 PluginsController.setPluginPinned(plugin.getId(), !isPinned)
@@ -427,6 +406,7 @@ class PluginsActivity : BasePreferencesActivity(), NotificationCenter.Notificati
         isSwitchingEngineState = true
 
         pluginsEngine = !pluginsEngine
+        DebugConsoleController.update()
         editor.putBoolean("pluginsEngine", pluginsEngine).apply()
 
         val textCheckCell = view as TextCheckCell
@@ -537,148 +517,7 @@ class PluginsActivity : BasePreferencesActivity(), NotificationCenter.Notificati
         return super.onBackPressed(invoked)
     }
 
-    private fun exportPlugins() {
-        val activity = parentActivity ?: return
-        Utilities.globalQueue.postRunnable {
-            val out = PluginsBackup.export()
-            AndroidUtilities.runOnUIThread {
-                if (fragmentView == null || parentActivity == null) {
-                    out?.delete()
-                    return@runOnUIThread
-                }
-                if (out == null) {
-                    BulletinFactory.of(this)
-                        .createSimpleBulletin(R.raw.info, LocaleController.getString(R.string.PluginsNotFound))
-                        .show()
-                    return@runOnUIThread
-                }
-                try {
-                    val uri = FileProvider.getUriForFile(
-                        activity,
-                        ApplicationLoader.getApplicationId() + ".provider",
-                        out,
-                    )
-                    val intent = Intent(Intent.ACTION_SEND).apply {
-                        flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
-                        putExtra(Intent.EXTRA_STREAM, uri)
-                        type = "application/zip"
-                    }
-                    startActivityForResult(
-                        Intent.createChooser(intent, LocaleController.getString(R.string.PluginsExportAll)),
-                        REQ_EXPORT_PLUGINS,
-                    )
-                    out.deleteOnExit()
-                } catch (e: Exception) {
-                    out.delete()
-                    FileLog.e(e)
-                    BulletinFactory.of(this)
-                        .createErrorBulletin(LocaleController.getString(R.string.ErrorOccurred))
-                        .show()
-                }
-            }
-        }
-    }
-
-    private fun startImportPlugins() {
-        try {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "*/*"
-            }
-            startActivityForResult(intent, REQ_IMPORT_PLUGINS)
-        } catch (e: Exception) {
-            FileLog.e(e)
-            BulletinFactory.of(this)
-                .createErrorBulletin(LocaleController.getString(R.string.ErrorOccurred))
-                .show()
-        }
-    }
-
-    override fun onActivityResultFragment(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResultFragment(requestCode, resultCode, data)
-        if (requestCode != REQ_IMPORT_PLUGINS || resultCode != Activity.RESULT_OK) {
-            return
-        }
-        val uri = data?.data ?: return
-        val activity = parentActivity ?: return
-        Utilities.globalQueue.postRunnable {
-            val tempFile = File(AndroidUtilities.getCacheDir(), "import_${System.currentTimeMillis()}${PluginsBackup.EXTENSION}")
-            var copied = false
-            try {
-                activity.contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(tempFile).use { output ->
-                        val buffer = ByteArray(8192)
-                        var total = 0L
-                        val maxImportBytes = 64L * 1024L * 1024L
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read == -1) {
-                                copied = true
-                                break
-                            }
-                            total += read
-                            if (total > maxImportBytes) {
-                                throw java.io.IOException("Backup file exceeds 64 MB limit")
-                            }
-                            output.write(buffer, 0, read)
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                FileLog.e("PluginsBackup: failed to read SAF document", e)
-            }
-            val entries = if (copied) PluginsBackup.read(tempFile) else null
-            AndroidUtilities.runOnUIThread {
-                if (fragmentView == null || parentActivity == null) {
-                    tempFile.delete()
-                    return@runOnUIThread
-                }
-                if (entries.isNullOrEmpty()) {
-                    tempFile.delete()
-                    BulletinFactory.of(this)
-                        .createErrorBulletin(LocaleController.getString(R.string.PluginsImportInvalid))
-                        .show()
-                    return@runOnUIThread
-                }
-                var confirmed = false
-                val dialog = AlertDialog.Builder(parentActivity, resourceProvider)
-                    .setTitle(LocaleController.getString(R.string.PluginsImportAll))
-                    .setMessage(LocaleController.formatString(R.string.PluginsImportConfirm, entries.size))
-                    .setPositiveButton(LocaleController.getString(R.string.PluginsImportAll)) { _, _ ->
-                        confirmed = true
-                        PluginsBackup.importAll(tempFile, entries) { imported, total ->
-                            if (fragmentView == null || parentActivity == null) {
-                                return@importAll
-                            }
-                            listView.adapter.update(true)
-                            BulletinFactory.of(this)
-                                .createSimpleBulletin(
-                                    R.raw.done,
-                                    LocaleController.formatString(R.string.PluginsImportDone, imported, total),
-                                )
-                                .show()
-                        }
-                    }
-                    .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
-                    .create()
-                val shown = showDialog(dialog, DialogInterface.OnDismissListener {
-                    if (!confirmed) {
-                        tempFile.delete()
-                    }
-                })
-                if (shown == null && !confirmed) {
-                    tempFile.delete()
-                }
-            }
-        }
-    }
-
     companion object {
         private const val CATALOG_BUTTON_HEIGHT = 60f
-        private const val MENU_AUDIT_LOG = 10
-        private const val MENU_EXPORT = 11
-        private const val MENU_IMPORT = 12
-        private const val REQ_EXPORT_PLUGINS = 502
-        private const val REQ_IMPORT_PLUGINS = 503
     }
 }

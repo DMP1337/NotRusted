@@ -30,6 +30,7 @@ import com.exteragram.messenger.pillstack.ui.pills.crypto.UsdPill;
 import com.exteragram.messenger.pillstack.ui.pills.system.CachePill;
 import com.exteragram.messenger.pillstack.ui.pills.system.ProxyPill;
 import com.exteragram.messenger.pillstack.ui.pills.weather.WeatherPill;
+import com.radolyn.ayugram.ui.LastSeenPill;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.NotificationCenter;
@@ -82,6 +83,7 @@ public class PillRegistry {
         register(new PillInfo(PillType.USD.getId(), "USD", R.drawable.pillstack_usd_settings, IconBackgroundColors.GREEN_DEEP.top, IconBackgroundColors.GREEN_DEEP.bottom, UsdPill::new));
         register(new PillInfo(PillType.CACHE.getId(), LocaleController.getString(R.string.StorageUsage), R.drawable.msg_filled_storageusage, IconBackgroundColors.BLUE_DEEP.top, IconBackgroundColors.BLUE_DEEP.bottom, CachePill::new));
         register(new PillInfo(PillType.PROXY.getId(), LocaleController.getString(R.string.Proxy), R.drawable.drawer_proxy_on, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, ProxyPill::new));
+        register(new PillInfo(PillType.LAST_SEEN.getId(), LocaleController.getString(R.string.PremiumPreviewLastSeen), R.drawable.menu_premium_seen, 0xFF8E8E93, 0xFF636366, LastSeenPill::new));
         CustomPillStore.registerAll();
     }
 

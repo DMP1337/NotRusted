@@ -43,6 +43,7 @@ import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
@@ -79,6 +80,14 @@ public class SuggestEmojiView extends FrameLayout implements NotificationCenter.
         EditTextBoldCursor getEditField();
         CharSequence getFieldText();
         Editable getEditText();
+        /** [DICTATION] speech is being transcribed into the field: no suggestions meanwhile. */
+        default boolean isDictationListening() {
+            return false;
+        }
+        /** How far the field's bottom is above the input's (a row under the field: the agent chats' model chips). */
+        default float getEditFieldBottomOffset() {
+            return 0;
+        }
     }
 
     private ContentPreviewViewer.ContentPreviewViewerDelegate previewDelegate;
@@ -141,7 +150,7 @@ public class SuggestEmojiView extends FrameLayout implements NotificationCenter.
                     if (!UserConfig.getInstance(UserConfig.selectedAccount).isPremium()) {
                         return null;
                     }
-                    TLRPC.User user = UserConfig.getInstance(UserConfig.selectedAccount).getCurrentUser();
+                    TLGen_User user = UserConfig.getInstance(UserConfig.selectedAccount).getCurrentUser();
                     if (user == null) {
                         return null;
                     }
@@ -163,7 +172,7 @@ public class SuggestEmojiView extends FrameLayout implements NotificationCenter.
                         }
                         emojiStatus = status;
                     }
-                    final TLRPC.User user = UserConfig.getInstance(UserConfig.selectedAccount).getCurrentUser();
+                    final TLGen_User user = UserConfig.getInstance(UserConfig.selectedAccount).getCurrentUser();
                     final TLRPC.EmojiStatus previousEmojiStatus = user == null ? new TLRPC.TL_emojiStatusEmpty() : user.emoji_status;
                     MessagesController.getInstance(currentAccount).updateEmojiStatus(emojiStatus);
 
@@ -229,7 +238,7 @@ public class SuggestEmojiView extends FrameLayout implements NotificationCenter.
                 }
 
                 @Override
-                public void openSet(TLRPC.InputStickerSet set, boolean clearsInputField) {}
+                public void openSet(TLGen_InputStickerSet set, boolean clearsInputField) {}
 
                 @Override
                 public boolean needShowEmojiSet(TLRPC.Document document) {
@@ -238,11 +247,11 @@ public class SuggestEmojiView extends FrameLayout implements NotificationCenter.
 
                 @Override
                 public void showEmojiSet(TLRPC.Document document) {
-                    TLRPC.InputStickerSet inputStickerSet = MessageObject.getInputStickerSet(document);
+                    TLGen_InputStickerSet inputStickerSet = MessageObject.getInputStickerSet(document);
                     if (inputStickerSet == null) {
                         return;
                     }
-                    ArrayList<TLRPC.InputStickerSet> inputStickerSets = new ArrayList<>(1);
+                    ArrayList<TLGen_InputStickerSet> inputStickerSets = new ArrayList<>(1);
                     inputStickerSets.add(inputStickerSet);
                     final BaseFragment fragment = enterView == null ? null : enterView.getParentFragment();
                     EmojiPacksAlert alert = new EmojiPacksAlert(fragment, getContext(), resourcesProvider, inputStickerSets);
@@ -484,9 +493,16 @@ public class SuggestEmojiView extends FrameLayout implements NotificationCenter.
             }
             return;
         }
+        if (enterView.isDictationListening()) { // [DICTATION] not while speech is being transcribed
+            show = false;
+            if (containerView != null) {
+                containerView.invalidate();
+            }
+            return;
+        }
         int selectionStart = enterView.getEditField().getSelectionStart();
         int selectionEnd = enterView.getEditField().getSelectionEnd();
-        if (selectionStart != selectionEnd) {
+        if (selectionStart < 0 || selectionEnd < 0 || selectionStart != selectionEnd) {
             show = false;
             if (containerView != null) {
                 containerView.invalidate();
@@ -855,16 +871,28 @@ public class SuggestEmojiView extends FrameLayout implements NotificationCenter.
 
         if (enterView != null && enterView.getEditField() != null) {
             if (direction == DIRECTION_TO_BOTTOM) {
-                containerView.setTranslationY(-enterView.getEditField().getHeight() - enterView.getEditField().getScrollY() + lastSpanY + AndroidUtilities.dp(5));
+                containerView.setTranslationY(-enterView.getEditField().getHeight() - enterView.getEditField().getScrollY() + lastSpanY + AndroidUtilities.dp(5) - enterView.getEditFieldBottomOffset());
             } else if (direction == DIRECTION_TO_TOP) {
-                containerView.setTranslationY(-getMeasuredHeight() - enterView.getEditField().getScrollY() + lastSpanY + AndroidUtilities.dp(20) + containerView.getHeight());
+                containerView.setTranslationY(-getMeasuredHeight() - enterView.getEditField().getScrollY() + lastSpanY + AndroidUtilities.dp(20) + containerView.getHeight() - enterView.getEditFieldBottomOffset());
             }
         }
         int listViewPaddingLeft = (int) Math.max(this.arrowX - Math.max(width / 4f, Math.min(width / 2f, AndroidUtilities.dp(66))) - listView.getLeft(), 0);
         if (listView.getPaddingLeft() != listViewPaddingLeft) {
             int dx = listView.getPaddingLeft() - listViewPaddingLeft;
             listView.setPadding(listViewPaddingLeft, 0, 0, 0);
-            listView.scrollBy(dx, 0);
+            try {
+                listView.scrollBy(dx, 0);
+            } catch (Exception ignore) {
+                AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        if (adapter != null) {
+                            adapter.notifyDataSetChanged();
+                        }
+                    } catch (Exception ignore2) {
+
+                    }
+                });
+            }
         }
         int listViewPaddingLeftI = (int) Math.max(arrowX - Math.max(width / 4f, Math.min(width / 2f, AndroidUtilities.dp(66))) - listView.getLeft(), 0);
         listView.setTranslationX(listViewPaddingLeftI - listViewPaddingLeft);

@@ -25,6 +25,7 @@ import com.chaquo.python.PyException
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
+import com.exteragram.messenger.plugins.debug.console.DebugConsoleController
 import com.exteragram.messenger.plugins.hooks.PluginsHooks
 import com.exteragram.messenger.plugins.models.CustomSetting
 import com.exteragram.messenger.plugins.models.DividerSetting
@@ -36,11 +37,6 @@ import com.exteragram.messenger.plugins.models.SettingItem
 import com.exteragram.messenger.plugins.models.SwitchSetting
 import com.exteragram.messenger.plugins.models.TextSetting
 import com.exteragram.messenger.plugins.pip.PipController
-import com.exteragram.messenger.plugins.security.PluginAuditJournal
-import com.exteragram.messenger.plugins.security.PluginCapabilityScan
-import com.exteragram.messenger.plugins.security.PluginDenialNotice
-import com.exteragram.messenger.plugins.security.PluginPermissions
-import com.exteragram.messenger.plugins.security.PluginRuntime
 import com.exteragram.messenger.plugins.ui.PluginSettingsActivity
 import com.exteragram.messenger.plugins.ui.components.InstallPluginBottomSheet
 import com.exteragram.messenger.plugins.ui.components.PluginFileViewer
@@ -65,6 +61,7 @@ import org.simplifiles.archive.security.SecurityPolicy
 import org.simplifiles.files.OverwritePolicy
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.ApplicationLoader
+import org.telegram.messenger.BuildConfig
 import org.telegram.messenger.BuildVars
 import org.telegram.messenger.FileLog
 import org.telegram.messenger.LocaleController
@@ -76,6 +73,7 @@ import org.telegram.messenger.UserConfig
 import org.telegram.messenger.Utilities
 import org.telegram.tgnet.TLObject
 import org.telegram.tgnet.TLRPC
+import org.telegram.tlgen.*
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.Components.BulletinFactory
 import org.telegram.ui.Components.UItem
@@ -112,7 +110,7 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
             .targetPolicy(ExtractionTargetPolicy.REPLACE)
             .build()
         private const val MAX_SDK_VERSION_BYTES = 64L * 1024L
-        private const val SAFE_MODE_ENABLE_ERROR =
+        const val SAFE_MODE_ENABLE_ERROR =
             "Plugins cannot be enabled while safe mode is active"
 
         var SDK_VERSION: String? = null
@@ -122,7 +120,8 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
         private var SDK_DIR: File? = null
 
         @Volatile
-        private var sdkInitialized = false
+        internal var sdkInitialized = false
+            private set
 
         @Volatile
         private var sdkState = SdkState.READY
@@ -464,11 +463,10 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
         }
 
         val moduleName = file.name.substringBefore('.')
-        val fullModuleName = effectivePrefix + moduleName
-        if (!file.isDirectory && fullModuleName != "extera_utils.audit_gate" &&
-            sysModules.callAttr("__contains__", fullModuleName).toBoolean()
+        if (!file.isDirectory && sysModules.callAttr("__contains__", effectivePrefix + moduleName)
+                .toBoolean()
         ) {
-            sysModules.callAttr("pop", fullModuleName)
+            sysModules.callAttr("pop", effectivePrefix + moduleName)
         }
     }
 
@@ -493,8 +491,6 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
             return
         }
         setSdkState(SdkState.READY)
-        PluginAuditJournal.auditJournalFetcher = { pid -> getAuditJournalJson(pid) }
-        PluginCapabilityScan.capabilityScanner = { path -> scanCapabilitiesJson(path) }
         if (!pluginsSafeMode) {
             AndroidUtilities.runOnUIThread(Updater::checkUpdates, 5000)
         }
@@ -525,11 +521,6 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
             } catch (e: PyException) {
                 FileLog.e("Failed to initialize plugin_settings module", e)
             }
-            try {
-                currentPython.getModule("extera_utils.audit_gate").callAttr("install")
-            } catch (t: Throwable) {
-                FileLog.e("Failed to install Python audit gate", t)
-            }
         }
 
         PipController.cleanup()
@@ -538,6 +529,7 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
     }
 
     override fun checkDevServer() {
+        DebugConsoleController.update()
         if (pluginsSafeMode) return
 
         if (pluginsDevMode) {
@@ -552,7 +544,7 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
 
         val currentPython = getPython() ?: return
         if (devServerClass != null) {
-            stopDevServer()
+            return
         }
 
         try {
@@ -673,8 +665,6 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
                             setAppVersion(metadata.getAppVersion())
                             setSdkVersion(metadata.getSdkVersion())
                             setRequirements(metadata.getRequirements())
-                            setPermissions(metadata.getPermissions())
-                            setPermissionsDeclared(metadata.isPermissionsDeclared())
                             setEngine(metadata.getEngine())
                         }
                     } else {
@@ -748,9 +738,6 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
         pluginMetadata.setEnabled(false)
         pluginMetadata.setError(null)
         getPluginsController().plugins[pluginId] = pluginMetadata
-        if (!PluginPermissions.hasRecord(pluginId)) {
-            PluginDenialNotice.noteUnconsented(pluginId)
-        }
 
         if (pluginsSafeMode) {
             return
@@ -763,7 +750,6 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
             return
         }
 
-        getPluginsController().watchdog.notePluginEnter(pluginId, true)
         try {
             createPluginInstance(pluginId, filePath, pluginMetadata, delegate)
         } catch (t: Throwable) {
@@ -772,8 +758,6 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
             }
             unloadPlugin(pluginId)
             throw t
-        } finally {
-            getPluginsController().watchdog.notePluginExit(pluginId)
         }
         setPluginEnabled(pluginId, true, null)
     }
@@ -786,9 +770,11 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
     ) {
         val requirements = pluginMetadata.getRequirements()
         if (requirements.isNullOrEmpty()) {
+            removePluginDependencies(pluginId)
             return
         }
         val paths = PipController.installDependencies(requirements, pluginId, delegate)
+        pruneDependencyPaths()
 
         val providedModules = paths.associateWith { topLevelModuleNames(File(it)) }
         val sdkModules = topLevelModuleNames(SDK_DIR)
@@ -933,44 +919,42 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
         refreshImportCaches(pluginId, File(filePath).parentFile)
 
         PyObjectUtils.closeSafely(currentBasePluginClass["_begin_lifecycle"]?.call(pluginId))
-        getPluginsController().watchdog.notePluginEnter(pluginId, true)
-        try {
-            val module = try {
-                getPython()?.getModule(pluginId)
-                    ?: throw Exception("Failed to import plugin module: $pluginId")
-            } catch (e: PyException) {
-                throw Exception("Failed to import plugin module: ${e.message}", e)
-            }
-
-            val moduleFile = module["__file__"]?.toString()
-            if (canonicalPathOrNull(moduleFile) != canonicalPathOrNull(filePath)) {
-                throw Exception(
-                    "Plugin id '$pluginId' is already taken by the Python module ${moduleFile ?: "built into the runtime"}. " +
-                            "Change '__id__' to a name that no other module uses."
-                )
-            }
-
-            val pluginClass = currentBasePluginClass.callAttr("_findPluginClass", module)
-                ?: throw Exception("Could not find a class inheriting from BasePlugin in $pluginId.py. Make sure your main plugin class extends BasePlugin.")
-
-            val pluginInstance = pluginClass.call()
-            pluginInstance.put("id", pluginMetadata.getId())
-            pluginInstance.put("name", pluginMetadata.getName())
-            pluginInstance.put("description", pluginMetadata.getDescription())
-            pluginInstance.put("author", pluginMetadata.getAuthor())
-            pluginInstance.put("version", pluginMetadata.getVersion())
-            pluginInstance.put("icon", pluginMetadata.getIcon())
-            pluginInstance.put("app_version", pluginMetadata.getAppVersion())
-            pluginInstance.put("sdk_version", pluginMetadata.getSdkVersion())
-            pluginInstance.put("requirements", pluginMetadata.getRequirements())
-            pluginInstance.put("enabled", false)
-            pluginInstance.put("initialized", false)
-            pluginInstance["error_message"] = null
-
-            pluginInstances[pluginId] = pluginInstance
+        getPluginsController().watchdog.onPluginExecutionStarted(pluginId)
+        val module = try {
+            getPython()?.getModule(pluginId)
+                ?: throw Exception("Failed to import plugin module: $pluginId")
+        } catch (e: PyException) {
+            throw Exception("Failed to import plugin module: ${e.message}", e)
         } finally {
-            getPluginsController().watchdog.notePluginExit(pluginId)
+            getPluginsController().watchdog.onPluginExecutionFinished(pluginId)
         }
+
+        val moduleFile = module["__file__"]?.toString()
+        if (canonicalPathOrNull(moduleFile) != canonicalPathOrNull(filePath)) {
+            throw Exception(
+                "Plugin id '$pluginId' is already taken by the Python module ${moduleFile ?: "built into the runtime"}. " +
+                        "Change '__id__' to a name that no other module uses."
+            )
+        }
+
+        val pluginClass = currentBasePluginClass.callAttr("_findPluginClass", module)
+            ?: throw Exception("Could not find a class inheriting from BasePlugin in $pluginId.py. Make sure your main plugin class extends BasePlugin.")
+
+        val pluginInstance = pluginClass.call()
+        pluginInstance.put("id", pluginMetadata.getId())
+        pluginInstance.put("name", pluginMetadata.getName())
+        pluginInstance.put("description", pluginMetadata.getDescription())
+        pluginInstance.put("author", pluginMetadata.getAuthor())
+        pluginInstance.put("version", pluginMetadata.getVersion())
+        pluginInstance.put("icon", pluginMetadata.getIcon())
+        pluginInstance.put("app_version", pluginMetadata.getAppVersion())
+        pluginInstance.put("sdk_version", pluginMetadata.getSdkVersion())
+        pluginInstance.put("requirements", pluginMetadata.getRequirements())
+        pluginInstance.put("enabled", false)
+        pluginInstance.put("initialized", false)
+        pluginInstance["error_message"] = null
+
+        pluginInstances[pluginId] = pluginInstance
     }
 
     fun unloadPlugin(pluginId: String) {
@@ -987,7 +971,7 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
             pluginInstance?.put("initialized", false)
             pluginInstance?.put("enabled", false)
             if (pluginInstance != null && wasInitialized) {
-                getPluginsController().watchdog.notePluginEnter(pluginId, true)
+                getPluginsController().watchdog.onPluginExecutionStarted(pluginId)
                 try {
                     if (pluginInstance["_invoke_plugin_unload"] != null) {
                         PyObjectUtils.closeSafely(pluginInstance.callAttr("_invoke_plugin_unload"))
@@ -997,7 +981,7 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
                 } catch (e: Throwable) {
                     FileLog.e("Error during on_plugin_unload for $pluginId", e)
                 } finally {
-                    getPluginsController().watchdog.notePluginExit(pluginId)
+                    getPluginsController().watchdog.onPluginExecutionFinished(pluginId)
                 }
             }
             releasePluginObjects(pluginId)
@@ -1097,11 +1081,11 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
             if (enabled) {
                 val activeInstance = requireNotNull(pluginInstance)
                 getPluginsController().cleanupPlugin(pluginId)
-                getPluginsController().watchdog.notePluginEnter(pluginId, true)
+                getPluginsController().watchdog.onPluginExecutionStarted(pluginId)
                 try {
                     activeInstance.callAttr(PluginsConstants.ON_PLUGIN_LOAD)
                 } finally {
-                    getPluginsController().watchdog.notePluginExit(pluginId)
+                    getPluginsController().watchdog.onPluginExecutionFinished(pluginId)
                 }
                 activeInstance.put("initialized", true)
                 activeInstance["error_message"] = null
@@ -1154,7 +1138,6 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
             PluginsController.setPluginPinned(pluginId, false)
         }
         getPluginsController().clearPluginSettingsPreferences(pluginId, true)
-        getPluginsController().clearSecurityState(pluginId)
         getPluginsController().plugins.remove(pluginId)
         getPluginsController().notifyPluginsChanged()
 
@@ -1226,6 +1209,77 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
         loadPluginFromFile(filePath, pluginMetadata, callback, null)
     }
 
+    override fun ownsModulePath(pluginId: String, path: String): Boolean {
+        val canonical = canonicalPathOrNull(path) ?: return false
+        val pluginPath = canonicalPathOrNull(
+            File(getPluginsController().pluginsDir, "$pluginId.py").absolutePath
+        )
+        if (canonical == pluginPath) {
+            return true
+        }
+        val dataDir = canonicalPathOrNull(
+            File(getPluginsController().pluginsDir, pluginId).absolutePath
+        )
+        return canonical == dataDir
+    }
+
+    override fun prepareReplace(pluginId: String): Boolean {
+        val pluginFile = File(getPluginsController().pluginsDir, "$pluginId.py")
+        if (!pluginFile.exists()) {
+            return false
+        }
+        val backupFile = File(getPluginsController().pluginsDir, "$pluginId.py.bak")
+        unloadPlugin(pluginId)
+        deleteFileIfExists(backupFile)
+        return try {
+            SimpliFiles.file(pluginFile).moveTo(backupFile, OverwritePolicy.ERROR)
+            true
+        } catch (e: Throwable) {
+            FileLog.e("Failed to back up plugin $pluginId", e)
+            if (pluginFile.exists()) {
+                try {
+                    loadPlugin(pluginId, pluginFile.absolutePath)
+                } catch (reloadEx: Exception) {
+                    FileLog.e("Failed to reload original plugin after backup failure for $pluginId", reloadEx)
+                    getPluginsController().plugins[pluginId]?.setError(reloadEx)
+                }
+            }
+            false
+        }
+    }
+
+    override fun commitReplace(pluginId: String) {
+        deleteFileIfExists(File(getPluginsController().pluginsDir, "$pluginId.py.bak"))
+    }
+
+    override fun rollbackReplace(pluginId: String, wasEnabled: Boolean) {
+        val pluginFile = File(getPluginsController().pluginsDir, "$pluginId.py")
+        val backupFile = File(getPluginsController().pluginsDir, "$pluginId.py.bak")
+        if (!backupFile.exists()) {
+            return
+        }
+        try {
+            SimpliFiles.file(backupFile).moveTo(pluginFile, OverwritePolicy.REPLACE)
+            getPluginsController().preferences.edit {
+                putBoolean(
+                    PluginsController.PREF_PLUGIN_ENABLED_KEY_PREFIX + pluginId,
+                    wasEnabled
+                )
+            }
+            try {
+                loadPlugin(pluginId, pluginFile.absolutePath)
+            } catch (reloadEx: Exception) {
+                FileLog.e(
+                    "Failed to reload original plugin after update failure for $pluginId",
+                    reloadEx
+                )
+                getPluginsController().plugins[pluginId]?.setError(reloadEx)
+            }
+        } catch (e: Exception) {
+            FileLog.e("Failed to restore backup for plugin $pluginId", e)
+        }
+    }
+
     override fun loadPluginFromFile(
         filePath: String,
         pluginMetadata: Plugin?,
@@ -1235,8 +1289,9 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
         PluginsController.runOnPluginsQueue {
             var pluginId: String? = null
             var pluginFile: File? = null
-            var backupFile: File? = null
-            var isUpdate = false
+            var existingEngine: PluginsController.PluginsEngine? = null
+            var backupCreated = false
+            var newFileWritten = false
             var wasEnabledBeforeUpdate = false
 
             try {
@@ -1257,27 +1312,30 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
                 )
                 pluginFile = File(getPluginsController().pluginsDir, "$pluginId.py")
                 val currentPluginFile = pluginFile
-                isUpdate = currentPluginFile.exists()
-
-                if (isUpdate) {
-                    unloadPlugin(pluginId)
-                    backupFile = File(getPluginsController().pluginsDir, "$pluginId.py.bak")
-                    val currentBackupFile = backupFile
-                    deleteFileIfExists(currentBackupFile)
-                    SimpliFiles.file(currentPluginFile).moveTo(currentBackupFile, OverwritePolicy.ERROR)
-                    removePluginDependencies(pluginId)
+                existingEngine = if (currentPluginFile.exists()) {
+                    this
+                } else {
+                    getPluginsController().getPluginEngine(pluginId)?.takeIf { it !== this }
                 }
 
                 if (!File(filePath).exists()) {
                     throw Exception("Plugin file is no longer available. It may have been moved or deleted.")
                 }
 
+                val previousEngine = existingEngine
+                if (previousEngine != null) {
+                    if (!previousEngine.prepareReplace(pluginId)) {
+                        throw IOException("Failed to prepare plugin $pluginId for replacement.")
+                    }
+                    backupCreated = true
+                }
+
+                newFileWritten = true
                 SimpliFiles.file(filePath).copyTo(currentPluginFile, OverwritePolicy.REPLACE)
 
                 loadPlugin(pluginId, currentPluginFile.absolutePath, metadata, delegate)
 
-                val currentBackupFile = backupFile
-                deleteFileIfExists(currentBackupFile)
+                previousEngine?.commitReplace(pluginId)
 
                 getPluginsController().notifyPluginsChanged()
                 if (callback != null) {
@@ -1287,35 +1345,19 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
                 FileLog.e("Unexpected error loading plugin from file: $filePath", t)
                 if (pluginId != null) {
                     val currentPluginFile = pluginFile
-                    val currentBackupFile = backupFile
-                    deleteFileIfExists(currentPluginFile)
-
-                    var fileRestored = false
-                    if (isUpdate && currentBackupFile != null && currentBackupFile.exists() && currentPluginFile != null) {
-                        try {
-                            SimpliFiles.file(currentBackupFile).moveTo(currentPluginFile, OverwritePolicy.REPLACE)
-                            fileRestored = true
-                            getPluginsController().preferences.edit {
-                                putBoolean(
-                                    PluginsController.PREF_PLUGIN_ENABLED_KEY_PREFIX + pluginId,
-                                    wasEnabledBeforeUpdate
-                                )
-                            }
-                            try {
-                                loadPlugin(pluginId, currentPluginFile.absolutePath)
-                            } catch (reloadEx: Exception) {
-                                FileLog.e(
-                                    "Failed to reload original plugin after update failure for $pluginId",
-                                    reloadEx
-                                )
-                                getPluginsController().plugins[pluginId]?.setError(reloadEx)
-                            }
-                        } catch (e: Exception) {
-                            FileLog.e("Failed to restore backup for plugin $pluginId", e)
+                    val previousEngine = existingEngine
+                    if (previousEngine != null) {
+                        if (newFileWritten) {
+                            unloadPlugin(pluginId)
+                            deleteFileIfExists(currentPluginFile)
                         }
-                    }
-
-                    if (!fileRestored) {
+                        if (backupCreated) {
+                            previousEngine.rollbackReplace(pluginId, wasEnabledBeforeUpdate)
+                        }
+                    } else {
+                        if (newFileWritten) {
+                            deleteFileIfExists(currentPluginFile)
+                        }
                         getPluginsController().cleanupPlugin(pluginId)
                         try {
                             removePluginDependencies(pluginId)
@@ -1326,7 +1368,6 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
                         removed?.close()
                         getPluginsController().clearPluginSettingsPreferences(pluginId, true)
                         getPluginsController().plugins.remove(pluginId)
-                        deleteFileIfExists(currentPluginFile)
                     }
                 }
                 getPluginsController().notifyPluginsChanged()
@@ -1335,6 +1376,10 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
                 }
             }
         }
+    }
+
+    private fun isOwnedByPluginEngine(pluginId: String, path: String): Boolean {
+        return PluginsController.getEngines().values.any { it.ownsModulePath(pluginId, path) }
     }
 
     private fun findModuleNameOwner(pluginId: String): String? {
@@ -1355,19 +1400,13 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
                 ?: return null
             val origin = spec["origin"]?.toString()
             if (origin != null) {
-                val pluginPath = canonicalPathOrNull(
-                    File(getPluginsController().pluginsDir, "$pluginId.py").absolutePath
-                )
-                return if (canonicalPathOrNull(origin) == pluginPath) null else origin
+                return if (isOwnedByPluginEngine(pluginId, origin)) null else origin
             }
 
             val locations = spec["submodule_search_locations"] ?: return "another Python module"
-            val dataDir = canonicalPathOrNull(
-                File(getPluginsController().pluginsDir, pluginId).absolutePath
-            )
             currentPython.builtins.callAttr("list", locations).asList()
                 .map { it.toString() }
-                .firstOrNull { canonicalPathOrNull(it) != dataDir }
+                .firstOrNull { !isOwnedByPluginEngine(pluginId, it) }
         } catch (e: PyException) {
             FileLog.w("Treating plugin id '$pluginId' as taken: ${e.message}")
             "another Python module"
@@ -1489,17 +1528,6 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
                         .filter { it.isNotEmpty() }
                 )
             }
-            if (metadataMap.containsKey("permissions")) {
-                val rawPerms = metadataMap["permissions"] ?: ""
-                val parsed = rawPerms.split(",")
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                metadata.setPermissions(PluginPermissions.sanitize(parsed))
-                metadata.setPermissionsDeclared(true)
-            } else {
-                metadata.setPermissions(emptyList())
-                metadata.setPermissionsDeclared(false)
-            }
             metadata.setEnabled(
                 getPluginsController().preferences.getBoolean(
                     PluginsController.PREF_PLUGIN_ENABLED_KEY_PREFIX + id,
@@ -1573,7 +1601,9 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
                             itemOnChange,
                             itemOnLongClick,
                             itemLinkAlias
-                        )
+                        ).apply {
+                            dialog = PyObjectUtils.getBoolean(defMap, PluginsConstants.Settings.DIALOG, false)
+                        }
                     } else {
                         null
                     }
@@ -1726,14 +1756,8 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
                 return null
             }
 
-            val pyDefinitions = getPluginsController().watchdog.let { wd ->
-                wd.notePluginEnter(id)
-                try {
-                    pluginInstance.callAttr(PluginsConstants.CREATE_SETTINGS)
-                } finally {
-                    wd.notePluginExit(id)
-                }
-            } ?: return null
+            val pyDefinitions =
+                pluginInstance.callAttr(PluginsConstants.CREATE_SETTINGS) ?: return null
             val pyDefinitionsList = pyDefinitions.asList()
             if (pyDefinitionsList.isEmpty()) {
                 return null
@@ -1746,7 +1770,7 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
     }
 
     override fun executeOnAppEvent(eventType: String) {
-        if (!sdkInitialized || pluginsSafeMode) {
+        if (!sdkInitialized || pluginsSafeMode || (pluginInstances.isEmpty() && debuggerListener == null)) {
             return
         }
         val appEventClass = getPython()?.getModule("base_plugin")?.get("AppEvent") ?: return
@@ -1766,12 +1790,8 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
                     getPluginsController().watchdog.onPluginExecutionStarted(pluginId)
                     try {
                         instance.callAttr(PluginsConstants.ON_APP_EVENT, appEvent)
-                    } catch (e: Throwable) {
-                        if (isPermissionDenial(e)) {
-                            FileLog.w("Permission denied in app $eventType for $pluginId: ${e.message}")
-                        } else {
-                            FileLog.e("Failed to execute app $eventType for $pluginId", e)
-                        }
+                    } catch (e: PyException) {
+                        FileLog.e("Failed to execute app $eventType for $pluginId", e)
                     } finally {
                         getPluginsController().watchdog.onPluginExecutionFinished(pluginId)
                     }
@@ -1779,86 +1799,6 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
             }
         } finally {
             PyObjectUtils.closeSafely(appEvent)
-        }
-    }
-
-    private fun isPermissionDenial(t: Throwable): Boolean {
-        var current: Throwable? = t
-        for (depth in 0 until 8) {
-            if (current == null) {
-                break
-            }
-            if (current is SecurityException) {
-                return true
-            }
-            val msg = current.message
-            if (msg != null && msg.startsWith("PermissionError:")) {
-                return true
-            }
-            val cause = current.cause
-            current = if (cause === current) null else cause
-        }
-        return false
-    }
-
-    @JvmOverloads
-    fun getAuditJournalJson(pluginId: String?, limit: Int = 100): String? {
-        val currentPython = python ?: return null
-        if (!sdkInitialized) {
-            return null
-        }
-        return try {
-            currentPython.getModule("extera_utils.audit_gate")
-                .callAttr("get_journal_json", pluginId, limit)
-                ?.toJava(String::class.java)
-        } catch (t: Throwable) {
-            FileLog.e("PythonPluginsEngine: audit journal read failed", t)
-            null
-        }
-    }
-
-    fun clearAuditJournal(pluginId: String?) {
-        val currentPython = python ?: return
-        if (!sdkInitialized) {
-            return
-        }
-        try {
-            currentPython.getModule("extera_utils.audit_gate")
-                .callAttr("clear_plugin", pluginId)
-        } catch (t: Throwable) {
-            FileLog.e("PythonPluginsEngine: clear audit journal failed", t)
-        }
-    }
-
-    fun scanCapabilitiesJson(filePath: String?): String? {
-        if (filePath.isNullOrEmpty()) {
-            return null
-        }
-        val currentPython = python ?: return null
-        if (!sdkInitialized) {
-            return null
-        }
-        return try {
-            currentPython.getModule("extera_utils.capability_scan")
-                .callAttr("scan_json", filePath)
-                ?.toJava(String::class.java)
-        } catch (t: Throwable) {
-            FileLog.e("PythonPluginsEngine: capability scan failed", t)
-            null
-        }
-    }
-
-    fun pluginFromPythonStack(): String? {
-        val currentPython = python ?: return null
-        if (!sdkInitialized) {
-            return null
-        }
-        return try {
-            currentPython.getModule("extera_utils.audit_gate")
-                .callAttr("plugin_frame_owner")
-                ?.toJava(String::class.java)
-        } catch (_: Throwable) {
-            null
         }
     }
 
@@ -1913,11 +1853,7 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
                     }
                 }
             } catch (e: Throwable) {
-                if (isPermissionDenial(e)) {
-                    FileLog.w("Plugin hook permission denied ($pyResultKey): ${e.message}")
-                } else {
-                    errorLogger.run(e)
-                }
+                errorLogger.run(e)
             }
         }
         return PluginsController.HookResult(modifiedValue, cancel = false, isFinal = false)
@@ -1931,19 +1867,14 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
         caller: PyMethodCaller<T>,
         errorLogger: Utilities.Callback<Throwable>
     ): PluginsController.HookResult<T> {
-        val prev = PluginRuntime.enter(pluginId)
-        return try {
-            executeHook(
-                pluginInstances[pluginId],
-                initialValue,
-                valueClass,
-                pyResultKey,
-                caller,
-                errorLogger
-            )
-        } finally {
-            PluginRuntime.exit(prev)
-        }
+        return executeHook(
+            pluginInstances[pluginId],
+            initialValue,
+            valueClass,
+            pyResultKey,
+            caller,
+            errorLogger
+        )
     }
 
     override fun executePreRequestHook(
@@ -2030,11 +1961,7 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
                     }
                 }
             } catch (e: Throwable) {
-                if (isPermissionDenial(e)) {
-                    FileLog.w("Plugin post_request_hook permission denied for $requestName: ${e.message}")
-                } else {
-                    FileLog.e("Failed to execute post_request_hook for $requestName", e)
-                }
+                FileLog.e("Failed to execute post_request_hook for $requestName", e)
             }
         }
 
@@ -2053,24 +1980,19 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
         error: TLRPC.TL_error?,
         pluginId: String
     ): PluginsController.HookResult<PluginsHooks.PostRequestResult> {
-        val prev = PluginRuntime.enter(pluginId)
-        return try {
-            executePostRequestHook(requestName, account, response, error, pluginInstances[pluginId])
-        } finally {
-            PluginRuntime.exit(prev)
-        }
+        return executePostRequestHook(requestName, account, response, error, pluginInstances[pluginId])
     }
 
     override fun executeUpdateHook(
         updateName: String,
         account: Int,
-        update: TLRPC.Update?,
+        update: TLGen_Update?,
         pluginId: String
-    ): PluginsController.HookResult<TLRPC.Update> {
+    ): PluginsController.HookResult<TLGen_Update> {
         return executeHook(
             pluginId,
             update,
-            TLRPC.Update::class.java,
+            TLGen_Update::class.java,
             PluginsConstants.UPDATE,
             { instance, value ->
                 instance.callAttr(
@@ -2092,13 +2014,13 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
     override fun executeUpdatesHook(
         containerName: String,
         account: Int,
-        updates: TLRPC.Updates?,
+        updates: TLGen_Updates?,
         pluginId: String
-    ): PluginsController.HookResult<TLRPC.Updates> {
+    ): PluginsController.HookResult<TLGen_Updates> {
         return executeHook(
             pluginId,
             updates,
-            TLRPC.Updates::class.java,
+            TLGen_Updates::class.java,
             PluginsConstants.UPDATES,
             { instance, value ->
                 instance.callAttr(
@@ -2180,9 +2102,7 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
             val pyMetadataDict = metadataParser.callAttr("get_metadata", filePath)
             if (pyMetadataDict != null) {
                 for ((key, value) in pyMetadataDict.asMap()) {
-                    if (key != null && value != null) {
-                        metadata[key.toString()] = value.toString()
-                    }
+                    metadata[key.toString()] = value.toString()
                 }
             }
         } catch (e: PyException) {
@@ -2396,25 +2316,61 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
             internal val pendingUpdateLock = Any()
             private val download = TelegramUpdateSource.Download()
 
+            internal fun hasPendingSdkWork(): Boolean =
+                requestSdkFromApkFile().exists() || getPythonSdkUpdateFile().exists()
+
+            private fun readApkVersion(): Pair<String, Boolean>? {
+                return runCatching {
+                    ApplicationLoader.applicationContext.assets.open("plugins_pysdk/v.txt").use { stream ->
+                        val version = stream.bufferedReader(StandardCharsets.UTF_8).readText().trim()
+                        if (version.isNotEmpty()) version to (BuildConfig.FLAVOR_minApi == "beta") else null
+                    }
+                }.getOrNull()
+            }
+
+            private fun readInstalledVersion(): Pair<String, Boolean>? {
+                val apkVersion = readApkVersion()
+                val versionFile = File(SDK_DIR ?: sdkDirFile(), "v.txt")
+                if (versionFile.exists()) {
+                    val disk = runCatching {
+                        val versionText = SimpliFiles.file(versionFile).readText(MAX_SDK_VERSION_BYTES).trim()
+                        val isBeta = versionText.endsWith("|1")
+                        val version = versionText.substringBefore('|')
+                        if (version.isNotEmpty()) version to isBeta else null
+                    }.getOrNull()
+                    if (disk != null) {
+                        if (apkVersion != null) {
+                            val op = if (!isSdkFromCurrentApk() && (disk.second || isSdkFromApk())) ">=" else ">"
+                            val apkNewer = runCatching { AppUtils.compareVersions(op, apkVersion.first, disk.first) }.getOrDefault(false)
+                            if (apkNewer) {
+                                return apkVersion
+                            }
+                        }
+                        return disk
+                    }
+                }
+                return apkVersion
+            }
+
             @JvmStatic
-            fun getVersion(): CharSequence {
+            fun getVersionLabel(): String? {
                 var version = if (pluginsEngine && sdkInitialized) SDK_VERSION else null
                 var isBeta = SDK_BETA
                 if (version == null) {
-                    val versionFile = File(SDK_DIR ?: sdkDirFile(), "v.txt")
-                    if (versionFile.exists()) {
-                        val versionText = SimpliFiles.file(versionFile).readText(MAX_SDK_VERSION_BYTES).trim()
-                        isBeta = versionText.endsWith("|1")
-                        version = versionText.substringBefore('|')
+                    readInstalledVersion()?.let { (v, beta) ->
+                        version = v
+                        isBeta = beta
                     }
                 }
-                val versionText = version?.let { "v" + it + if (isBeta) "-beta" else "" }
+                return version?.let { "v" + it + if (isBeta) "-beta" else "" }
+            }
+
+            private fun getIdleStateText(hasVersion: Boolean): CharSequence {
                 val stateText = if (pluginsEngine) getSdkStateText() else null
                 return when {
-                    stateText != null && versionText != null -> "$stateText ($versionText)"
                     stateText != null -> stateText
-                    versionText != null -> versionText
                     !pluginsEngine -> LocaleController.getString(R.string.PluginsPySdkEngineDisabled)
+                    hasVersion -> LocaleController.getString(R.string.PluginsPySdkCheckUpdates)
                     else -> LocaleController.getString(R.string.PluginsPySdkNotInstalled)
                 }
             }
@@ -2436,11 +2392,11 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
             }
 
             @JvmStatic
-            fun getStateString(): CharSequence? {
+            fun getStateString(hasVersion: Boolean): CharSequence? {
                 return when (status) {
-                    0 -> getVersion()
+                    0 -> getIdleStateText(hasVersion)
                     1 -> LocaleController.getString(R.string.CheckingForUpdates)
-                    2 -> LocaleController.getString(R.string.LatestVersionInstalled) + " (${getVersion()})"
+                    2 -> LocaleController.getString(R.string.LatestVersionInstalled)
                     3 -> LocaleController.getString(R.string.LoadingUpdate)
                     4 -> LocaleController.getString(R.string.RestartPluginSystemToApplyUpdate)
                     5 -> LocaleController.getString(R.string.PluginComponentUpdateFailed)
@@ -2448,7 +2404,12 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
                 }
             }
 
-            class PythonSdkUpdateInfo : TLRPC.TL_help_appUpdate() {
+            class PythonSdkUpdateInfo {
+                var can_not_skip = false
+                var version: String? = null
+                var text: String? = null
+                var entities: ArrayList<TLRPC.MessageEntity> = ArrayList()
+                var document: TLRPC.Document? = null
                 var message: TLRPC.Message? = null
                 internal var account = UserConfig.selectedAccount
                 var available = false
@@ -2734,7 +2695,7 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
             }
 
             @JvmStatic
-            fun parsePythonSdkUpdateResponse(res: TLRPC.messages_Messages): PythonSdkUpdateInfo? {
+            fun parsePythonSdkUpdateResponse(res: TLGen_messages_Messages): PythonSdkUpdateInfo? {
                 val update = PythonSdkUpdateInfo()
                 for (msg in res.messages) {
                     if (msg !is TLRPC.TL_message || TextUtils.isEmpty(msg.message) || msg.media !is TLRPC.TL_messageMediaDocument) {
@@ -2823,10 +2784,13 @@ class PythonPluginsEngine : PluginsController.PluginsEngine {
 
             @JvmStatic
             fun isSdkVersionNewer(remoteVersion: String, isBeta: Boolean): Boolean {
-                if (!pluginsPySdkBetaVersions && SDK_BETA && !isSdkFromCurrentApk()) {
+                val installed = if (SDK_VERSION != null) null else readInstalledVersion()
+                val currentVersion = SDK_VERSION ?: installed?.first ?: return false
+                val currentBeta = if (SDK_VERSION != null) SDK_BETA else installed?.second ?: false
+                if (!pluginsPySdkBetaVersions && currentBeta && !isSdkFromCurrentApk()) {
                     return !isBeta
                 }
-                return if (SDK_VERSION != null) AppUtils.compareVersions(">", remoteVersion, SDK_VERSION) else false
+                return AppUtils.compareVersions(">", remoteVersion, currentVersion)
             }
 
             @JvmStatic

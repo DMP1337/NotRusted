@@ -294,7 +294,7 @@ public class DrawerHeaderView extends FrameLayout {
             subtitleView.setText(LocaleController.getString(R.string.NumberUnknown));
         }
 
-        var emojiStatusId = DialogObject.getEmojiStatusDocumentId(user.emoji_status);
+        var emojiStatusId = DialogObject.getEmojiStatusDocumentId(user, user.emoji_status);
         var isPremium = MessagesController.getInstance(currentAccount).isPremiumUser(user);
         var statusColor = Theme.getColor(COLOR_KEY_STATUS);
         if (emojiStatusId != 0) {

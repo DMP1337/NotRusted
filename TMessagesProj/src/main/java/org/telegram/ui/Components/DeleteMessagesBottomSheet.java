@@ -19,8 +19,7 @@ import android.view.View;
 import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.RecyclerView;
 
-import com.radolyn.ayugram.utils.AyuState;
-
+import com.radolyn.ayugram.utils.AyuMessageSnapshots;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BotWebViewVibrationEffect;
 import org.telegram.messenger.ChatObject;
@@ -35,7 +34,7 @@ import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_communities;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
@@ -55,8 +54,8 @@ public class DeleteMessagesBottomSheet extends BottomSheetWithRecyclerListView {
 
     private ButtonWithCounterView actionButton;
 
-    private TLRPC.Chat inChat;
-    private TLRPC.Chat inCommunity;
+    private TLGen_Chat inChat;
+    private TLGen_Chat inCommunity;
     private boolean isForum;
     private ArrayList<MessageObject> messages;
     private long mergeDialogId;
@@ -83,7 +82,7 @@ public class DeleteMessagesBottomSheet extends BottomSheetWithRecyclerListView {
 
     private boolean banFromCommunity;
     private long banFromCommunityDialogId;
-    private TL_communities.ParticipantJoinedChats banFromCommunityChats;
+    private TLGen_communities_ParticipantJoinedChats banFromCommunityChats;
 
     private int[] participantMessageCounts;
     private boolean participantMessageCountsLoading = false;
@@ -208,8 +207,8 @@ public class DeleteMessagesBottomSheet extends BottomSheetWithRecyclerListView {
 
             TLObject userOrChat = first();
             String name;
-            if (userOrChat instanceof TLRPC.User) {
-                name = UserObject.getForcedFirstName((TLRPC.User) userOrChat);
+            if (userOrChat instanceof TLGen_User) {
+                name = UserObject.getForcedFirstName((TLGen_User) userOrChat);
             } else {
                 name = ContactsController.formatName(userOrChat);
             }
@@ -301,7 +300,7 @@ public class DeleteMessagesBottomSheet extends BottomSheetWithRecyclerListView {
         }
     }
 
-    public DeleteMessagesBottomSheet(BaseFragment fragment, TLRPC.Chat inChat,
+    public DeleteMessagesBottomSheet(BaseFragment fragment, TLGen_Chat inChat,
                                      ArrayList<MessageObject> messages,
                                      ArrayList<TLObject> actionParticipants,
                                      TLRPC.ChannelParticipant[] channelParticipants,
@@ -463,7 +462,7 @@ public class DeleteMessagesBottomSheet extends BottomSheetWithRecyclerListView {
             if (hasAnyDefaultRights()) {
                 for (int i = 0; i < actionParticipants.size(); i++) {
                     TLRPC.ChannelParticipant channelParticipant = i < channelParticipants.length ? channelParticipants[i] : null;
-                    if (actionParticipants.get(i) instanceof TLRPC.Chat) {
+                    if (actionParticipants.get(i) instanceof TLGen_Chat) {
                         continue;
                     }
                     if (channelParticipant instanceof TLRPC.TL_channelParticipantBanned && channelParticipant.banned_rights != null && !canBeRestricted(channelParticipant.banned_rights)) {
@@ -679,17 +678,17 @@ public class DeleteMessagesBottomSheet extends BottomSheetWithRecyclerListView {
         for (int a = 0; a < deleteAll.totalCount; a++) {
             final int i = a;
 
-            final TLRPC.TL_messages_search req = new TLRPC.TL_messages_search();
+            final TLMethod_messages_search req = new TLMethod_messages_search();
             req.peer = MessagesController.getInputPeer(inChat);
             req.q = "";
-            final TLRPC.InputPeer inputPeer = MessagesController.getInputPeer(deleteAll.options.get(a));
+            final TLGen_InputPeer inputPeer = MessagesController.getInputPeer(deleteAll.options.get(a));
             req.from_id = inputPeer;
             req.flags |= 1;
-            req.filter = new TLRPC.TL_inputMessagesFilterEmpty();
+            req.filter = new TLGen_MessagesFilter_inputMessagesFilterEmpty();
             req.limit = 1;
             ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-                if (response instanceof TLRPC.TL_messages_channelMessages) {
-                    int totalCount = ((TLRPC.TL_messages_channelMessages) response).count;
+                if (response instanceof TLGen_messages_Messages_channelMessages) {
+                    int totalCount = ((TLGen_messages_Messages_channelMessages) response).count;
                     int alreadyAccountedFor = (int) messages.stream()
                             .filter(msg -> MessageObject.peersEqual(inputPeer, msg.messageOwner.from_id))
                             .count();
@@ -1127,16 +1126,15 @@ public class DeleteMessagesBottomSheet extends BottomSheetWithRecyclerListView {
                 });
             }
         } else {
+            for (var message : messages) {
+                long messageDialogId = mergeDialogId != 0 && message.messageOwner.peer_id != null && message.messageOwner.peer_id.chat_id == -mergeDialogId ? mergeDialogId : -inChat.id;
+                AyuMessageSnapshots.registerDeletion(currentAccount, message.messageOwner, messageDialogId, message.getId(), true);
+            }
+
             if (!supergroupMessageIds.isEmpty()) {
-                for (int i = 0; i < supergroupMessageIds.size(); i++) {
-                    AyuState.permitDeleteMessage(-inChat.id, supergroupMessageIds.get(i));
-                }
                 MessagesController.getInstance(currentAccount).deleteMessages(supergroupMessageIds, null, null, -inChat.id, topicId, false, mode);
             }
             if (!groupMessageIds.isEmpty()) {
-                for (int i = 0; i < groupMessageIds.size(); i++) {
-                    AyuState.permitDeleteMessage(mergeDialogId, groupMessageIds.get(i));
-                }
                 MessagesController.getInstance(currentAccount).deleteMessages(groupMessageIds, null, null, mergeDialogId, topicId, true, mode);
             }
         }
@@ -1148,91 +1146,98 @@ public class DeleteMessagesBottomSheet extends BottomSheetWithRecyclerListView {
             }
             if (restrict) {
                 TLRPC.TL_chatBannedRights rights = bannedRightsOr(bannedRights, participantsBannedRights.get(i));
-                if (participant instanceof TLRPC.User) {
-                    MessagesController.getInstance(currentAccount).setParticipantBannedRole(chatId, (TLRPC.User) participant, null, rights, false, getBaseFragment());
-                } else if (participant instanceof TLRPC.Chat) {
-                    MessagesController.getInstance(currentAccount).setParticipantBannedRole(chatId, null, (TLRPC.Chat) participant, rights, false, getBaseFragment());
+                if (participant instanceof TLGen_User) {
+                    MessagesController.getInstance(currentAccount).setParticipantBannedRole(chatId, (TLGen_User) participant, null, rights, false, getBaseFragment());
+                } else if (participant instanceof TLGen_Chat) {
+                    MessagesController.getInstance(currentAccount).setParticipantBannedRole(chatId, null, (TLGen_Chat) participant, rights, false, getBaseFragment());
                 }
             } else {
-                if (participant instanceof TLRPC.User) {
-                    MessagesController.getInstance(currentAccount).deleteParticipantFromChat(chatId, (TLRPC.User) participant, null, false, false);
-                } else if (participant instanceof TLRPC.Chat) {
-                    MessagesController.getInstance(currentAccount).deleteParticipantFromChat(chatId, null, (TLRPC.Chat) participant, false, false);
+                if (participant instanceof TLGen_User) {
+                    MessagesController.getInstance(currentAccount).deleteParticipantFromChat(chatId, (TLGen_User) participant, null, false, false);
+                } else if (participant instanceof TLGen_Chat) {
+                    MessagesController.getInstance(currentAccount).deleteParticipantFromChat(chatId, null, (TLGen_Chat) participant, false, false);
                 }
             }
         });
 
         report.forEachSelected((participant, i) -> {
+            if (isReactionOnlyMode) {
+                // the participant is the author of the reaction, not of the message
+                for (int messageId : supergroupMessageIds) {
+                    final TLMethod_messages_reportReaction req = new TLMethod_messages_reportReaction();
+                    req.peer = MessagesController.getInputPeer(inChat);
+                    req.id = messageId;
+                    req.reaction_peer = MessagesController.getInputPeer(participant);
+                    ConnectionsManager.getInstance(currentAccount).sendRequest(req, null);
+                }
+                return;
+            }
+
             final ArrayList<Integer> ids = messages.stream()
-                    .filter(msg -> msg.messageOwner.peer_id != null && msg.messageOwner.peer_id.chat_id != -mergeDialogId)
-                    .filter(msg -> !msg.isAyuDeleted())
+                    .filter(msg -> msg.messageOwner.peer_id != null && (msg.messageOwner.peer_id.chat_id != -mergeDialogId || mergeDialogId == 0) && !msg.messageOwner.ayuDeleted)
                     .filter(msg -> {
-                        if (participant instanceof TLRPC.User) {
-                            return msg.messageOwner.from_id.user_id == ((TLRPC.User) participant).id;
-                        } else if (participant instanceof TLRPC.Chat) {
-                            return msg.messageOwner.from_id.user_id == ((TLRPC.Chat) participant).id;
+                        if (participant instanceof TLGen_User) {
+                            return msg.messageOwner.from_id.user_id == ((TLGen_User) participant).id;
+                        } else if (participant instanceof TLGen_Chat) {
+                            return msg.messageOwner.from_id.user_id == ((TLGen_Chat) participant).id;
                         }
                         return false;
                     })
                     .map(MessageObject::getId)
                     .collect(Collectors.toCollection(ArrayList::new));
 
-            if (isReactionOnlyMode && participant instanceof TLRPC.User && ids.size() == 1) {
-                TLRPC.TL_messages_reportReaction req = new TLRPC.TL_messages_reportReaction();
-                req.peer = MessagesController.getInputPeer(inChat);
-                req.user_id = MessagesController.getInstance(currentAccount).getInputUser((TLRPC.User) participant);
-                req.id = ids.get(0);
-                ConnectionsManager.getInstance(currentAccount).sendRequest(req, null);
-            } else {
-                TLRPC.TL_channels_reportSpam req = new TLRPC.TL_channels_reportSpam();
-                req.channel = MessagesController.getInputChannel(inChat);
-                if (participant instanceof TLRPC.User) {
-                    req.participant = MessagesController.getInputPeer((TLRPC.User) participant);
-                } else if (participant instanceof TLRPC.Chat) {
-                    req.participant = MessagesController.getInputPeer((TLRPC.Chat) participant);
-                }
-                req.id = ids;
-                ConnectionsManager.getInstance(currentAccount).sendRequest(req, null);
+            if (ids.isEmpty()) {
+                return;
             }
+
+            TLMethod_channels_reportSpam req = new TLMethod_channels_reportSpam();
+            req.channel = MessagesController.getInputChannel(inChat);
+            if (participant instanceof TLGen_User) {
+                req.participant = MessagesController.getInputPeer((TLGen_User) participant);
+            } else if (participant instanceof TLGen_Chat) {
+                req.participant = MessagesController.getInputPeer((TLGen_Chat) participant);
+            }
+            req.id = ids;
+            ConnectionsManager.getInstance(currentAccount).sendRequest(req, null);
         });
 
 
         if (isSingleUsersMode) {
             deleteAll.forEach((participant, i) -> {
                 if (restrictUserDeleteAllMessages) {
-                    if (participant instanceof TLRPC.User) {
+                    if (participant instanceof TLGen_User) {
                         MessagesController.getInstance(currentAccount)
-                            .deleteUserChannelHistory(inChat, (TLRPC.User) participant, null, 0);
-                    } else if (participant instanceof TLRPC.Chat) {
+                            .deleteUserChannelHistory(inChat, (TLGen_User) participant, null, 0);
+                    } else if (participant instanceof TLGen_Chat) {
                         MessagesController.getInstance(currentAccount)
-                            .deleteUserChannelHistory(inChat, null, (TLRPC.Chat) participant, 0);
+                            .deleteUserChannelHistory(inChat, null, (TLGen_Chat) participant, 0);
                     }
                 }
                 if (restrictUserDeleteAllReactions) {
-                    if (participant instanceof TLRPC.User) {
+                    if (participant instanceof TLGen_User) {
                         MessagesController.getInstance(currentAccount)
-                            .deleteUserChannelAllReactions(inChat, (TLRPC.User) participant, null);
-                    } else if (participant instanceof TLRPC.Chat) {
+                            .deleteUserChannelAllReactions(inChat, (TLGen_User) participant, null);
+                    } else if (participant instanceof TLGen_Chat) {
                         MessagesController.getInstance(currentAccount)
-                            .deleteUserChannelAllReactions(inChat, null, (TLRPC.Chat) participant);
+                            .deleteUserChannelAllReactions(inChat, null, (TLGen_Chat) participant);
                     }
                 }
             });
         } else {
             deleteAll.forEachSelected((participant, i) -> {
-                if (participant instanceof TLRPC.User) {
-                    MessagesController.getInstance(currentAccount).deleteUserChannelHistory(inChat, (TLRPC.User) participant, null, 0);
-                } else if (participant instanceof TLRPC.Chat) {
-                    MessagesController.getInstance(currentAccount).deleteUserChannelHistory(inChat, null, (TLRPC.Chat) participant, 0);
+                if (participant instanceof TLGen_User) {
+                    MessagesController.getInstance(currentAccount).deleteUserChannelHistory(inChat, (TLGen_User) participant, null, 0);
+                } else if (participant instanceof TLGen_Chat) {
+                    MessagesController.getInstance(currentAccount).deleteUserChannelHistory(inChat, null, (TLGen_Chat) participant, 0);
                 }
             });
             deleteAllReactions.forEachSelected((participant, i) -> {
-                if (participant instanceof TLRPC.User) {
+                if (participant instanceof TLGen_User) {
                     MessagesController.getInstance(currentAccount)
-                        .deleteUserChannelAllReactions(inChat, (TLRPC.User) participant, null);
-                } else if (participant instanceof TLRPC.Chat) {
+                        .deleteUserChannelAllReactions(inChat, (TLGen_User) participant, null);
+                } else if (participant instanceof TLGen_Chat) {
                     MessagesController.getInstance(currentAccount)
-                        .deleteUserChannelAllReactions(inChat, null, (TLRPC.Chat) participant);
+                        .deleteUserChannelAllReactions(inChat, null, (TLGen_Chat) participant);
                 }
             });
         }

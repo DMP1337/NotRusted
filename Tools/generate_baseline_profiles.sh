@@ -16,7 +16,7 @@ cd "$(dirname "$0")/.."
 
 export JAVA_HOME="${JAVA_HOME:-/Library/Java/JavaVirtualMachines/jdk-17.jdk/Contents/Home}"
 
-APP_ID="com.exteragram.messenger"
+APP_PACKAGE="$(sed -n 's/^APP_PACKAGE=//p' gradle.properties)"
 TEST_ID="com.exteragram.messenger.baselineprofile"
 RUNNER="androidx.test.runner.AndroidJUnitRunner"
 DEVICE_OUT="/sdcard/Android/media/$TEST_ID"
@@ -38,12 +38,6 @@ if [ "$(adb devices | awk '$2 == "device"' | wc -l)" -eq 0 ]; then
     exit 1
 fi
 
-if $do_run && ! adb shell pm path "$APP_ID" > /dev/null 2>&1; then
-    echo "$APP_ID is not installed. Install and sign in first, otherwise the journey only" >&2
-    echo "reaches the login screen and the profile is worthless." >&2
-    exit 1
-fi
-
 workdir="$(mktemp -d)"
 trap 'rm -rf "$workdir"' EXIT
 
@@ -55,6 +49,12 @@ for variant in "${variants[@]}"; do
         *) consumer="Release" ;;
     esac
     profile_dir="TMessagesProj/src/${flavor}${consumer}/generated/baselineProfiles"
+
+    case "$variant" in
+        *Fcmweb) app_id="org.telegram.messenger.web" ;;
+        *Fcm) app_id="org.telegram.messenger" ;;
+        *) app_id="$APP_PACKAGE" ;;
+    esac
 
     if $do_install; then
         echo "==> Building $variant"
@@ -79,10 +79,16 @@ for variant in "${variants[@]}"; do
         continue
     fi
 
+    if ! adb shell pm path "$app_id" > /dev/null 2>&1; then
+        echo "$app_id is not installed. Install and sign in first, otherwise the journey only" >&2
+        echo "reaches the login screen and the profile is worthless." >&2
+        exit 1
+    fi
+
     echo "==> Running the journey on device"
     adb shell rm -rf "$DEVICE_OUT" > /dev/null 2>&1 || true
     adb shell am instrument -w \
-        -e targetAppId "$APP_ID" \
+        -e targetAppId "$app_id" \
         -e class "$TEST_ID.BaselineProfileGenerator" \
         "$TEST_ID/$RUNNER" 2>&1 | tee "$workdir/instrument.log"
 

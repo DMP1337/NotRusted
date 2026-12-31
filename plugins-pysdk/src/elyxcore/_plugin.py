@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import os
 import re
@@ -72,7 +73,7 @@ from elyxcore.localization import Strings
 ALLOWED_METAINFO = [
     "name", "description", "version", "icon", "id", "author",
     "min_version", "app_version", "sdk_version", "requires",
-    "requirements", "category", "permissions",
+    "requirements", "category",
 ]
 BASE_METAINFO = {
     "description": "Description not provided",
@@ -522,6 +523,12 @@ class ElyxPlugin:
             new.update(result)
             result = new
 
+        icon = result.get("icon")
+        if isinstance(icon, int) and not isinstance(icon, bool):
+            result["icon"] = str(icon)
+        elif icon is not None and not isinstance(icon, str):
+            result.pop("icon", None)
+
         reqs = result.get("requirements", "")
         result["requirements"] = [r.strip() for r in re.split(",(?!\s*[<>=!~(])", reqs) if r.strip()] if reqs else []
         if not result["requirements"]:
@@ -582,20 +589,6 @@ class ElyxPlugin:
         metadata.setEnabled(pc.preferences.getBoolean(f"plugin_enabled_{id_}", False))
         if metainfo.get("requirements", None):
             metadata.setRequirements(Arrays.asList(metainfo.get("requirements")))
-        raw_perms = metainfo.get("permissions", None)
-        if raw_perms is not None:
-            if isinstance(raw_perms, str):
-                perms_list = [p.strip() for p in raw_perms.split(",") if p.strip()]
-            elif isinstance(raw_perms, (list, tuple)):
-                perms_list = [str(p).strip() for p in raw_perms if p is not None and str(p).strip()]
-            else:
-                perms_list = []
-            try:
-                from com.exteragram.messenger.plugins.security import PluginPermissions
-                metadata.setPermissions(PluginPermissions.sanitize(Arrays.asList(perms_list)))
-            except Exception:
-                metadata.setPermissions(Arrays.asList(perms_list))
-            metadata.setPermissionsDeclared(True)
 
         if metainfo.get("requires", None):
             for plugin_id, link_to_download in metainfo["requires"].items():
@@ -714,7 +707,33 @@ def _read_wheel_roots(pluginId: str) -> tuple[Path, ...]:
 
 def _drop_wheel_paths(lib_dir: Path) -> None:
     prefix = str(lib_dir)
-    sys.path[:] = [entry for entry in sys.path if entry != prefix and not entry.startswith(prefix + os.sep)]
+    try:
+        resolved_prefix = str(lib_dir.resolve())
+    except OSError:
+        resolved_prefix = prefix
+    prefixes = (prefix,) if resolved_prefix == prefix else (prefix, resolved_prefix)
+
+    def _matches(entry: str) -> bool:
+        return any(entry == p or entry.startswith(p + os.sep) for p in prefixes)
+
+    sys.path[:] = [entry for entry in sys.path if not (isinstance(entry, str) and _matches(entry))]
+    for key in tuple(sys.path_importer_cache):
+        if isinstance(key, str) and _matches(key):
+            sys.path_importer_cache.pop(key, None)
+    for name in tuple(sys.modules):
+        mod = sys.modules.get(name)
+        file_attr = getattr(mod, "__file__", None)
+        if isinstance(file_attr, str) and _matches(file_attr):
+            sys.modules.pop(name, None)
+            continue
+        path_attr = getattr(mod, "__path__", None)
+        if path_attr is not None:
+            try:
+                if any(isinstance(p, str) and _matches(p) for p in list(path_attr)):
+                    sys.modules.pop(name, None)
+            except Exception:
+                pass
+    importlib.invalidate_caches()
 
 
 def _clear_local_wheels(pluginId: str) -> None:
@@ -722,6 +741,7 @@ def _clear_local_wheels(pluginId: str) -> None:
     _drop_wheel_paths(lib_dir)
     if lib_dir.exists():
         shutil.rmtree(str(lib_dir), ignore_errors=True)
+    _drop_wheel_paths(lib_dir)
 
 
 def _install_local_wheels(plugin: "ElyxPlugin", pluginId: str) -> None:

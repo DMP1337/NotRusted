@@ -38,6 +38,7 @@ import com.exteragram.messenger.plugins.models.SettingItem
 import com.exteragram.messenger.plugins.models.SwitchSetting
 import com.exteragram.messenger.plugins.models.TextSetting
 import com.exteragram.messenger.plugins.ui.components.PluginEditTextCell
+import com.exteragram.messenger.plugins.ui.components.PluginSelectorCell
 import com.exteragram.messenger.plugins.ui.components.PluginTranslateButton
 import com.exteragram.messenger.preferences.BasePreferencesActivity
 import com.exteragram.messenger.preferences.utils.SettingsRegistry
@@ -49,7 +50,6 @@ import org.telegram.messenger.LocaleController.formatString
 import org.telegram.messenger.LocaleController.getString
 import org.telegram.messenger.NotificationCenter
 import org.telegram.messenger.R
-import org.telegram.ui.ActionBar.ActionBar
 import org.telegram.ui.ActionBar.ActionBarMenu
 import org.telegram.ui.ActionBar.ActionBarMenuItem
 import org.telegram.ui.ActionBar.AlertDialog
@@ -181,15 +181,6 @@ class PluginSettingsActivity : BasePreferencesActivity,
         val contentView = super.createView(context)
 
         val menu: ActionBarMenu = actionBar.createMenu()
-        actionBar.setActionBarMenuOnItemClick(object : ActionBar.ActionBarMenuOnItemClick() {
-            override fun onItemClick(id: Int) {
-                when (id) {
-                    -1 -> finishFragment()
-                    MENU_PERMISSIONS -> presentFragment(PluginPermissionsActivity(plugin.getId()))
-                    MENU_ACTIVITY_LOG -> presentFragment(PluginActivityLogActivity(plugin.getId()))
-                }
-            }
-        })
         translateItem = menu.addItem(1, 0).apply {
             val button = PluginTranslateButton(context, Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourceProvider))
             addView(button, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT.toFloat()))
@@ -238,10 +229,6 @@ class PluginSettingsActivity : BasePreferencesActivity,
                 }
             }
         }
-
-        val otherItem = menu.addItem(2, R.drawable.ic_ab_other)
-        otherItem.addSubItem(MENU_PERMISSIONS, R.drawable.msg_permissions, getString(R.string.PluginPermissions))
-        otherItem.addSubItem(MENU_ACTIVITY_LOG, R.drawable.msg_log, getString(R.string.PluginActivityLog))
 
         checkTargetSetting()
         updateTranslateItem(false)
@@ -383,7 +370,7 @@ class PluginSettingsActivity : BasePreferencesActivity,
                             }
 
                             val selectorItems = settingDef.items.map { tr(it).orEmpty() }.toTypedArray()
-                            UItem.asButton(0, tr(text), selectorItems[currentValue]).apply {
+                            PluginSelectorCell.Factory.of(tr(text), selectorItems[currentValue]).apply {
                                 texts = selectorItems
                                 intValue = currentValue
                                 if (iconResId != 0)
@@ -493,7 +480,7 @@ class PluginSettingsActivity : BasePreferencesActivity,
             is NotificationsCheckCell -> toggleSwitch(item, key, !view.isChecked) { view.isChecked = it }
             is TextCell -> {
                 when (item.settingItem) {
-                    is SelectorSetting -> showSelectorDialog(item, view, key)
+                    is SelectorSetting -> showSelector(item, key)
                     is InputSetting -> showStringInputDialog(item, view, key)
                 }
             }
@@ -640,17 +627,26 @@ class PluginSettingsActivity : BasePreferencesActivity,
         showDialog(dialog)
     }
 
-    private fun showSelectorDialog(item: UItem, view: View, key: String) {
+    private fun showSelector(item: UItem, key: String) {
         val selectorSetting = item.settingItem as? SelectorSetting ?: return
         if (parentActivity == null) return
+
+        val selectorItems = selectorSetting.items.map { translation.text(it).orEmpty() }
+        val currentValue = PluginsController.getInstance()
+            .getPluginSettingInt(plugin.getId(), key, selectorSetting.defaultValue)
+        val onSelected = { i: Int ->
+            (listView.findViewByItemId(item.id) as? TextCell)?.setValue(selectorItems[i], true)
+            PluginsController.runOnPluginsQueue {
+                PluginsController.getInstance()
+                    .setPluginSettingAndTriggerOnChange(plugin.getId(), key, i, selectorSetting.onChangeCallback)
+            }
+        }
+        if (!selectorSetting.dialog && showListMenu(item.id, selectorItems.toTypedArray(), null, currentValue) { onSelected(it) }) return
 
         var dialog: Dialog? = null
         val linearLayout = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
         }
-        val selectorItems = selectorSetting.items.map { translation.text(it).orEmpty() }
-        val currentValue = PluginsController.getInstance()
-            .getPluginSettingInt(plugin.getId(), key, selectorSetting.defaultValue)
 
         for (i in selectorItems.indices) {
             val cell = RadioColorCell(parentActivity).apply {
@@ -668,11 +664,7 @@ class PluginSettingsActivity : BasePreferencesActivity,
             linearLayout.addView(cell)
             cell.setOnClickListener {
                 dialog?.dismiss()
-                (view as TextCell).setValue(selectorItems[i], true)
-                PluginsController.runOnPluginsQueue {
-                    PluginsController.getInstance()
-                        .setPluginSettingAndTriggerOnChange(plugin.getId(), key, i, selectorSetting.onChangeCallback)
-                }
+                onSelected(i)
             }
         }
 
@@ -736,10 +728,5 @@ class PluginSettingsActivity : BasePreferencesActivity,
                 }
             }
         }
-    }
-
-    companion object {
-        private const val MENU_PERMISSIONS = 10
-        private const val MENU_ACTIVITY_LOG = 11
     }
 }

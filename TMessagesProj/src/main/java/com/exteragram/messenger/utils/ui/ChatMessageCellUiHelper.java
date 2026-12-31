@@ -237,6 +237,10 @@ public final class ChatMessageCellUiHelper {
     private static int timeIconFilterColor;
 
     public static void drawTimeIcon(Canvas canvas, Drawable drawable, ChatMessageCell cell) {
+        // a vector drawable is rendered with the last alpha set in the frame: the callers' reset to 255 would show it
+        if (drawable.getAlpha() == 0) {
+            return;
+        }
         int key;
         if (drawable == Theme.chat_msgInViewsDrawable || drawable == Theme.chat_msgInRepliesDrawable || drawable == Theme.chat_msgInPinnedDrawable) {
             key = Theme.key_chat_inViews;

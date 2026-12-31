@@ -12,7 +12,6 @@
     <color name="ic_background_notrusted">#1B1D1F</color>
     <color name="ic_background_sus">#FFDE2A</color>
     <color name="ic_background_cyberpunk">#0C0E15</color>
-    <color name="shortcut_icon_background">#FF2B2F33</color>
 
     <color name="black">#000000</color>
     <color name="white">#FFFFFF</color>
@@ -24,8 +23,10 @@
     <color name="mGreen200">#A5D6A7</color>  
     <color name="mGreen500">#4CAF50</color>  
     <color name="mGreen800">#2E7D32</color>   
-    <color name="monetRedLight">#B3261E</color>
-    <color name="monetRedDark">#F2B8B5</color>
-    <color name="monetRedCall">#EF5350</color>
-    <color name="monetGreenCall">#4CAF50</color>
+    <color name="mError10">#410E0B</color>
+    <color name="mError20">#601410</color>
+    <color name="mError30">#8C1D18</color>
+    <color name="mError40">#B3261E</color>
+    <color name="mError80">#F2B8B5</color>
+    <color name="mError90">#F9DEDC</color>
 </resources>

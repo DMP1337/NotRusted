@@ -28,19 +28,17 @@ import android.view.Gravity;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.pm.PackageInfoCompat;
-
 import com.exteragram.messenger.preferences.utils.IconShapeHelper;
 import com.exteragram.messenger.utils.ui.MonetUtils;
+import com.radolyn.ayugram.AyuInfra;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildVars;
-import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.LayoutHelper;
@@ -88,7 +86,7 @@ public class HeaderSettingsCell extends LinearLayout implements CustomPreference
         titleTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
         titleTextView.setTypeface(AndroidUtilities.bold());
         titleTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
-        titleTextView.setText(LocaleController.getString(R.string.exteraAppName));
+        titleTextView.setText("exteraGram");
         titleTextView.setLines(1);
         titleTextView.setMaxLines(1);
         titleTextView.setSingleLine(true);
@@ -146,5 +144,31 @@ public class HeaderSettingsCell extends LinearLayout implements CustomPreference
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         super.onMeasure(MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+    }
+
+    public void setIsAyuGram(boolean value) {
+        if (!value) {
+            return;
+        }
+
+        titleTextView.setText("AyuGram");
+        subtitleTextView.setText(AyuInfra.getAppVersion());
+
+        Theme.ThemeInfo theme = Theme.getActiveTheme();
+        var isMonet = theme.isMonet() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
+
+        Drawable arrow;
+        if (isMonet) {
+            arrow = ContextCompat.getDrawable(getContext(), R.drawable.ic_logo_foreground).mutate();
+            arrow.setColorFilter(new PorterDuffColorFilter(MonetUtils.getColor(theme.isDark() ? "a1_200" : "a1_700"), PorterDuff.Mode.MULTIPLY));
+            var color = MonetUtils.getColor(theme.isDark() ? "a2_800" : "a1_100");
+            imageView.setBackgroundColor(color);
+        } else {
+            arrow = ContextCompat.getDrawable(getContext(), R.drawable.ic_logo_foreground2).mutate();
+            var bg = ContextCompat.getDrawable(getContext(), R.drawable.ic_background_settings).mutate();
+            imageView.setBackground(bg);
+        }
+
+        imageView.setImageDrawable(arrow);
     }
 }

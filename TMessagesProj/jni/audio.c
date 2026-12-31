@@ -25,6 +25,18 @@ typedef struct {
 } OpusHeader;
 
 typedef struct {
+    unsigned char *data;
+    int maxlen;
+    int pos;
+} Packet;
+
+typedef struct {
+    const unsigned char *data;
+    int maxlen;
+    int pos;
+} ROPacket;
+
+typedef struct {
     void *readdata;
     opus_int64 total_samples_per_channel;
     int rawmode;
@@ -42,44 +54,165 @@ typedef struct {
     int copy_comments;
 } oe_enc_opt;
 
-int32_t notrusted_opus_header_to_packet(
-        int32_t channels, int32_t preskip, uint32_t input_sample_rate, int32_t gain,
-        int32_t channel_mapping, int32_t nb_streams, int32_t nb_coupled,
-        const uint8_t *stream_map, uint8_t *out_packet, int32_t max_len);
-int32_t notrusted_opus_comment_build(const char *vendor, size_t pad_amount, uint8_t **out_buf, int32_t *out_len);
-void notrusted_opus_comment_free(uint8_t *ptr, int32_t len);
-
-int opus_header_to_packet(const OpusHeader *h, unsigned char *packet, int len) {
-    return notrusted_opus_header_to_packet(
-            h->channels, h->preskip, h->input_sample_rate, h->gain,
-            h->channel_mapping, h->nb_streams, h->nb_coupled,
-            h->stream_map, packet, len);
+static int write_uint32(Packet *p, ogg_uint32_t val) {
+    if (p->pos > p->maxlen - 4) {
+        return 0;
+    }
+    p->data[p->pos  ] = (val    ) & 0xFF;
+    p->data[p->pos+1] = (val>> 8) & 0xFF;
+    p->data[p->pos+2] = (val>>16) & 0xFF;
+    p->data[p->pos+3] = (val>>24) & 0xFF;
+    p->pos += 4;
+    return 1;
 }
 
-static void comment_init(char **comments, int *length, const char *vendor_string) {
-    uint8_t *buf = NULL;
-    int32_t len = 0;
-    if (notrusted_opus_comment_build(vendor_string, 0, &buf, &len)) {
-        *comments = (char *) buf;
-        *length = len;
-    } else {
-        *comments = NULL;
-        *length = 0;
+static int write_uint16(Packet *p, ogg_uint16_t val) {
+    if (p->pos > p->maxlen-2) {
+        return 0;
     }
+    p->data[p->pos  ] = (val    ) & 0xFF;
+    p->data[p->pos+1] = (val>> 8) & 0xFF;
+    p->pos += 2;
+    return 1;
+}
+
+static int write_chars(Packet *p, const unsigned char *str, int nb_chars)
+{
+    int i;
+    if (p->pos>p->maxlen-nb_chars)
+        return 0;
+    for (i=0;i<nb_chars;i++)
+        p->data[p->pos++] = str[i];
+    return 1;
+}
+
+static int read_uint32(ROPacket *p, ogg_uint32_t *val)
+{
+    if (p->pos>p->maxlen-4)
+        return 0;
+    *val =  (ogg_uint32_t)p->data[p->pos  ];
+    *val |= (ogg_uint32_t)p->data[p->pos+1]<< 8;
+    *val |= (ogg_uint32_t)p->data[p->pos+2]<<16;
+    *val |= (ogg_uint32_t)p->data[p->pos+3]<<24;
+    p->pos += 4;
+    return 1;
+}
+
+static int read_uint16(ROPacket *p, ogg_uint16_t *val)
+{
+    if (p->pos>p->maxlen-2)
+        return 0;
+    *val =  (ogg_uint16_t)p->data[p->pos  ];
+    *val |= (ogg_uint16_t)p->data[p->pos+1]<<8;
+    p->pos += 2;
+    return 1;
+}
+
+static int read_chars(ROPacket *p, unsigned char *str, int nb_chars)
+{
+    int i;
+    if (p->pos>p->maxlen-nb_chars)
+        return 0;
+    for (i=0;i<nb_chars;i++)
+        str[i] = p->data[p->pos++];
+    return 1;
+}
+
+int opus_header_to_packet(const OpusHeader *h, unsigned char *packet, int len) {
+    int i;
+    Packet p;
+    unsigned char ch;
+    
+    p.data = packet;
+    p.maxlen = len;
+    p.pos = 0;
+    if (len < 19) {
+        return 0;
+    }
+    if (!write_chars(&p, (const unsigned char *)"OpusHead", 8)) {
+        return 0;
+    }
+
+    ch = 1;
+    if (!write_chars(&p, &ch, 1)) {
+        return 0;
+    }
+    
+    ch = h->channels;
+    if (!write_chars(&p, &ch, 1)) {
+        return 0;
+    }
+    
+    if (!write_uint16(&p, h->preskip)) {
+        return 0;
+    }
+    
+    if (!write_uint32(&p, h->input_sample_rate)) {
+        return 0;
+    }
+    
+    if (!write_uint16(&p, h->gain)) {
+        return 0;
+    }
+    
+    ch = h->channel_mapping;
+    if (!write_chars(&p, &ch, 1)) {
+        return 0;
+    }
+    
+    if (h->channel_mapping != 0) {
+        ch = h->nb_streams;
+        if (!write_chars(&p, &ch, 1)) {
+            return 0;
+        }
+        
+        ch = h->nb_coupled;
+        if (!write_chars(&p, &ch, 1)) {
+            return 0;
+        }
+        
+        /* Multi-stream support */
+        for (i = 0; i < h->channels; i++) {
+            if (!write_chars(&p, &h->stream_map[i], 1)) {
+                return 0;
+            }
+        }
+    }
+    
+    return p.pos;
+}
+
+#define writeint(buf, base, val) do { buf[base + 3] = ((val) >> 24) & 0xff; \
+buf[base + 2]=((val) >> 16) & 0xff; \
+buf[base + 1]=((val) >> 8) & 0xff; \
+buf[base] = (val) & 0xff; \
+} while(0)
+
+static void comment_init(char **comments, int *length, const char *vendor_string) {
+    // The 'vendor' field should be the actual encoding library used
+    size_t vendor_length = strlen(vendor_string);
+    int user_comment_list_length = 0;
+    size_t len = 8 + 4 + vendor_length + 4;
+    char *p = (char *)malloc(len);
+    memcpy(p, "OpusTags", 8);
+    writeint(p, 8, vendor_length);
+    memcpy(p + 12, vendor_string, vendor_length);
+    writeint(p, 12 + vendor_length, user_comment_list_length);
+    *length = len;
+    *comments = p;
 }
 
 static void comment_pad(char **comments, int* length, size_t amount) {
     if (amount > 0) {
-        notrusted_opus_comment_free((uint8_t *) *comments, *length);
-        uint8_t *buf = NULL;
-        int32_t len = 0;
-        if (notrusted_opus_comment_build(opus_get_version_string(), amount, &buf, &len)) {
-            *comments = (char *) buf;
-            *length = len;
-        } else {
-            *comments = NULL;
-            *length = 0;
+        char *p = *comments;
+        // Make sure there is at least amount worth of padding free, and round up to the maximum that fits in the current ogg segments
+        size_t newlen = (*length + amount + 255) / 255 * 255 - 1;
+        p = realloc(p, newlen);
+        for (int32_t i = *length; i < newlen; i++) {
+            p[i] = 0;
         }
+        *comments = p;
+        *length = newlen;
     }
 }
 
@@ -159,6 +292,10 @@ void cleanupRecorder() {
         free(_filePath);
         _filePath = 0;
     }
+    if (inopt.comments) {
+        free(inopt.comments);
+        inopt.comments = 0;
+    }
     memset(&os, 0, sizeof(ogg_stream_state));
     memset(&inopt, 0, sizeof(oe_enc_opt));
     memset(&header, 0, sizeof(OpusHeader));
@@ -201,6 +338,8 @@ int initRecorder(const char *path, opus_int32 sampleRate) {
     
     if (rate != coding_rate) {
         LOGE("Invalid rate");
+        free(inopt.comments);
+        inopt.comments = 0;
         return 0;
     }
     
@@ -214,6 +353,8 @@ int initRecorder(const char *path, opus_int32 sampleRate) {
     _encoder = opus_encoder_create(coding_rate, 1, opus_application, &result);
     if (result != OPUS_OK) {
         LOGE("Error cannot create encoder: %s", opus_strerror(result));
+        free(inopt.comments);
+        inopt.comments = 0;
         return 0;
     }
     
@@ -224,6 +365,8 @@ int initRecorder(const char *path, opus_int32 sampleRate) {
     //result = opus_encoder_ctl(_encoder, OPUS_SET_COMPLEXITY(10));
     if (result != OPUS_OK) {
         LOGE("Error OPUS_SET_BITRATE returned: %s", opus_strerror(result));
+        free(inopt.comments);
+        inopt.comments = 0;
         return 0;
     }
     
@@ -238,6 +381,8 @@ int initRecorder(const char *path, opus_int32 sampleRate) {
     result = opus_encoder_ctl(_encoder, OPUS_GET_LOOKAHEAD(&lookahead));
     if (result != OPUS_OK) {
         LOGE("Error OPUS_GET_LOOKAHEAD returned: %s", opus_strerror(result));
+        free(inopt.comments);
+        inopt.comments = 0;
         return 0;
     }
     
@@ -247,6 +392,8 @@ int initRecorder(const char *path, opus_int32 sampleRate) {
     
     if (ogg_stream_init(&os, serialno = rand()) == -1) {
         LOGE("Error: stream init failed");
+        free(inopt.comments);
+        inopt.comments = 0;
         return 0;
     }
     
@@ -268,6 +415,8 @@ int initRecorder(const char *path, opus_int32 sampleRate) {
         int pageBytesWritten = writeOggPage(&og, _fileOs);
         if (pageBytesWritten != og.header_len + og.body_len) {
             LOGE("Error: failed writing header to output stream");
+            free(inopt.comments);
+            inopt.comments = 0;
             return 0;
         }
         bytes_written += pageBytesWritten;
@@ -291,6 +440,8 @@ int initRecorder(const char *path, opus_int32 sampleRate) {
         int writtenPageBytes = writeOggPage(&og, _fileOs);
         if (writtenPageBytes != og.header_len + og.body_len) {
             LOGE("Error: failed writing header to output stream");
+            free(inopt.comments);
+            inopt.comments = 0;
             return 0;
         }
         
@@ -298,8 +449,8 @@ int initRecorder(const char *path, opus_int32 sampleRate) {
         pages_out++;
     }
     
-    notrusted_opus_comment_free((uint8_t *) inopt.comments, inopt.comments_length);
-    inopt.comments = NULL;
+    free(inopt.comments);
+    inopt.comments = 0;
     
     return 1;
 }
@@ -383,28 +534,7 @@ int writeFrame(uint8_t *framePcmBytes, uint32_t frameByteCount, int end) {
     return 1;
 }
 
-JNIEXPORT jint Java_org_telegram_messenger_MediaController_startRecord(JNIEnv *env, jclass class, jstring path, jint sampleRate) {
-    const char *pathStr = (*env)->GetStringUTFChars(env, path, 0);
-
-    int32_t result = initRecorder(pathStr, sampleRate);
-
-    if (pathStr != 0) {
-        (*env)->ReleaseStringUTFChars(env, path, pathStr);
-    }
-
-    return result;
-}
-
-JNIEXPORT jint Java_org_telegram_messenger_MediaController_writeFrame(JNIEnv *env, jclass class, jobject frame, jint len) {
-    jbyte *frameBytes = (*env)->GetDirectBufferAddress(env, frame);
-    return writeFrame((uint8_t *) frameBytes, (uint32_t) len, len / 2 < frame_size);
-}
-
-JNIEXPORT void Java_org_telegram_messenger_MediaController_stopRecord(JNIEnv *env, jclass class) {
-    cleanupRecorder();
-}
-
-
+/* isOpusFile and getWaveform moved to Rust (notrusted_jni/src/audio_native.rs) */
 
 JNIEXPORT void JNICALL Java_org_telegram_ui_Stories_recorder_FfmpegAudioWaveformLoader_init(JNIEnv *env, jobject obj, jstring pathJStr, jint count) {
     const char *path = (*env)->GetStringUTFChars(env, pathJStr, 0);
@@ -692,96 +822,6 @@ int cropOpusAudio(const char *inputPath, const char *outputPath, float startTime
     return success;
 }
 
-int append_stream(OggOpusFile *of, int16_t* buffer, int channels, int is_last) {
-    opus_int64 total_source_samples = op_pcm_total(of, -1);
-    if (total_source_samples < 0) {
-        LOGE("Failed to get source sample count: %lld",(long long) total_source_samples);
-        return 0;
-    }
-
-    while (total_source_samples > 0) {
-        int samples_read = op_read(of, buffer, frame_size, NULL);
-        if (samples_read < 0) {
-            LOGE("Decoding error from op_read(): %d", samples_read);
-            return 0;
-        }
-        if (samples_read == 0) {
-            break;
-        }
-        total_source_samples -= samples_read;
-        size_t byte_count = (size_t) samples_read * channels * sizeof(int16_t);
-        if (!writeFrame((uint8_t*) buffer, byte_count, is_last && total_source_samples <= 0)) {
-            LOGE("Failed to write encoded frame");
-            return 0;
-        }
-    }
-    return 1;
-}
-
-int joinOpusAudios(const char* file1, const char* file2, const char* dest) {
-    int error;
-    OggOpusFile *opusFile1 = op_open_file(file1, &error);
-    if (!opusFile1 || error != OPUS_OK) {
-        LOGE("Failed to open input opus file1: %s", opus_strerror(error));
-        return 0;
-    }
-    OggOpusFile *opusFile2 = op_open_file(file2, &error);
-    if (!opusFile2 || error != OPUS_OK) {
-        LOGE("Failed to open input opus file2: %s", opus_strerror(error));
-        if (opusFile2 != NULL) {
-            op_free(opusFile2);
-        }
-        op_free(opusFile1);
-        return 0;
-    }
-
-    const OpusHead *head1 = op_head(opusFile1, -1);
-    if (!head1) {
-        LOGE("Failed to read Opus header");
-        op_free(opusFile1);
-        op_free(opusFile2);
-        return 0;
-    }
-    const OpusHead *head2 = op_head(opusFile2, -1);
-    if (!head2) {
-        LOGE("Failed to read Opus header");
-        op_free(opusFile1);
-        op_free(opusFile2);
-        return 0;
-    }
-
-    int channels = MIN(head1->channel_count, head2->channel_count);
-    opus_int32 rate = 48000;
-
-    if (!initRecorder(dest, rate)) {
-        LOGE("Failed to init recorder");
-        op_free(opusFile1);
-        op_free(opusFile2);
-        return 0;
-    }
-
-    int16_t *buffer = malloc(sizeof(int16_t) * frame_size * channels);
-    if (!buffer) {
-        LOGE("Out of memory");
-        cleanupRecorder();
-        op_free(opusFile1);
-        op_free(opusFile2);
-        return 0;
-    }
-
-    int success = append_stream(opusFile1, buffer, channels, 0);
-    if (success) {
-        success = append_stream(opusFile2, buffer, channels, 1);
-    }
-
-    free(buffer);
-    cleanupRecorder();
-    op_free(opusFile1);
-    op_free(opusFile2);
-
-    return success;
-}
-
 JNIEXPORT jboolean Java_org_telegram_messenger_MediaController_cropOpusFile(JNIEnv *env, jclass class, jstring src, jstring dst, jlong startMs, jlong endMs) {
     const char* srcStr = (*env)->GetStringUTFChars(env, src, 0);
     const char* dstStr = (*env)->GetStringUTFChars(env, dst, 0);
@@ -791,18 +831,78 @@ JNIEXPORT jboolean Java_org_telegram_messenger_MediaController_cropOpusFile(JNIE
     return result == 1;
 }
 
-JNIEXPORT jboolean Java_org_telegram_messenger_MediaController_joinOpusFiles(JNIEnv* env, jclass class, jstring file1, jstring file2, jstring dest) {
-    const char* file1Str = (*env)->GetStringUTFChars(env, file1, 0);
-    const char* file2Str = (*env)->GetStringUTFChars(env, file2, 0);
-    const char* destStr = (*env)->GetStringUTFChars(env, dest, 0);
-    int result = joinOpusAudios(file1Str, file2Str, destStr);
-    (*env)->ReleaseStringUTFChars(env, file1, file1Str);
-    (*env)->ReleaseStringUTFChars(env, file2, file2Str);
-    (*env)->ReleaseStringUTFChars(env, dest, destStr);
-    return result == 1;
+#include <stdint.h>
+
+typedef struct {
+    DenoiseState *state;
+    float *input;
+    float *output;
+    int frame_size;
+} AudioNoiseSuppressorContext;
+
+static void destroyAudioNoiseSuppressorContext(AudioNoiseSuppressorContext *context) {
+    if (!context) {
+        return;
+    }
+    if (context->state) {
+        rnnoise_destroy(context->state);
+    }
+    free(context->input);
+    free(context->output);
+    free(context);
 }
 
-#include <stdint.h>
+static AudioNoiseSuppressorContext *createAudioNoiseSuppressorContext() {
+    AudioNoiseSuppressorContext *context = calloc(1, sizeof(AudioNoiseSuppressorContext));
+    if (!context) {
+        return NULL;
+    }
+    context->frame_size = rnnoise_get_frame_size();
+    if (context->frame_size <= 0) {
+        destroyAudioNoiseSuppressorContext(context);
+        return NULL;
+    }
+    context->input = malloc(sizeof(float) * context->frame_size);
+    context->output = malloc(sizeof(float) * context->frame_size);
+    context->state = rnnoise_create(NULL);
+    if (!context->input || !context->output || !context->state) {
+        destroyAudioNoiseSuppressorContext(context);
+        return NULL;
+    }
+    return context;
+}
+
+static int processAudioNoiseSuppressor(
+        AudioNoiseSuppressorContext *context,
+        int16_t *samples,
+        int sampleCount
+) {
+    if (!context || !samples || sampleCount < 0) {
+        return 0;
+    }
+    int sampleOffset = 0;
+    while (sampleOffset < sampleCount) {
+        int blockSamples = MIN(context->frame_size, sampleCount - sampleOffset);
+        for (int index = 0; index < blockSamples; index++) {
+            context->input[index] = samples[sampleOffset + index];
+        }
+        for (int index = blockSamples; index < context->frame_size; index++) {
+            context->input[index] = 0.0f;
+        }
+        rnnoise_process_frame(context->state, context->output, context->input);
+        for (int index = 0; index < blockSamples; index++) {
+            if (!isfinite(context->output[index])) {
+                return 0;
+            }
+        }
+        for (int index = 0; index < blockSamples; index++) {
+            float sample = fmaxf(-32768.0f, fminf(32767.0f, context->output[index]));
+            samples[sampleOffset + index] = (int16_t) lrintf(sample);
+        }
+        sampleOffset += blockSamples;
+    }
+    return 1;
+}
 
 typedef struct {
     opus_int32 rate;
@@ -851,7 +951,7 @@ static void destroyAudioRecorderContext(AudioRecorderContext *recorder) {
         free(recorder->packet);
     }
     if (recorder->options.comments) {
-        notrusted_opus_comment_free((uint8_t *) recorder->options.comments, recorder->options.comments_length);
+        free(recorder->options.comments);
     }
     if (recorder->file) {
         fclose(recorder->file);
@@ -1035,7 +1135,7 @@ static AudioRecorderContext *createAudioRecorderContext(const char *path, opus_i
         recorder->pages_out++;
     }
 
-    notrusted_opus_comment_free((uint8_t *) recorder->options.comments, recorder->options.comments_length);
+    free(recorder->options.comments);
     recorder->options.comments = NULL;
 
     return recorder;
@@ -1581,3 +1681,4 @@ JNIEXPORT jboolean Java_org_telegram_utils_recorder_audio_AudioRecorderNative_nC
     return result == 1;
 }
 
+/* AudioRecorderNative_nGetWaveform and AudioNoiseSuppressor_n* moved to Rust (notrusted_jni/src/audio_native.rs) */

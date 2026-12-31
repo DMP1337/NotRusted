@@ -36,6 +36,9 @@ import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 import androidx.annotation.StringRes;
 
+import com.radolyn.ayugram.controllers.AyuGhostController;
+import com.radolyn.ayugram.controllers.AyuSpyController;
+
 import org.telegram.utils.localization.Localization;
 import org.telegram.localization.LocalizationUtils;
 import org.telegram.messenger.time.FastDateFormat;
@@ -45,6 +48,7 @@ import org.telegram.ui.Stars.StarsController;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.RestrictedLanguagesSelectActivity;
 import org.xmlpull.v1.XmlPullParser;
 
@@ -73,7 +77,6 @@ import java.util.TimeZone;
 
 import com.exteragram.messenger.ExteraConfig;
 import com.exteragram.messenger.utils.text.LocaleUtils;
-import com.radolyn.ayugram.utils.LastSeenHelper;
 
 public class LocaleController {
 
@@ -558,6 +561,10 @@ public class LocaleController {
     private ArrayList<LocaleInfo> otherLanguages = new ArrayList<>();
 
     private static volatile LocaleController Instance = null;
+    public static boolean hasInstance() {
+        return Instance != null;
+    }
+
     public static LocaleController getInstance() {
         LocaleController localInstance = Instance;
         if (localInstance == null) {
@@ -661,6 +668,16 @@ public class LocaleController {
         languagesDict.put(localeInfo.shortName, localeInfo);
 
         localeInfo = new LocaleInfo();
+        localeInfo.name = "Ирон ӕвзаг";
+        localeInfo.nameEnglish = "Ossetian";
+        localeInfo.shortName = localeInfo.pluralLangCode = "os";
+        localeInfo.pathToFile = null;
+        localeInfo.builtIn = true;
+        localeInfo.serverIndex = Integer.MAX_VALUE - 1;
+        languages.add(localeInfo);
+        languagesDict.put(localeInfo.shortName, localeInfo);
+
+        localeInfo = new LocaleInfo();
         localeInfo.name = "한국어";
         localeInfo.nameEnglish = "Korean";
         localeInfo.shortName = localeInfo.pluralLangCode = "ko";
@@ -696,6 +713,7 @@ public class LocaleController {
         localeInfo.pathToFile = "unofficial";
         localeInfo.pluralLangCode = "ja";
         localeInfo.builtIn = true;
+        localeInfo.serverIndex = Integer.MAX_VALUE - 1; // not on the server, keep after official languages
         languages.add(localeInfo);
         languagesDict.put(localeInfo.getKey(), localeInfo);
         languagesDict.put("ja", localeInfo);
@@ -932,7 +950,7 @@ public class LocaleController {
 
     public void checkForcePatchLangpack(int currentAccount, Runnable ifDone) {
         String lng = LocaleController.getCurrentLanguageName();
-        boolean shouldPatch = MessagesController.getInstance(currentAccount).checkResetLangpack > 0 && !MessagesController.getGlobalMainSettings().getBoolean("langpack_patched" + lng, false) && !patching;
+        boolean shouldPatch = MessagesController.getInstance(currentAccount).config.checkResetLangpack.get() > 0 && !MessagesController.getGlobalMainSettings().getBoolean("langpack_patched" + lng, false) && !patching;
         if (shouldPatch) {
             patching = true;
             reloadCurrentRemoteLocale(currentAccount, null, true, () -> AndroidUtilities.runOnUIThread(() -> {
@@ -1334,6 +1352,9 @@ public class LocaleController {
         for (String assetPath : getExteraLocaleAssetPaths(localeInfo)) {
             values.putAll(getLocaleAssetStrings(assetPath));
         }
+        for (String assetPath : getAyuLocaleAssetPaths(localeInfo)) {
+            values.putAll(getLocaleAssetStrings(assetPath));
+        }
     }
 
     private static final HashMap<String, String> LEGACY_LANGUAGE_ALIASES = new HashMap<>();
@@ -1409,6 +1430,15 @@ public class LocaleController {
         return assetPaths;
     }
 
+    private LinkedHashSet<String> getAyuLocaleAssetPaths(LocaleInfo localeInfo) {
+        LinkedHashSet<String> assetPaths = getExteraLocaleAssetPaths(localeInfo);
+        LinkedHashSet<String> ayuAssetPaths = new LinkedHashSet<>();
+        for (String assetPath : assetPaths) {
+            ayuAssetPaths.add(assetPath.replace("extera_locales", "ayu_locales").replace("extera.xml", "ayu.xml"));
+        }
+        return ayuAssetPaths;
+    }
+
     private void addExteraLocaleAssetPaths(LinkedHashSet<String> assetPaths, Locale locale) {
         if (locale == null) {
             return;
@@ -1482,7 +1512,6 @@ public class LocaleController {
             }
         }
         try {
-            Locale newLocale;
             String[] args;
             if (!TextUtils.isEmpty(localeInfo.pluralLangCode)) {
                 args = localeInfo.pluralLangCode.split("_");
@@ -1491,11 +1520,7 @@ public class LocaleController {
             } else {
                 args = localeInfo.shortName.split("_");
             }
-            if (args.length == 1) {
-                newLocale = new Locale(args[0]);
-            } else {
-                newLocale = new Locale(args[0], args[1]);
-            }
+            final Locale newLocale = resolveLocale(localeInfo);
             if (override) {
                 languageOverride = localeInfo.shortName;
 
@@ -2861,11 +2886,12 @@ public class LocaleController {
     }
 
     public static String formatDateOnline(long date, boolean[] madeShorter) {
-        return formatDateOnline(date, madeShorter, null);
+        return formatDateOnline(date, madeShorter, null, false);
     }
 
-    public static String formatDateOnline(long date, boolean[] madeShorter, boolean[] relative) {
+    public static String formatDateOnline(long date, boolean[] madeShorter, boolean[] relative, boolean approximate) {
         try {
+            var prefix = approximate ? "~" : "";
             if (relative != null && ExteraConfig.getRelativeLastSeen()) {
                 long diffSeconds = (System.currentTimeMillis() / 1000) - date;
                 if (diffSeconds < 0) {
@@ -2873,7 +2899,7 @@ public class LocaleController {
                 }
                 if (diffSeconds < 86400) {
                     String relativeTime = formatRelativeDate(diffSeconds);
-                    return LocaleController.formatString(R.string.LastSeenDateFormatted, relativeTime);
+                    return LocaleController.formatString(R.string.LastSeenDateFormatted, prefix + relativeTime);
                 }
             }
 
@@ -2886,9 +2912,8 @@ public class LocaleController {
             int dateDay = rightNow.get(Calendar.DAY_OF_YEAR);
             int dateYear = rightNow.get(Calendar.YEAR);
             int dateHour = rightNow.get(Calendar.HOUR_OF_DAY);
-
             if (dateDay == day && year == dateYear) {
-                return LocaleController.formatString(R.string.LastSeenFormatted, LocaleController.formatString("TodayAtFormatted", R.string.TodayAtFormatted, getInstance().getFormatterDay().format(new Date(date))));
+                return LocaleController.formatString(R.string.LastSeenFormatted, LocaleController.formatString("TodayAtFormatted", R.string.TodayAtFormatted, prefix + getInstance().getFormatterDay().format(new Date(date))));
                 /*int diff = (int) (ConnectionsManager.getInstance().getCurrentTime() - date) / 60;
                 if (diff < 1) {
                     return LocaleController.getString(R.string.LastSeenNow);
@@ -2901,23 +2926,62 @@ public class LocaleController {
                 if (madeShorter != null) {
                     madeShorter[0] = true;
                     if (hour <= 6 && dateHour > 18 && is24HourFormat) {
-                        return LocaleController.formatString(R.string.LastSeenFormatted, getInstance().getFormatterDay().format(new Date(date)));
+                        return LocaleController.formatString(R.string.LastSeenFormatted, prefix + getInstance().getFormatterDay().format(new Date(date)));
                     }
-                    return LocaleController.formatString(R.string.YesterdayAtFormatted, getInstance().getFormatterDay().format(new Date(date)));
+                    return LocaleController.formatString(R.string.YesterdayAtFormatted, prefix + getInstance().getFormatterDay().format(new Date(date)));
                 } else {
-                    return LocaleController.formatString(R.string.LastSeenFormatted, LocaleController.formatString("YesterdayAtFormatted", R.string.YesterdayAtFormatted, getInstance().getFormatterDay().format(new Date(date))));
+                    return LocaleController.formatString(R.string.LastSeenFormatted, prefix + LocaleController.formatString("YesterdayAtFormatted", R.string.YesterdayAtFormatted, getInstance().getFormatterDay().format(new Date(date))));
                 }
             } else if (Math.abs(System.currentTimeMillis() - date) < 31536000000L) {
-                String format = LocaleController.formatString("formatDateAtTime", R.string.formatDateAtTime, getInstance().getFormatterDayMonth().format(new Date(date)), getInstance().getFormatterDay().format(new Date(date)));
+                String format = LocaleController.formatString("formatDateAtTime", R.string.formatDateAtTime, getInstance().getFormatterDayMonth().format(new Date(date)), prefix + getInstance().getFormatterDay().format(new Date(date)));
                 return LocaleController.formatString("LastSeenDateFormatted", R.string.LastSeenDateFormatted, format);
             } else {
-                String format = LocaleController.formatString("formatDateAtTime", R.string.formatDateAtTime, getInstance().getFormatterYear().format(new Date(date)), getInstance().getFormatterDay().format(new Date(date)));
+                String format = LocaleController.formatString("formatDateAtTime", R.string.formatDateAtTime, getInstance().getFormatterYear().format(new Date(date)), prefix + getInstance().getFormatterDay().format(new Date(date)));
                 return LocaleController.formatString("LastSeenDateFormatted", R.string.LastSeenDateFormatted, format);
             }
         } catch (Exception e) {
             FileLog.e(e);
         }
         return "LOC_ERR";
+    }
+
+    private static volatile HashSet<String> icuLanguages;
+
+    private static boolean hasLocaleData(Locale locale) {
+        HashSet<String> languages = icuLanguages;
+        if (languages == null) {
+            languages = new HashSet<>();
+            for (Locale available : Locale.getAvailableLocales()) {
+                languages.add(available.getLanguage());
+            }
+            icuLanguages = languages;
+        }
+        return languages.contains(locale.getLanguage());
+    }
+
+    private static Locale localeFromCode(String code) {
+        final String[] args = code.split("_");
+        return args.length == 1 ? new Locale(args[0]) : new Locale(args[0], args[1]);
+    }
+
+    private Locale resolveLocale(LocaleInfo localeInfo) {
+        Locale first = null;
+        for (String code : new String[]{localeInfo.pluralLangCode, localeInfo.baseLangCode, localeInfo.shortName}) {
+            if (TextUtils.isEmpty(code)) {
+                continue;
+            }
+            final Locale locale = localeFromCode(code);
+            if (hasLocaleData(locale)) {
+                return locale;
+            }
+            if (first == null) {
+                first = locale;
+            }
+        }
+        if (systemDefaultLocale != null && hasLocaleData(systemDefaultLocale)) {
+            return systemDefaultLocale;
+        }
+        return first != null ? first : Locale.ENGLISH;
     }
 
     private FastDateFormat createFormatter(Locale locale, String format, String defaultFormat) {
@@ -3170,7 +3234,7 @@ public class LocaleController {
         }
     }
 
-    public static String formatUserStatus(int currentAccount, TLRPC.User user) {
+    public static String formatUserStatus(int currentAccount, TLGen_User user) {
         return formatUserStatus(currentAccount, user, null, null, new boolean[1]);
     }
 
@@ -3217,21 +3281,30 @@ public class LocaleController {
         return "LOC_ERR";
     }
 
-    public static String formatUserStatus(int currentAccount, TLRPC.User user, boolean[] isOnline) {
+    public static String formatUserStatus(int currentAccount, TLGen_User user, boolean[] isOnline) {
         return formatUserStatus(currentAccount, user, isOnline, null);
     }
 
-    public static String formatUserStatus(int currentAccount, TLRPC.User user, boolean[] isOnline, boolean[] madeShorter) {
+    public static String formatUserStatus(int currentAccount, TLGen_User user, boolean[] isOnline, boolean[] madeShorter) {
         return formatUserStatus(currentAccount, user, isOnline, madeShorter, null);
     }
 
-    public static String formatUserStatus(int currentAccount, TLRPC.User user, boolean[] isOnline, boolean[] madeShorter, boolean[] relative) {
+    public static String formatUserStatus(int currentAccount, TLGen_User user, boolean[] isOnline, boolean[] madeShorter, boolean[] relative) {
+        if (user != null &&
+                AyuGhostController.getInstance(currentAccount).showLastOnline() &&
+                user.id == UserConfig.getInstance(currentAccount).getClientUserId()) {
+            user = AyuGhostController.getInstance(currentAccount).getSelfLastOnlineUser();
+            if (user == null) {
+                return LocaleController.getString(R.string.LikelyOfflineStatus);
+            }
+        }
+
         if (user != null && user.status != null && user.status.expires == 0) {
-            if (user.status instanceof TLRPC.TL_userStatusRecently) {
+            if (user.status instanceof TLGen_UserStatus_userStatusRecently) {
                 user.status.expires = user.status.by_me ? -1000 : -100;
-            } else if (user.status instanceof TLRPC.TL_userStatusLastWeek) {
+            } else if (user.status instanceof TLGen_UserStatus_userStatusLastWeek) {
                 user.status.expires = user.status.by_me ? -1001 : -101;
-            } else if (user.status instanceof TLRPC.TL_userStatusLastMonth) {
+            } else if (user.status instanceof TLGen_UserStatus_userStatusLastMonth) {
                 user.status.expires = user.status.by_me ? -1002 : -102;
             }
         }
@@ -3243,7 +3316,7 @@ public class LocaleController {
                 return getString("Online", R.string.Online);
             }
         }
-        if (user == null || user.status == null || user.status.expires == 0 || UserObject.isDeleted(user) || user instanceof TLRPC.TL_userEmpty) {
+        if (user == null || user.status == null || user.status.expires == 0 || UserObject.isDeleted(user) || user instanceof TLGen_User_userEmpty) {
             return getString("ALongTimeAgo", R.string.ALongTimeAgo);
         } else {
             int currentTime = ConnectionsManager.getInstance(currentAccount).getCurrentTime();
@@ -3253,16 +3326,22 @@ public class LocaleController {
                 }
                 return getString("Online", R.string.Online);
             } else {
+                if (AyuSpyController.isBadStatus(user.status)) {
+                    var dateSaved = AyuSpyController.getInstance(currentAccount).getLastSeenCached(user.id);
+                    if (dateSaved != null) {
+                        return formatDateOnline(dateSaved, madeShorter, null, true);
+                    }
+                }
                 if (user.status.expires == -1) {
                     return getString("Invisible", R.string.Invisible);
                 } else if (user.status.expires == -100 || user.status.expires == -1000) {
-                    return LastSeenHelper.getFormattedLastSeenOrDefault(user, madeShorter, getString("Lately", R.string.Lately), relative);
+                    return getString("Lately", R.string.Lately);
                 } else if (user.status.expires == -101 || user.status.expires == -1001) {
-                    return LastSeenHelper.getFormattedLastSeenOrDefault(user, madeShorter, getString("WithinAWeek", R.string.WithinAWeek), relative);
+                    return getString("WithinAWeek", R.string.WithinAWeek);
                 } else if (user.status.expires == -102 || user.status.expires == -1002) {
-                    return LastSeenHelper.getFormattedLastSeenOrDefault(user, madeShorter, getString("WithinAMonth", R.string.WithinAMonth), relative);
+                    return getString("WithinAMonth", R.string.WithinAMonth);
                 } else {
-                    return formatDateOnline(user.status.expires, madeShorter, relative);
+                    return formatDateOnline(user.status.expires, madeShorter, relative, false);
                 }
             }
         }
@@ -3356,7 +3435,7 @@ public class LocaleController {
         return isXmlChar(codePoint);
     }
 
-    public void saveRemoteLocaleStringsForCurrentLocale(final TLRPC.TL_langPackDifference difference, int currentAccount) {
+    public void saveRemoteLocaleStringsForCurrentLocale(final TLGen_LangPackDifference difference, int currentAccount) {
         if (currentLocaleInfo == null) {
             return;
         }
@@ -3367,12 +3446,12 @@ public class LocaleController {
         saveRemoteLocaleStrings(currentLocaleInfo, difference, currentAccount, null);
     }
 
-    public void saveRemoteLocaleStrings(LocaleInfo localeInfo, final TLRPC.TL_langPackDifference difference, int currentAccount, Runnable onDone) {
+    public void saveRemoteLocaleStrings(LocaleInfo localeInfo, final TLGen_LangPackDifference difference, int currentAccount, Runnable onDone) {
         saveRemoteLocaleStrings(localeInfo, difference, currentAccount, false, onDone);
     }
 
     // requested is true for the answer to our own getDifference / getLangPack
-    private void saveRemoteLocaleStrings(LocaleInfo localeInfo, final TLRPC.TL_langPackDifference difference, int currentAccount, boolean requested, Runnable onDone) {
+    private void saveRemoteLocaleStrings(LocaleInfo localeInfo, final TLGen_LangPackDifference difference, int currentAccount, boolean requested, Runnable onDone) {
         if (difference == null || difference.strings.isEmpty() || localeInfo == null || localeInfo.isLocal()) {
             FileLog.d("saveRemoteLocaleStrings: empty difference=" + (difference == null || difference.strings.isEmpty()) + "; locale is local or null=" + (localeInfo == null || localeInfo.isLocal()));
             if (difference != null && localeInfo != null && !localeInfo.isLocal() && difference.from_version != 0) {
@@ -3439,20 +3518,7 @@ public class LocaleController {
                 saveOtherLanguages();
                 try {
                     if (currentLocaleInfo == localeInfo) {
-                        Locale newLocale;
-                        String[] args;
-                        if (!TextUtils.isEmpty(localeInfo.pluralLangCode)) {
-                            args = localeInfo.pluralLangCode.split("_");
-                        } else if (!TextUtils.isEmpty(localeInfo.baseLangCode)) {
-                            args = localeInfo.baseLangCode.split("_");
-                        } else {
-                            args = localeInfo.shortName.split("_");
-                        }
-                        if (args.length == 1) {
-                            newLocale = new Locale(args[0]);
-                        } else {
-                            newLocale = new Locale(args[0], args[1]);
-                        }
+                        final Locale newLocale = resolveLocale(localeInfo);
                         languageOverride = localeInfo.shortName;
 
                         SharedPreferences preferences = MessagesController.getGlobalMainSettings();
@@ -3518,7 +3584,7 @@ public class LocaleController {
     }
 
     // runs on langpackQueue; returns the strings to show, or null with SAVE_* in result[0] when nothing was saved
-    private HashMap<String, String> writeLocaleFile(File finalFile, File otherFile, boolean isBase, TLRPC.TL_langPackDifference difference, int localVersion, int[] result) {
+    private HashMap<String, String> writeLocaleFile(File finalFile, File otherFile, boolean isBase, TLGen_LangPackDifference difference, int localVersion, int[] result) {
         final Integer savedVersion = savedLangpackVersions.get(finalFile.getPath());
         if (savedVersion != null && savedVersion > localVersion) {
             localVersion = savedVersion;
@@ -3557,17 +3623,17 @@ public class LocaleController {
                 }
             }
             for (int a = 0; a < difference.strings.size(); a++) {
-                TLRPC.LangPackString string = difference.strings.get(a);
-                if (string instanceof TLRPC.TL_langPackString) {
+                TLGen_LangPackString string = difference.strings.get(a);
+                if (string instanceof TLGen_LangPackString_langPackString) {
                     values.put(string.key, escapeString(string.value));
-                } else if (string instanceof TLRPC.TL_langPackStringPluralized) {
+                } else if (string instanceof TLGen_LangPackString_langPackStringPluralized) {
                     values.put(string.key + "_zero", string.zero_value != null ? escapeString(string.zero_value) : "");
                     values.put(string.key + "_one", string.one_value != null ? escapeString(string.one_value) : "");
                     values.put(string.key + "_two", string.two_value != null ? escapeString(string.two_value) : "");
                     values.put(string.key + "_few", string.few_value != null ? escapeString(string.few_value) : "");
                     values.put(string.key + "_many", string.many_value != null ? escapeString(string.many_value) : "");
                     values.put(string.key + "_other", string.other_value != null ? escapeString(string.other_value) : "");
-                } else if (string instanceof TLRPC.TL_langPackStringDeleted) {
+                } else if (string instanceof TLGen_LangPackString_langPackStringDeleted) {
                     values.remove(string.key);
                     values.remove(string.key + "_zero");
                     values.remove(string.key + "_one");
@@ -3633,7 +3699,7 @@ public class LocaleController {
         }
     }
 
-    private static int getDifferenceType(LocaleInfo localeInfo, TLRPC.TL_langPackDifference difference) {
+    private static int getDifferenceType(LocaleInfo localeInfo, TLGen_LangPackDifference difference) {
         final String langCode = difference.lang_code.replace('-', '_').toLowerCase();
         if (langCode.equals(localeInfo.shortName)) {
             return 0;
@@ -3652,7 +3718,8 @@ public class LocaleController {
             return;
         }
         loadingRemoteLanguages = true;
-        TLRPC.TL_langpack_getLanguages req = new TLRPC.TL_langpack_getLanguages();
+        TLMethod_langpack_getLanguages req = new TLMethod_langpack_getLanguages();
+        req.lang_pack = "android";
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
             if (response instanceof Vector) {
                 AndroidUtilities.runOnUIThread(() -> {
@@ -3662,7 +3729,7 @@ public class LocaleController {
                         remoteLanguages.get(a).serverIndex = Integer.MAX_VALUE;
                     }
                     for (int a = 0, size = res.objects.size(); a < size; a++) {
-                        TLRPC.TL_langPackLanguage language = (TLRPC.TL_langPackLanguage) res.objects.get(a);
+                        TLGen_LangPackLanguage language = (TLGen_LangPackLanguage) res.objects.get(a);
                         if (BuildVars.LOGS_ENABLED) {
                             FileLog.d("loaded lang " + language.name);
                         }
@@ -3816,14 +3883,14 @@ public class LocaleController {
                 };
                 if (!full) {
                     FileLog.d("applyRemoteLanguage getDifference of base");
-                    TLRPC.TL_langpack_getDifference req = new TLRPC.TL_langpack_getDifference();
+                    TLMethod_langpack_getDifference req = new TLMethod_langpack_getDifference();
                     req.from_version = localeInfo.baseVersion;
                     req.lang_code = localeInfo.getBaseLangCode();
                     req.lang_pack = "";
                     requestId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                         finishLangpackRequest(key, request);
                         if (response != null) {
-                            saveRemoteLocaleStrings(localeInfo, (TLRPC.TL_langPackDifference) response, currentAccount, true, onRequestDone);
+                            saveRemoteLocaleStrings(localeInfo, (TLGen_LangPackDifference) response, currentAccount, true, onRequestDone);
                         } else {
                             onRequestDone.run();
                         }
@@ -3831,12 +3898,13 @@ public class LocaleController {
                     request.token = requestId;
                 } else {
                     FileLog.d("applyRemoteLanguage getLangPack of base");
-                    TLRPC.TL_langpack_getLangPack req = new TLRPC.TL_langpack_getLangPack();
+                    TLMethod_langpack_getLangPack req = new TLMethod_langpack_getLangPack();
+                    req.lang_pack = "android";
                     req.lang_code = localeInfo.getBaseLangCode();
                     requestId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (TLObject response, TLRPC.TL_error error) -> AndroidUtilities.runOnUIThread(() -> {
                         finishLangpackRequest(key, request);
                         if (response != null) {
-                            saveRemoteLocaleStrings(localeInfo, (TLRPC.TL_langPackDifference) response, currentAccount, true, onRequestDone);
+                            saveRemoteLocaleStrings(localeInfo, (TLGen_LangPackDifference) response, currentAccount, true, onRequestDone);
                         } else {
                             onRequestDone.run();
                         }
@@ -3857,14 +3925,14 @@ public class LocaleController {
                 };
                 if (!full) {
                     FileLog.d("applyRemoteLanguage getDifference");
-                    TLRPC.TL_langpack_getDifference req = new TLRPC.TL_langpack_getDifference();
+                    TLMethod_langpack_getDifference req = new TLMethod_langpack_getDifference();
                     req.from_version = localeInfo.version;
                     req.lang_code = localeInfo.getLangCode();
                     req.lang_pack = "";
                     requestId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                         finishLangpackRequest(key, request);
                         if (response != null) {
-                            saveRemoteLocaleStrings(localeInfo, (TLRPC.TL_langPackDifference) response, currentAccount, true, onRequestDone);
+                            saveRemoteLocaleStrings(localeInfo, (TLGen_LangPackDifference) response, currentAccount, true, onRequestDone);
                         } else {
                             onRequestDone.run();
                         }
@@ -3875,12 +3943,13 @@ public class LocaleController {
                         ConnectionsManager.setLangCode(localeInfo.getLangCode());
                     }
                     FileLog.d("applyRemoteLanguage getLangPack");
-                    TLRPC.TL_langpack_getLangPack req = new TLRPC.TL_langpack_getLangPack();
+                    TLMethod_langpack_getLangPack req = new TLMethod_langpack_getLangPack();
+                    req.lang_pack = "android";
                     req.lang_code = localeInfo.getLangCode();
                     requestId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (TLObject response, TLRPC.TL_error error) -> AndroidUtilities.runOnUIThread(() -> {
                         finishLangpackRequest(key, request);
                         if (response != null) {
-                            saveRemoteLocaleStrings(localeInfo, (TLRPC.TL_langPackDifference) response, currentAccount, true, onRequestDone);
+                            saveRemoteLocaleStrings(localeInfo, (TLGen_LangPackDifference) response, currentAccount, true, onRequestDone);
                         } else {
                             onRequestDone.run();
                         }
@@ -4780,7 +4849,7 @@ public class LocaleController {
 
     // patch to force reinstalling of langpack in case some strings are missing after 9.0
     private boolean shouldReinstallLangpack(String lng) {
-        int mustBeCount = MessagesController.getInstance(UserConfig.selectedAccount).checkResetLangpack;
+        int mustBeCount = MessagesController.getInstance(UserConfig.selectedAccount).config.checkResetLangpack.get();
         if (mustBeCount <= 0) {
             return false;
         }

@@ -21,6 +21,7 @@ import android.os.Build;
 import com.exteragram.messenger.utils.AppUtils;
 
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.R;
 
 public final class AppIcon {
 
@@ -30,6 +31,7 @@ public final class AppIcon {
     private static final String AVAILABILITY_MONET = "monet";
 
     private static final String AUTHOR_SELF = "exteraGram";
+    private static final String AUTHOR_AYUGRAM = "AyuGram";
 
     public final String id;
     public final String component;
@@ -85,6 +87,10 @@ public final class AppIcon {
         return DEFAULT_ID.equals(id);
     }
 
+    public boolean isAyuGram() {
+        return AUTHOR_AYUGRAM.equals(authorUsername);
+    }
+
     public boolean isMonet() {
         return AVAILABILITY_MONET.equals(availability);
     }
@@ -94,9 +100,14 @@ public final class AppIcon {
             return AppUtils.isWinter();
         }
         if (isMonet()) {
-            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2;
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
         }
         return true;
+    }
+
+    public int getSplashTheme(boolean themed) {
+        int theme = themed ? GeneratedAppIconSplashes.getThemedTheme(id) : GeneratedAppIconSplashes.getTheme(id);
+        return theme != 0 ? theme : R.style.Theme_TMessages_Start;
     }
 
     public int getBackground() {
@@ -126,7 +137,7 @@ public final class AppIcon {
         if (authorName != null) {
             return authorName;
         }
-        if (authorUsername == null || AUTHOR_SELF.equalsIgnoreCase(authorUsername)) {
+        if (authorUsername == null || AUTHOR_SELF.equalsIgnoreCase(authorUsername) || AUTHOR_AYUGRAM.equalsIgnoreCase(authorUsername)) {
             return null;
         }
         return "@" + authorUsername;

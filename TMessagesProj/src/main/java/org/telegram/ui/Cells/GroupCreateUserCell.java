@@ -34,6 +34,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.exteragram.messenger.ExteraConfig;
+import com.radolyn.ayugram.preferences.SaveExclusionsSelectActivity;
 import com.exteragram.messenger.utils.folders.FolderRoles;
 
 import org.telegram.messenger.AndroidUtilities;
@@ -49,7 +50,7 @@ import org.telegram.messenger.UserObject;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_account;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
@@ -75,6 +76,7 @@ public class GroupCreateUserCell extends FrameLayout implements Theme.Colorable 
     private CheckBox2 checkBox;
     private AvatarDrawable avatarDrawable;
     private Object currentObject;
+    private boolean ayuSecretChat;
     private CharSequence currentName;
     private CharSequence currentStatus;
     public boolean currentPremium;
@@ -105,7 +107,7 @@ public class GroupCreateUserCell extends FrameLayout implements Theme.Colorable 
     private boolean premiumBlocked;
     private final AnimatedFloat starsBlockedT = new AnimatedFloat(this, 0, 350, CubicBezierInterpolator.EASE_OUT_QUINT);
     private long starsPriceBlocked;
-    private TL_account.RequirementToContact blockedOverridden;
+    private TLGen_RequirementToContact blockedOverridden;
     private boolean showPremiumBlocked;
 
     public boolean isBlocked() {
@@ -122,7 +124,7 @@ public class GroupCreateUserCell extends FrameLayout implements Theme.Colorable 
     }
 
     private void updatePremiumBlocked(boolean animated) {
-        final TL_account.RequirementToContact r = showPremiumBlocked ? (blockedOverridden != null ? blockedOverridden : currentObject instanceof TLRPC.User ? MessagesController.getInstance(currentAccount).isUserContactBlocked(((TLRPC.User) currentObject).id) : null) : null;
+        final TLGen_RequirementToContact r = showPremiumBlocked ? (blockedOverridden != null ? blockedOverridden : currentObject instanceof TLGen_User ? MessagesController.getInstance(currentAccount).isUserContactBlocked(((TLGen_User) currentObject).id) : null) : null;
         if (premiumBlocked != DialogObject.isPremiumBlocked(r) || starsPriceBlocked != DialogObject.getMessagesStarsPrice(r)) {
             premiumBlocked = DialogObject.isPremiumBlocked(r);
             starsPriceBlocked = DialogObject.getMessagesStarsPrice(r);
@@ -133,7 +135,7 @@ public class GroupCreateUserCell extends FrameLayout implements Theme.Colorable 
         }
     }
 
-    public void overridePremiumBlocked(TL_account.RequirementToContact blocked, boolean animated) {
+    public void overridePremiumBlocked(TLGen_RequirementToContact blocked, boolean animated) {
         showPremiumBlocked = true;
         blockedOverridden = blocked;
         updatePremiumBlocked(animated);
@@ -290,7 +292,10 @@ public class GroupCreateUserCell extends FrameLayout implements Theme.Colorable 
                 return PixelFormat.TRANSPARENT;
             }
         };
-        Drawable starDrawable = context.getResources().getDrawable(R.drawable.msg_settings_premium);
+        Drawable starDrawable = context.getResources().getDrawable(R.drawable.msg_settings_premium).mutate();
+        if (Theme.isCurrentThemeMonet()) {
+            starDrawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_featuredStickers_buttonText), PorterDuff.Mode.SRC_IN));
+        }
         CombinedDrawable drawable = new CombinedDrawable(backgroundDrawable, starDrawable, 0, 0);
         if (small) {
             drawable.setIconSize(dp(18), dp(18));
@@ -388,10 +393,17 @@ public class GroupCreateUserCell extends FrameLayout implements Theme.Colorable 
         if (currentObject == null || currentPremium || currentMiniapps) {
             return;
         }
+        avatarDrawable.setCustomIcon(null);
+        boolean secretChat = currentObject instanceof TLRPC.EncryptedChat;
+        if (secretChat != ayuSecretChat) {
+            ayuSecretChat = secretChat;
+            nameTextView.setTextColor(Theme.getColor(secretChat ? Theme.key_chats_secretName : forceDarkTheme ? Theme.key_voipgroup_nameText : Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
+            nameTextView.setLeftDrawable(secretChat ? SaveExclusionsSelectActivity.createSecretChatLock(getContext(), resourcesProvider) : null);
+        }
         TLRPC.FileLocation photo = null;
         String newName = null;
 
-        TLRPC.Chat currentChat = null;
+        TLGen_Chat currentChat = null;
         if (currentObject instanceof String) {
             ((LayoutParams) nameTextView.getLayoutParams()).topMargin = AndroidUtilities.dp(15);
             avatarImageView.getLayoutParams().width = avatarImageView.getLayoutParams().height = AndroidUtilities.dp(38);
@@ -436,6 +448,16 @@ public class GroupCreateUserCell extends FrameLayout implements Theme.Colorable 
                 case "archived":
                     avatarDrawable.setAvatarType(AvatarDrawable.AVATAR_TYPE_FILTER_ARCHIVED);
                     break;
+                case "ayu_private_chats":
+                case "ayu_secret_chats":
+                case "ayu_public_channels":
+                case "ayu_private_channels":
+                case "ayu_public_groups":
+                case "ayu_private_groups":
+                case "ayu_bot_dialogs":
+                case "ayu_bot_messages":
+                    SaveExclusionsSelectActivity.setCategoryAvatar(getContext(), str, avatarDrawable, resourcesProvider);
+                    break;
                 case FolderRoles.TYPE_OWNER:
                     avatarDrawable.setAvatarType(AvatarDrawable.AVATAR_TYPE_FILTER_OWNER);
                     break;
@@ -463,8 +485,15 @@ public class GroupCreateUserCell extends FrameLayout implements Theme.Colorable 
                 }
             }
 
-            if (currentObject instanceof TLRPC.User) {
-                TLRPC.User currentUser = (TLRPC.User) currentObject;
+            Object object = currentObject;
+            if (object instanceof TLRPC.EncryptedChat) {
+                object = MessagesController.getInstance(currentAccount).getUser(((TLRPC.EncryptedChat) object).user_id);
+                if (object == null) {
+                    return;
+                }
+            }
+            if (object instanceof TLGen_User) {
+                TLGen_User currentUser = (TLGen_User) object;
                 if (showSelfAsSaved && UserObject.isUserSelf(currentUser)) {
                     nameTextView.setText(LocaleController.getString(R.string.SavedMessages), true);
                     statusTextView.setText(null);
@@ -534,7 +563,7 @@ public class GroupCreateUserCell extends FrameLayout implements Theme.Colorable 
 
                 avatarImageView.setForUserOrChat(currentUser, avatarDrawable);
             } else {
-                currentChat = (TLRPC.Chat) currentObject;
+                currentChat = (TLGen_Chat) object;
                 if (currentChat.photo != null) {
                     photo = currentChat.photo.photo_small;
                 }
@@ -610,6 +639,7 @@ public class GroupCreateUserCell extends FrameLayout implements Theme.Colorable 
 
     private PremiumGradient.PremiumGradientTools premiumGradient;
     private Drawable lockDrawable;
+    private int lockDrawableColor;
     private Paint lockBackgroundPaint;
 
     @Override
@@ -669,7 +699,10 @@ public class GroupCreateUserCell extends FrameLayout implements Theme.Colorable 
             canvas.drawCircle(left, top, dp(10) * lockT, paint);
             if (lockDrawable == null) {
                 lockDrawable = getContext().getResources().getDrawable(R.drawable.msg_mini_lock2).mutate();
-                lockDrawable.setColorFilter(new PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN));
+            }
+            final int lockColor = blockedOverridden == null && Theme.isCurrentThemeMonet(resourcesProvider) ? Theme.getColor(Theme.key_featuredStickers_buttonText, resourcesProvider) : Color.WHITE;
+            if (lockDrawableColor != lockColor) {
+                lockDrawable.setColorFilter(new PorterDuffColorFilter(lockDrawableColor = lockColor, PorterDuff.Mode.SRC_IN));
             }
             lockDrawable.setBounds(
                     (int) (left - lockDrawable.getIntrinsicWidth() / 2f * .875f * lockT),
