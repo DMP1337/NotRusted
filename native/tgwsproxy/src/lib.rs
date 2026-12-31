@@ -4,6 +4,7 @@ pub mod capability_scan_native;
 pub mod cfproxy;
 pub mod config;
 pub mod crypto;
+pub mod desync;
 pub mod faketls;
 pub mod jni_bridge;
 pub mod lyrics_native;

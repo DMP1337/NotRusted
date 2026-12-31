@@ -597,6 +597,20 @@ pub async fn cf_connect_domain(
             }
             let resolved_ip = resolve_doh(domain).await.unwrap_or_default();
             if resolved_ip.is_empty() {
+                if matches!(host_err, WsError::Timeout) {
+                    if let Ok(ws) = crate::ws::ws_connect_once_full(
+                        domain,
+                        domain,
+                        path,
+                        Duration::from_secs(3),
+                        None,
+                        false,
+                    )
+                    .await
+                    {
+                        return (Some(ws), String::new(), None);
+                    }
+                }
                 ldebug!(" CF DNS {} -> no result", domain);
                 return (None, String::new(), Some(host_err));
             }
@@ -604,7 +618,24 @@ pub async fn cf_connect_domain(
             let ip_timeout = new_timed_attempt_timeout(phase_timeout, phase_timeout);
             match ws_connect_once(&resolved_ip, domain, path, ip_timeout).await {
                 Ok(ws) => (Some(ws), resolved_ip, None),
-                Err(e) => (None, resolved_ip, Some(e)),
+                Err(e) => {
+                    // Fallback CF-worker to HTTP after Timeout (mirrors Flowseal 4a338a0f)
+                    if matches!(e, WsError::Timeout) {
+                        if let Ok(ws) = crate::ws::ws_connect_once_full(
+                            &resolved_ip,
+                            domain,
+                            path,
+                            Duration::from_secs(3),
+                            None,
+                            false,
+                        )
+                        .await
+                        {
+                            return (Some(ws), resolved_ip, None);
+                        }
+                    }
+                    (None, resolved_ip, Some(e))
+                }
             }
         }
     }

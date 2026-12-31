@@ -85,6 +85,7 @@ pub static LOG_VERBOSE: AtomicBool = AtomicBool::new(false);
 pub static DISABLE_SECURE: AtomicBool = AtomicBool::new(true);
 pub static FORCE_TEST_DC: AtomicBool = AtomicBool::new(false);
 pub static PROXY_PROTOCOL: AtomicBool = AtomicBool::new(false);
+pub static ZAPRET_DESYNC_ENABLED: AtomicBool = AtomicBool::new(true);
 
 #[derive(Clone)]
 pub struct Cfproxy429State {

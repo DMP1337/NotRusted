@@ -1,5 +1,6 @@
 use crate::config::*;
 use crate::crypto::xor_mask_in_place;
+use crate::desync::{self, DesyncMode, DesyncTcpStream};
 use crate::{ldebug};
 use base64::Engine;
 use byteorder::{BigEndian, ByteOrder};
@@ -178,13 +179,13 @@ impl From<std::io::Error> for WsError {
 // ---------------------------------------------------------------------------
 
 enum WsReader {
-    Tls(BufReader<tokio::io::ReadHalf<TlsStream<TcpStream>>>),
-    Plain(BufReader<tokio::io::ReadHalf<TcpStream>>),
+    Tls(BufReader<tokio::io::ReadHalf<TlsStream<DesyncTcpStream>>>),
+    Plain(BufReader<tokio::io::ReadHalf<DesyncTcpStream>>),
 }
 
 enum WsWriter {
-    Tls(tokio::io::WriteHalf<TlsStream<TcpStream>>),
-    Plain(tokio::io::WriteHalf<TcpStream>),
+    Tls(tokio::io::WriteHalf<TlsStream<DesyncTcpStream>>),
+    Plain(tokio::io::WriteHalf<DesyncTcpStream>),
 }
 
 pub struct RawWebSocket {
@@ -613,8 +614,8 @@ fn server_name(domain: &str) -> ServerName<'static> {
 
 // Типизированный handshake: возвращает готовый RawWebSocket без type-erasure.
 async fn handshake_tls(
-    read_half: tokio::io::ReadHalf<TlsStream<TcpStream>>,
-    mut write_half: tokio::io::WriteHalf<TlsStream<TcpStream>>,
+    read_half: tokio::io::ReadHalf<TlsStream<DesyncTcpStream>>,
+    mut write_half: tokio::io::WriteHalf<TlsStream<DesyncTcpStream>>,
     domain: &str,
     path: &str,
     timeout: Duration,
@@ -653,8 +654,8 @@ async fn handshake_tls(
 }
 
 async fn handshake_plain(
-    read_half: tokio::io::ReadHalf<TcpStream>,
-    mut write_half: tokio::io::WriteHalf<TcpStream>,
+    read_half: tokio::io::ReadHalf<DesyncTcpStream>,
+    mut write_half: tokio::io::WriteHalf<DesyncTcpStream>,
     domain: &str,
     path: &str,
     timeout: Duration,
@@ -776,18 +777,15 @@ pub async fn ws_connect_once(
     ws_connect_once_full(dial_addr, domain, path, timeout, None, secure).await
 }
 
-pub async fn ws_connect_once_full(
+async fn ws_connect_with_desync(
     dial_addr: &str,
     domain: &str,
     path: &str,
     timeout: Duration,
     sni: Option<&str>,
     secure: bool,
+    mode: DesyncMode,
 ) -> Result<RawWebSocket, WsError> {
-    if dial_addr.is_empty() {
-        return Err(WsError::Other("empty dial address".to_string()));
-    }
-    let path = if path.is_empty() { WS_PATH } else { path };
     let target_addr = if secure {
         format!("{}:443", dial_addr)
     } else {
@@ -800,9 +798,10 @@ pub async fn ws_connect_once_full(
         Err(_) => return Err(WsError::Timeout),
     };
     set_sock_opts(&raw_conn);
+    let desync_conn = DesyncTcpStream::new(raw_conn, mode);
 
     if !secure {
-        let (read_half, write_half) = tokio::io::split(raw_conn);
+        let (read_half, write_half) = tokio::io::split(desync_conn);
         return handshake_plain(read_half, write_half, domain, path, timeout).await;
     }
 
@@ -818,22 +817,69 @@ pub async fn ws_connect_once_full(
 
     let handshake_timeout = ws_handshake_timeout(timeout);
     let tls_conn =
-        match tokio::time::timeout(handshake_timeout, connector.connect(sni_server, raw_conn)).await {
+        match tokio::time::timeout(handshake_timeout, connector.connect(sni_server, desync_conn))
+            .await
+        {
             Ok(Ok(c)) => c,
             Ok(Err(e)) => {
                 if e.kind() != std::io::ErrorKind::ConnectionReset {
-                    ldebug!(" ws tls fail {} via {}: {}", domain, dial_addr, e);
+                    ldebug!(" ws tls fail {} via {} ({:?}): {}", domain, dial_addr, mode, e);
                 }
                 return Err(WsError::Io(e));
             }
             Err(_) => {
-                ldebug!(" ws tls fail {} via {}: timeout", domain, dial_addr);
+                ldebug!(" ws tls fail {} via {} ({:?}): timeout", domain, dial_addr, mode);
                 return Err(WsError::Timeout);
             }
         };
 
     let (read_half, write_half) = tokio::io::split(tls_conn);
     handshake_tls(read_half, write_half, domain, path, timeout).await
+}
+
+pub async fn ws_connect_once_full(
+    dial_addr: &str,
+    domain: &str,
+    path: &str,
+    timeout: Duration,
+    sni: Option<&str>,
+    secure: bool,
+) -> Result<RawWebSocket, WsError> {
+    if dial_addr.is_empty() {
+        return Err(WsError::Other("empty dial address".to_string()));
+    }
+    let path = if path.is_empty() { WS_PATH } else { path };
+    let cache_key = format!("{}:{}", dial_addr, sni.unwrap_or(domain));
+    let mode = desync::select_mode(&cache_key);
+
+    match ws_connect_with_desync(dial_addr, domain, path, timeout, sni, secure, mode).await {
+        Ok(ws) => {
+            desync::record_success(&cache_key, mode);
+            Ok(ws)
+        }
+        Err(e) => {
+            if ZAPRET_DESYNC_ENABLED.load(Ordering::Relaxed) && desync::is_dpi_error(&e) {
+                if let Some(next_mode) = desync::next_escalation(mode) {
+                    let retry_timeout = timeout.min(Duration::from_secs(3));
+                    if let Ok(ws) = ws_connect_with_desync(
+                        dial_addr,
+                        domain,
+                        path,
+                        retry_timeout,
+                        sni,
+                        secure,
+                        next_mode,
+                    )
+                    .await
+                    {
+                        desync::record_success(&cache_key, next_mode);
+                        return Ok(ws);
+                    }
+                }
+            }
+            Err(e)
+        }
+    }
 }
 
 // wsConnect: пытается ip, при необходимости резолвит DoH
