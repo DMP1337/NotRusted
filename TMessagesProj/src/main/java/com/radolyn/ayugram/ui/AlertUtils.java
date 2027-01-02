@@ -24,22 +24,7 @@ import org.telegram.ui.ActionBar.BaseFragment;
 
 public class AlertUtils {
     public static void showFirstLaunchAlert(BaseFragment fragment) {
-        if (fragment == null || fragment.getParentActivity() == null) {
-            return;
-        }
-        AlertDialog.Builder builder = new AlertDialog.Builder(fragment.getParentActivity());
-        builder.setTitle(LocaleController.getString(R.string.AppName));
-        builder.setMessage(AndroidUtilities.replaceTags(LocaleController.getString(R.string.FirstLaunchAlert)));
-        builder.setPositiveButton(LocaleController.getString(R.string.OK), null);
-        builder.setNeutralButton("@ayugramreleases", (v, v1) -> MessagesController.getInstance(UserConfig.selectedAccount).openByUserName("ayugramreleases", fragment, 1));
-
-        AndroidUtilities.runOnUIThread(() -> {
-            if (AyuConfig.getSawFirstLaunchAlert() || fragment.isPaused() || fragment.getVisibleDialog() != null) {
-                return;
-            }
-            AyuConfig.setSawFirstLaunchAlert(true);
-            fragment.showDialog(builder.create());
-        }, 2500);
+        AyuConfig.setSawFirstLaunchAlert(true);
     }
 
     public static void showExteraChatsAlert(BaseFragment fragment, String username) {
