@@ -50,7 +50,7 @@ object AyuConstants {
     var AYU_DATABASE: String = "ayu-data"
 
     @JvmField
-    var APP_NAME: String = "AyuGram"
+    var APP_NAME: String = "NotRusted"
 
     @JvmField
     var BUILD_STORE_PACKAGE: String = ""

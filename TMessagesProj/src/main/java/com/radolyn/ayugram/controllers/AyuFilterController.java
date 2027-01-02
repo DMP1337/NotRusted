@@ -14,16 +14,25 @@ package com.radolyn.ayugram.controllers;
 
 import android.text.TextUtils;
 
+import com.exteragram.messenger.nativecore.NotRustedNative;
 import com.radolyn.ayugram.AyuConfig;
 import com.radolyn.ayugram.utils.AyuMessageUtils;
 import com.radolyn.ayugram.utils.filters.AyuFilterUtils;
+import com.radolyn.ayugram.utils.filters.HashablePattern;
+import com.radolyn.ayugram.utils.filters.ReversiblePattern;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.telegram.messenger.BaseController;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tlgen.*;
+
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
 
 public class AyuFilterController extends BaseController {
     private static final AyuFilterController[] Instance = new AyuFilterController[UserConfig.MAX_ACCOUNT_COUNT];
@@ -173,9 +182,79 @@ public class AyuFilterController extends BaseController {
         return false;
     }
 
+    private static final Object RUST_SYNC_LOCK = new Object();
+    private static volatile AyuFilterCacheController.Snapshot syncedSnapshot;
+    private static volatile boolean syncedOk;
+
+    private static boolean ensureRustSynced(AyuFilterCacheController.Snapshot snapshot) {
+        if (!NotRustedNative.getNativeLoaded()) {
+            return false;
+        }
+        if (syncedSnapshot == snapshot) {
+            return syncedOk;
+        }
+        synchronized (RUST_SYNC_LOCK) {
+            if (syncedSnapshot == snapshot) {
+                return syncedOk;
+            }
+            boolean ok = false;
+            try {
+                JSONArray globalArr = new JSONArray();
+                if (snapshot.sharedPatterns != null) {
+                    for (HashablePattern hp : snapshot.sharedPatterns) {
+                        Pattern p = hp.getPattern();
+                        JSONObject obj = new JSONObject();
+                        obj.put("regex", p.pattern());
+                        obj.put("caseInsensitive", (p.flags() & Pattern.CASE_INSENSITIVE) != 0);
+                        obj.put("reversed", hp.isReversed());
+                        obj.put("enabled", true);
+                        globalArr.put(obj);
+                    }
+                }
+                JSONArray chatsArr = new JSONArray();
+                Map<Long, List<ReversiblePattern>> byDialog = snapshot.getPatternsByDialogIdMap();
+                if (byDialog != null) {
+                    for (Map.Entry<Long, List<ReversiblePattern>> entry : byDialog.entrySet()) {
+                        JSONArray rulesArr = new JSONArray();
+                        for (ReversiblePattern rp : entry.getValue()) {
+                            Pattern p = rp.pattern();
+                            JSONObject obj = new JSONObject();
+                            obj.put("regex", p.pattern());
+                            obj.put("caseInsensitive", (p.flags() & Pattern.CASE_INSENSITIVE) != 0);
+                            obj.put("reversed", rp.reversed());
+                            obj.put("enabled", true);
+                            rulesArr.put(obj);
+                        }
+                        JSONObject chatObj = new JSONObject();
+                        chatObj.put("dialogId", entry.getKey().longValue());
+                        chatObj.put("filters", rulesArr);
+                        chatsArr.put(chatObj);
+                    }
+                }
+                ok = NotRustedNative.setAyuFilterRules(globalArr.toString(), chatsArr.toString());
+            } catch (Throwable ignored) {
+                ok = false;
+            }
+            syncedSnapshot = snapshot;
+            syncedOk = ok;
+            return ok;
+        }
+    }
+
     private boolean isFiltered(CharSequence text, long dialogId, AyuFilterCacheController.Snapshot snapshot) {
         if (snapshot == null || TextUtils.isEmpty(text)) {
             return false;
+        }
+
+        var exclusions = snapshot.getExclusionsByDialogId(dialogId);
+        if ((exclusions == null || exclusions.isEmpty()) && ensureRustSynced(snapshot)) {
+            int nativeRes = NotRustedNative.matchAyuFilter(text.toString(), dialogId, AyuConfig.getRegexFiltersInChats());
+            if (nativeRes == 1) {
+                return true;
+            }
+            if (nativeRes == 0) {
+                return false;
+            }
         }
 
         var dialogPatterns = snapshot.getPatternsByDialogId(dialogId);
@@ -189,7 +268,6 @@ public class AyuFilterController extends BaseController {
             }
         }
 
-        var exclusions = snapshot.getExclusionsByDialogId(dialogId);
         var sharedPatterns = snapshot.sharedPatterns;
         if (sharedPatterns != null) {
             for (var pattern : sharedPatterns) {

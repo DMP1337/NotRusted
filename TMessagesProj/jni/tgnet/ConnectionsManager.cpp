@@ -14,11 +14,12 @@
 #include <algorithm>
 #include <fcntl.h>
 #include <memory.h>
-#include <openssl/rand.h>
 #include <memory>
 #include <string>
 #include <cinttypes>
 #include "ConnectionsManager.h"
+
+extern "C" bool notrusted_random_bytes(uint8_t *buf, uint32_t len);
 #include "EngineHost.h"
 #include "FileLog.h"
 #include "EventObject.h"
@@ -390,7 +391,7 @@ void ConnectionsManager::loadConfig() {
 
     if ((!datacenters.empty() && currentDatacenterId == 0) || pushSessionId == 0) {
         if (pushSessionId == 0) {
-            RAND_bytes((uint8_t *) &pushSessionId, 8);
+            notrusted_random_bytes((uint8_t *) &pushSessionId, 8);
         }
         if (currentDatacenterId == 0) {
             currentDatacenterId = 2;

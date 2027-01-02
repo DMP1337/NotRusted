@@ -118,101 +118,44 @@ static int read_chars(ROPacket *p, unsigned char *str, int nb_chars)
     return 1;
 }
 
-int opus_header_to_packet(const OpusHeader *h, unsigned char *packet, int len) {
-    int i;
-    Packet p;
-    unsigned char ch;
-    
-    p.data = packet;
-    p.maxlen = len;
-    p.pos = 0;
-    if (len < 19) {
-        return 0;
-    }
-    if (!write_chars(&p, (const unsigned char *)"OpusHead", 8)) {
-        return 0;
-    }
+extern int32_t notrusted_opus_header_to_packet(
+        int32_t channels, int32_t preskip, uint32_t input_sample_rate, int32_t gain,
+        int32_t channel_mapping, int32_t nb_streams, int32_t nb_coupled,
+        const uint8_t *stream_map, uint8_t *out_packet, int32_t max_len);
+extern int32_t notrusted_opus_comment_build(const char *vendor, size_t pad_amount, uint8_t **out_buf, int32_t *out_len);
+extern void notrusted_opus_comment_free(uint8_t *ptr, int32_t len);
 
-    ch = 1;
-    if (!write_chars(&p, &ch, 1)) {
-        return 0;
-    }
-    
-    ch = h->channels;
-    if (!write_chars(&p, &ch, 1)) {
-        return 0;
-    }
-    
-    if (!write_uint16(&p, h->preskip)) {
-        return 0;
-    }
-    
-    if (!write_uint32(&p, h->input_sample_rate)) {
-        return 0;
-    }
-    
-    if (!write_uint16(&p, h->gain)) {
-        return 0;
-    }
-    
-    ch = h->channel_mapping;
-    if (!write_chars(&p, &ch, 1)) {
-        return 0;
-    }
-    
-    if (h->channel_mapping != 0) {
-        ch = h->nb_streams;
-        if (!write_chars(&p, &ch, 1)) {
-            return 0;
-        }
-        
-        ch = h->nb_coupled;
-        if (!write_chars(&p, &ch, 1)) {
-            return 0;
-        }
-        
-        /* Multi-stream support */
-        for (i = 0; i < h->channels; i++) {
-            if (!write_chars(&p, &h->stream_map[i], 1)) {
-                return 0;
-            }
-        }
-    }
-    
-    return p.pos;
+int opus_header_to_packet(const OpusHeader *h, unsigned char *packet, int len) {
+    return notrusted_opus_header_to_packet(
+            h->channels, h->preskip, h->input_sample_rate, h->gain,
+            h->channel_mapping, h->nb_streams, h->nb_coupled,
+            h->stream_map, packet, len);
 }
 
-#define writeint(buf, base, val) do { buf[base + 3] = ((val) >> 24) & 0xff; \
-buf[base + 2]=((val) >> 16) & 0xff; \
-buf[base + 1]=((val) >> 8) & 0xff; \
-buf[base] = (val) & 0xff; \
-} while(0)
-
 static void comment_init(char **comments, int *length, const char *vendor_string) {
-    // The 'vendor' field should be the actual encoding library used
-    size_t vendor_length = strlen(vendor_string);
-    int user_comment_list_length = 0;
-    size_t len = 8 + 4 + vendor_length + 4;
-    char *p = (char *)malloc(len);
-    memcpy(p, "OpusTags", 8);
-    writeint(p, 8, vendor_length);
-    memcpy(p + 12, vendor_string, vendor_length);
-    writeint(p, 12 + vendor_length, user_comment_list_length);
-    *length = len;
-    *comments = p;
+    uint8_t *buf = NULL;
+    int32_t len = 0;
+    if (notrusted_opus_comment_build(vendor_string, 0, &buf, &len)) {
+        *comments = (char *) buf;
+        *length = len;
+    } else {
+        *comments = NULL;
+        *length = 0;
+    }
 }
 
 static void comment_pad(char **comments, int* length, size_t amount) {
     if (amount > 0) {
-        char *p = *comments;
-        // Make sure there is at least amount worth of padding free, and round up to the maximum that fits in the current ogg segments
-        size_t newlen = (*length + amount + 255) / 255 * 255 - 1;
-        p = realloc(p, newlen);
-        for (int32_t i = *length; i < newlen; i++) {
-            p[i] = 0;
+        notrusted_opus_comment_free((uint8_t *) *comments, *length);
+        uint8_t *buf = NULL;
+        int32_t len = 0;
+        if (notrusted_opus_comment_build(opus_get_version_string(), amount, &buf, &len)) {
+            *comments = (char *) buf;
+            *length = len;
+        } else {
+            *comments = NULL;
+            *length = 0;
         }
-        *comments = p;
-        *length = newlen;
     }
 }
 
@@ -293,7 +236,9 @@ void cleanupRecorder() {
         _filePath = 0;
     }
     if (inopt.comments) {
-        free(inopt.comments);
+        notrusted_opus_comment_free((uint8_t *) inopt.comments, inopt.comments_length);
+inopt.comments = 0;
+inopt.comments_length = 0;
         inopt.comments = 0;
     }
     memset(&os, 0, sizeof(ogg_stream_state));
@@ -338,7 +283,9 @@ int initRecorder(const char *path, opus_int32 sampleRate) {
     
     if (rate != coding_rate) {
         LOGE("Invalid rate");
-        free(inopt.comments);
+        notrusted_opus_comment_free((uint8_t *) inopt.comments, inopt.comments_length);
+inopt.comments = 0;
+inopt.comments_length = 0;
         inopt.comments = 0;
         return 0;
     }
@@ -353,7 +300,9 @@ int initRecorder(const char *path, opus_int32 sampleRate) {
     _encoder = opus_encoder_create(coding_rate, 1, opus_application, &result);
     if (result != OPUS_OK) {
         LOGE("Error cannot create encoder: %s", opus_strerror(result));
-        free(inopt.comments);
+        notrusted_opus_comment_free((uint8_t *) inopt.comments, inopt.comments_length);
+inopt.comments = 0;
+inopt.comments_length = 0;
         inopt.comments = 0;
         return 0;
     }
@@ -365,7 +314,9 @@ int initRecorder(const char *path, opus_int32 sampleRate) {
     //result = opus_encoder_ctl(_encoder, OPUS_SET_COMPLEXITY(10));
     if (result != OPUS_OK) {
         LOGE("Error OPUS_SET_BITRATE returned: %s", opus_strerror(result));
-        free(inopt.comments);
+        notrusted_opus_comment_free((uint8_t *) inopt.comments, inopt.comments_length);
+inopt.comments = 0;
+inopt.comments_length = 0;
         inopt.comments = 0;
         return 0;
     }
@@ -381,7 +332,9 @@ int initRecorder(const char *path, opus_int32 sampleRate) {
     result = opus_encoder_ctl(_encoder, OPUS_GET_LOOKAHEAD(&lookahead));
     if (result != OPUS_OK) {
         LOGE("Error OPUS_GET_LOOKAHEAD returned: %s", opus_strerror(result));
-        free(inopt.comments);
+        notrusted_opus_comment_free((uint8_t *) inopt.comments, inopt.comments_length);
+inopt.comments = 0;
+inopt.comments_length = 0;
         inopt.comments = 0;
         return 0;
     }
@@ -392,7 +345,9 @@ int initRecorder(const char *path, opus_int32 sampleRate) {
     
     if (ogg_stream_init(&os, serialno = rand()) == -1) {
         LOGE("Error: stream init failed");
-        free(inopt.comments);
+        notrusted_opus_comment_free((uint8_t *) inopt.comments, inopt.comments_length);
+inopt.comments = 0;
+inopt.comments_length = 0;
         inopt.comments = 0;
         return 0;
     }
@@ -415,7 +370,9 @@ int initRecorder(const char *path, opus_int32 sampleRate) {
         int pageBytesWritten = writeOggPage(&og, _fileOs);
         if (pageBytesWritten != og.header_len + og.body_len) {
             LOGE("Error: failed writing header to output stream");
-            free(inopt.comments);
+            notrusted_opus_comment_free((uint8_t *) inopt.comments, inopt.comments_length);
+inopt.comments = 0;
+inopt.comments_length = 0;
             inopt.comments = 0;
             return 0;
         }
@@ -440,7 +397,9 @@ int initRecorder(const char *path, opus_int32 sampleRate) {
         int writtenPageBytes = writeOggPage(&og, _fileOs);
         if (writtenPageBytes != og.header_len + og.body_len) {
             LOGE("Error: failed writing header to output stream");
-            free(inopt.comments);
+            notrusted_opus_comment_free((uint8_t *) inopt.comments, inopt.comments_length);
+inopt.comments = 0;
+inopt.comments_length = 0;
             inopt.comments = 0;
             return 0;
         }
@@ -449,7 +408,9 @@ int initRecorder(const char *path, opus_int32 sampleRate) {
         pages_out++;
     }
     
-    free(inopt.comments);
+    notrusted_opus_comment_free((uint8_t *) inopt.comments, inopt.comments_length);
+inopt.comments = 0;
+inopt.comments_length = 0;
     inopt.comments = 0;
     
     return 1;
@@ -951,7 +912,8 @@ static void destroyAudioRecorderContext(AudioRecorderContext *recorder) {
         free(recorder->packet);
     }
     if (recorder->options.comments) {
-        free(recorder->options.comments);
+        notrusted_opus_comment_free((uint8_t *) recorder->options.comments, recorder->options.comments_length);
+recorder->options.comments_length = 0;
     }
     if (recorder->file) {
         fclose(recorder->file);
@@ -1135,7 +1097,8 @@ static AudioRecorderContext *createAudioRecorderContext(const char *path, opus_i
         recorder->pages_out++;
     }
 
-    free(recorder->options.comments);
+    notrusted_opus_comment_free((uint8_t *) recorder->options.comments, recorder->options.comments_length);
+recorder->options.comments_length = 0;
     recorder->options.comments = NULL;
 
     return recorder;

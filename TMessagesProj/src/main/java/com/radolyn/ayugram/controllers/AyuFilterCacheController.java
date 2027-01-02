@@ -90,6 +90,10 @@ public class AyuFilterCacheController extends BaseController {
             return exclusionsByDialogId.get(dialogId);
         }
 
+        Map<Long, List<ReversiblePattern>> getPatternsByDialogIdMap() {
+            return patternsByDialogId;
+        }
+
         public String compileErrorFor(UUID filterId) {
             return compileErrors.get(filterId);
         }

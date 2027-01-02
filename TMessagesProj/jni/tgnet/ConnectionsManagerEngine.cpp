@@ -15,9 +15,13 @@
 #include <cmath>
 #include <android/log.h>
 #include <deque>
-#include <openssl/rand.h>
-#include <openssl/sha.h>
 #include "ConnectionsManager.h"
+
+extern "C" {
+void notrusted_sha1(const uint8_t *data, uint32_t len, uint8_t *out20);
+void notrusted_sha256(const uint8_t *data, uint32_t len, uint8_t *out32);
+bool notrusted_random_bytes(uint8_t *buf, uint32_t len);
+}
 #include "EngineHost.h"
 #include "Datacenter.h"
 #include "Request.h"
@@ -56,8 +60,8 @@ static void engineDropPendingKey(EngineState *engine, uint64_t handle) {
 }
 
 static int64_t engineKeyId(const uint8_t *key) {
-    uint8_t hash[SHA_DIGEST_LENGTH];
-    SHA1(key, 256, hash);
+    uint8_t hash[20];
+    notrusted_sha1(key, 256, hash);
     int64_t id;
     memcpy(&id, hash + 12, sizeof(id));
     return id;
@@ -277,8 +281,8 @@ void ConnectionsManager::engineFillEnvironment(MTEnvironment &environment, std::
     std::string hash = std::to_string(currentVersion) + "|" + std::to_string(currentLayer) + "|" + currentLangCode + "|" + currentSystemLangCode + "|" +
                        currentRegId + "|" + proxyAddress + ":" + std::to_string(proxyPort) + "|" + std::to_string(currentDeviceTimezone) + "|" +
                        std::to_string(currentPerformanceClass) + "|" + (cdn ? "cdn" : "");
-    uint8_t digest[SHA256_DIGEST_LENGTH];
-    SHA256((const uint8_t *) hash.data(), hash.size(), digest);
+    uint8_t digest[32];
+    notrusted_sha256((const uint8_t *) hash.data(), (uint32_t) hash.size(), digest);
     char hex[17];
     for (int a = 0; a < 8; a++) {
         snprintf(hex + a * 2, 3, "%02x", digest[a]);
@@ -1162,7 +1166,7 @@ void ConnectionsManager::processRequestQueue() {
                 }
                 if (!allDc.empty()) {
                     uint8_t index;
-                    RAND_bytes(&index, 1);
+                    notrusted_random_bytes(&index, 1);
                     datacenterId = allDc[index % allDc.size()];
                     if (dynamic_cast<TL_help_getConfig *>(request->rawRequest)) {
                         updatingDcStartTime = currentTime;
@@ -1394,8 +1398,8 @@ void ConnectionsManager::onEngineEvent(uint64_t handle, EngineEvent &event) {
             if (datacenter == nullptr || datacenter->hasPermanentAuthKey()) {
                 break;
             }
-            uint8_t hash[SHA_DIGEST_LENGTH];
-            SHA1(event.payloadData(), 256, hash);
+            uint8_t hash[20];
+            notrusted_sha1(event.payloadData(), 256, hash);
             datacenter->authKeyPerm = new ByteArray((uint8_t *) event.payloadData(), 256);
             datacenter->authKeyPermId = *((int64_t *) (hash + 12));
             engine->permanentKeysMadeAt[datacenterId] = getCurrentTimeMonotonicMillis();

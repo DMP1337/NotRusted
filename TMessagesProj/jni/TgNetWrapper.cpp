@@ -5,14 +5,8 @@
 #include "tgnet/ConnectionsManager.h"
 #include "tgnet/MTProtoScheme.h"
 #include "tgnet/FileLog.h"
-#include "tgnet/DhPrime.h"
 #include "SensitiveRequestPolicy.h"
 #include "SensitiveRequestSwitch.h"
-#include <openssl/rand.h>
-#include <openssl/sha.h>
-#include <openssl/bn.h>
-#include <openssl/pem.h>
-#include <openssl/aes.h>
 #include <atomic>
 #include <cstring>
 #include <link.h>
@@ -23,6 +17,7 @@
 #include <vector>
 
 extern "C" bool notrusted_is_good_prime(const uint8_t *p, uint32_t p_len, uint32_t g);
+extern "C" bool notrusted_random_bytes(uint8_t *buf, uint32_t len);
 
 extern "C" void *notrusted_get_free_native_buffer(uint32_t length, uint8_t **out_bytes) {
     NativeByteBuffer *buffer = BuffersStorage::getInstance().getFreeBuffer(length);
@@ -217,7 +212,7 @@ bool isPluginRuntimeLoaded() {
 uint64_t generateConfirmationNonce() {
     uint64_t nonce = 0;
     while (nonce == 0) {
-        if (RAND_bytes((uint8_t *) &nonce, sizeof(nonce)) != 1) {
+        if (!notrusted_random_bytes((uint8_t *) &nonce, sizeof(nonce))) {
             return 0;
         }
     }
