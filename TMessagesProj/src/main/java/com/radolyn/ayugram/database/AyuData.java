@@ -12,6 +12,7 @@
 
 package com.radolyn.ayugram.database;
 
+import android.database.DatabaseUtils;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteDatabaseCorruptException;
 
@@ -42,6 +43,10 @@ import com.radolyn.ayugram.utils.AyuLog;
 import org.telegram.ui.LaunchActivity;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.locks.Lock;
 import java.util.function.Supplier;
@@ -75,6 +80,8 @@ public class AyuData {
             return;
         }
 
+        File legacyBackup = extractIncompatibleLegacyDatabaseIfNeeded();
+
         generation++;
         openedDatabase = null;
         database = Room.databaseBuilder(ApplicationLoader.applicationContext, AyuDatabase.class, AyuConstants.AYU_DATABASE)
@@ -88,6 +95,193 @@ public class AyuData {
                     }
                 })
                 .build();
+
+        if (legacyBackup != null) {
+            try {
+                importLegacyNotRustedData(database.getOpenHelper().getWritableDatabase(), legacyBackup);
+            } catch (Exception e) {
+                AyuLog.e(e);
+            } finally {
+                legacyBackup.delete();
+            }
+        }
+    }
+
+    private static File extractIncompatibleLegacyDatabaseIfNeeded() {
+        File dbFile = getDatabaseFile();
+        if (!dbFile.exists()) {
+            return null;
+        }
+
+        boolean incompatible = false;
+        SQLiteDatabase sqlite = null;
+        try {
+            sqlite = SQLiteDatabase.openDatabase(dbFile.getAbsolutePath(), null, SQLiteDatabase.OPEN_READONLY);
+            int version = sqlite.getVersion();
+            incompatible = version > 0
+                    && version < AyuMigrations.CURRENT_VERSION
+                    && ((version >= 26 && !hasTable(sqlite, "RegexFilter"))
+                    || (version == 27 && hasColumn(sqlite, "DeletedDialog", "folderId")));
+        } catch (Exception e) {
+            AyuLog.e(e);
+            return null;
+        } finally {
+            if (sqlite != null) {
+                sqlite.close();
+            }
+        }
+
+        if (!incompatible) {
+            return null;
+        }
+
+        AyuLog.w("AyuData: detected incompatible legacy ayu-data schema, migrating via clean v40 database");
+
+        SQLiteDatabase rw = null;
+        try {
+            rw = SQLiteDatabase.openDatabase(dbFile.getAbsolutePath(), null, SQLiteDatabase.OPEN_READWRITE);
+            try (var cursor = rw.rawQuery("PRAGMA wal_checkpoint(FULL)", null)) {
+                cursor.moveToFirst();
+            }
+        } catch (Exception e) {
+            AyuLog.e(e);
+        } finally {
+            if (rw != null) {
+                rw.close();
+            }
+        }
+
+        File backupFile = new File(ApplicationLoader.applicationContext.getCacheDir(), "ayu-legacy-backup-" + System.currentTimeMillis() + ".sqlite");
+        boolean copied = false;
+        try {
+            copied = AndroidUtilities.copyFile(dbFile, backupFile);
+        } catch (Exception e) {
+            AyuLog.e(e);
+        }
+
+        deleteDatabaseFiles();
+
+        if (!copied) {
+            backupFile.delete();
+            return null;
+        }
+        return backupFile;
+    }
+
+    private static boolean hasColumn(SQLiteDatabase sqlite, String table, String column) {
+        try (var cursor = sqlite.rawQuery("PRAGMA table_info(`" + table + "`)", null)) {
+            int nameIndex = cursor.getColumnIndex("name");
+            while (cursor.moveToNext()) {
+                if (column.equals(cursor.getString(nameIndex))) {
+                    return true;
+                }
+            }
+        } catch (Exception e) {
+            AyuLog.e(e);
+        }
+        return false;
+    }
+
+    private static boolean hasTable(SupportSQLiteDatabase db, String schema, String table) {
+        try (var cursor = db.query("SELECT 1 FROM " + schema + ".sqlite_master WHERE type = 'table' AND name = ?", new Object[]{table})) {
+            return cursor.moveToFirst();
+        }
+    }
+
+    private static List<String> getTableColumns(SupportSQLiteDatabase db, String schema, String table) {
+        List<String> columns = new ArrayList<>();
+        try (var cursor = db.query("PRAGMA " + schema + ".table_info(`" + table + "`)")) {
+            int nameIndex = cursor.getColumnIndex("name");
+            while (cursor.moveToNext()) {
+                columns.add(cursor.getString(nameIndex));
+            }
+        }
+        return columns;
+    }
+
+    private static String joinQuotedColumns(List<String> columns) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < columns.size(); i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            sb.append('`').append(columns.get(i)).append('`');
+        }
+        return sb.toString();
+    }
+
+    private static void copyIntersectingColumns(SupportSQLiteDatabase db, String table, String excludeColumn, String whereClause) {
+        if (!hasTable(db, "legacy", table)) {
+            return;
+        }
+        Set<String> legacyCols = new HashSet<>(getTableColumns(db, "legacy", table));
+        List<String> common = new ArrayList<>();
+        for (String col : getTableColumns(db, "main", table)) {
+            if (col.equals(excludeColumn)) {
+                continue;
+            }
+            if (legacyCols.contains(col)) {
+                common.add(col);
+            }
+        }
+        if (common.isEmpty()) {
+            return;
+        }
+        String cols = joinQuotedColumns(common);
+        String sql = "INSERT OR IGNORE INTO main.`" + table + "` (" + cols + ") SELECT " + cols + " FROM legacy.`" + table + "`";
+        if (whereClause != null && !whereClause.isEmpty()) {
+            sql += " " + whereClause;
+        }
+        db.execSQL(sql);
+    }
+
+    private static void importLegacyNotRustedData(SupportSQLiteDatabase db, File legacyBackup) {
+        boolean attached = false;
+        try {
+            db.execSQL("ATTACH DATABASE " + DatabaseUtils.sqlEscapeString(legacyBackup.getAbsolutePath()) + " AS legacy");
+            attached = true;
+
+            db.beginTransaction();
+            try {
+                copyIntersectingColumns(db, "DeletedMessage", null, null);
+                copyIntersectingColumns(db, "EditedMessage", null, null);
+                copyIntersectingColumns(
+                        db,
+                        "DeletedMessageReaction",
+                        "fakeReactionId",
+                        "WHERE `deletedMessageId` IN (SELECT `fakeId` FROM main.`DeletedMessage`)"
+                );
+
+                if (hasTable(db, "legacy", "DeletedDialog")) {
+                    Set<String> dialogCols = new HashSet<>(getTableColumns(db, "legacy", "DeletedDialog"));
+                    if (dialogCols.contains("userId")
+                            && dialogCols.contains("dialogId")
+                            && dialogCols.contains("folderId")
+                            && dialogCols.contains("topMessage")
+                            && dialogCols.contains("lastMessageDate")
+                            && dialogCols.contains("entityCreateDate")) {
+                        db.execSQL("INSERT OR IGNORE INTO main.`DeletedDialog` (`userId`, `dialogId`, `peerId`, `folderId`, `topMessage`, `lastMessageDate`, `flags`, `entityCreateDate`) "
+                                + "SELECT `userId`, `dialogId`, `dialogId`, `folderId`, `topMessage`, `lastMessageDate`, 0, `entityCreateDate` FROM legacy.`DeletedDialog`");
+                    }
+                }
+
+                copyIntersectingColumns(db, "SpyMessageRead", "fakeId", null);
+                copyIntersectingColumns(db, "SpyMessageContentsRead", "fakeId", null);
+
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
+        } catch (Exception e) {
+            AyuLog.e(e);
+        } finally {
+            if (attached) {
+                try {
+                    db.execSQL("DETACH DATABASE legacy");
+                } catch (Exception ignored) {
+                }
+            }
+        }
     }
 
     private static AyuDatabase getDatabase() {
